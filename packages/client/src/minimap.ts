@@ -34,7 +34,7 @@ export function minimapMarker(x: number, z: number, point: Point): Point | null 
 
 /** 正北朝上的局部地形图，底图只在进入世界时生成一次。 */
 export class Minimap {
-  readonly element = document.createElement('section');
+  readonly element = document.createElement('button');
   private readonly canvas = document.createElement('canvas');
   private readonly ctx = this.canvas.getContext('2d');
   private terrain: HTMLCanvasElement | ImageBitmap | null = null;
@@ -50,8 +50,10 @@ export class Minimap {
   private lastYaw = -Infinity;
 
   constructor() {
+    this.element.type = 'button';
     this.element.className = 'minimap';
-    this.element.setAttribute('aria-label', '附近地形。青色圆环是安全区，金色方块是商人，青绿色标记是仓库，亮色三角是任务目标');
+    this.element.title = '点击查看世界地图（M 键）';
+    this.element.setAttribute('aria-label', '查看世界地图。小地图中的青色圆环是安全区，金色方块是商人，青绿色标记是仓库，亮色三角是任务目标');
     this.canvas.width = SIDE;
     this.canvas.height = SIDE;
     this.canvas.setAttribute('aria-hidden', 'true');

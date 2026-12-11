@@ -196,7 +196,6 @@ export class Hud {
   private readonly menuButton = document.createElement('button');
   private readonly status = document.createElement('div');
   private readonly soundButton = document.createElement('button');
-  private readonly mapButton = document.createElement('button');
   private readonly soundLabel = uiText('hud-action-label', '');
   private readonly bannerIcon = uiIcon('skull');
   private readonly bannerText = uiText('banner-text', '');
@@ -333,16 +332,17 @@ export class Hud {
     );
     this.soundButton.addEventListener('click', () => this.toggleSound());
     this.setSoundOn(true);
-    this.mapButton.type = 'button';
-    this.mapButton.className = 'hud-button hud-map';
-    this.mapButton.title = '查看世界地图（M 键）';
-    this.mapButton.setAttribute('aria-keyshortcuts', 'M');
-    this.mapButton.setAttribute('aria-controls', 'world-map');
-    this.mapButton.append(keyHint('M'), uiText('hud-action-label', '地图'));
-    this.mapButton.onclick = () => this.toggleMap();
     this.worldMap.element.id = 'world-map';
     this.worldMap.onClose = () => this.closeMap();
-    actions.append(this.bagButton, this.menuButton, this.mapButton, this.soundButton, this.actionBar.edit);
+    this.minimap.element.setAttribute('aria-keyshortcuts', 'M');
+    this.minimap.element.setAttribute('aria-controls', 'world-map');
+    this.minimap.element.addEventListener('click', event => {
+      if (event.button === 0) this.toggleMap();
+    });
+    this.minimap.element.addEventListener('keydown', event => {
+      if (event.code === 'Space' || event.key === 'Enter') event.stopPropagation();
+    });
+    actions.append(this.bagButton, this.menuButton, this.soundButton, this.actionBar.edit);
     dock.append(weapon, this.actionBar.element, this.mouseSkills.element, actions);
     this.firearmPanel.className = 'hud-firearm';
     this.firearmPanel.hidden = true;
@@ -430,8 +430,7 @@ export class Hud {
     this.party.setVisible(!open && !this.el.hidden);
     this.el.classList.toggle('panel-open', open);
     this.menuButton.classList.toggle('open', this.menuOpen);
-    this.mapButton.classList.toggle('open', this.worldMap.open);
-    this.mapButton.setAttribute('aria-expanded', String(this.worldMap.open));
+    this.minimap.element.setAttribute('aria-expanded', String(this.worldMap.open));
     this.menuButton.setAttribute('aria-expanded', String(this.menuOpen));
     this.bagButton.classList.toggle('open', this.bag.open);
     this.bagButton.classList.toggle('notice', this.hasIdleWeapon && !this.bag.open);
