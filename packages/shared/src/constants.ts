@@ -1,9 +1,9 @@
 import { monsterPopulation } from './monsters';
 
 /** 面向玩家显示的游戏版本；README 中的版本号必须同步。 */
-export const GAME_VERSION = '0.22.0';
+export const GAME_VERSION = '0.23.0';
 /** 入场协议单独版本化，更新战斗消息不能重置以地图版本为键的宝箱。 */
-export const GAME_PROTOCOL_VERSION = 30;
+export const GAME_PROTOCOL_VERSION = 31;
 
 /** 单挑仅放开同意的双方；所有时限使用服务器时钟。 */
 export const DUEL_INVITE_RANGE = 12;
@@ -17,9 +17,10 @@ export const MANUAL_ATTACK_KEEPALIVE_MS = 500;
 export const MANUAL_ATTACK_TIMEOUT_MS = 1200;
 
 /** 地图边长（世界单位）。可行走网格每格 1×1。 */
-export const MAP_SIZE = 256;
+export const LEGACY_MAP_SIZE = 256;
+export const MAP_SIZE = 1024;
 /** 地图布局改变时递增，让旧页面在建角和预测移动前刷新。 */
-export const MAP_LAYOUT_VERSION = 9;
+export const MAP_LAYOUT_VERSION = 10;
 /** 只有宝箱布局改变才更新；剧情调查点不能重置已经落库的轮次和冷却。 */
 export const CHEST_LAYOUT_VERSION = 8;
 export function chestWorldKey(seed: number): string { return `${seed}:${CHEST_LAYOUT_VERSION}`; }
@@ -33,7 +34,7 @@ export const TICK_RATE = 20;
 export const TICK_MS = 1000 / TICK_RATE;
 /** 每隔几个 tick 下发一次快照（2 即每秒 10 次）。 */
 export const SNAPSHOT_EVERY_TICKS = 2;
-export const SNAPSHOT_VERSION = 1;
+export const SNAPSHOT_VERSION = 2;
 export const SNAPSHOT_KEYFRAME_MS = 2000;
 /** 自己另外同步。怪物和掉落各自按空间范围处理。 */
 export const MAX_VISIBLE_PLAYERS = 96;

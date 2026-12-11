@@ -2030,7 +2030,7 @@ export class World {
       kind: 'monster',
       id,
       ...(relicGuard && { relicGuard: true as const }),
-      name: relicGuard ? '北桥遗迹守卫' : elite ? `精锐·${definition.name}` : definition.name,
+      name: relicGuard ? '北境桥遗迹守卫' : elite ? `精锐·${definition.name}` : definition.name,
       monsterKind,
       level: safeLevel,
       ...(elite ? { elite: true } : {}),
@@ -2090,11 +2090,11 @@ export class World {
     return id;
   }
 
-  /** 远古巨龙固定守在中桥，不参与普通怪物配额。 */
+  /** 远古巨龙守在南境桥，不参与普通怪物配额。 */
   spawnWorldBoss(cycle: DragonCycle = { defeats: 0, defeatedAt: null }, now = this.clock,
     level = this.dragonLevelForSpawn()): number | undefined {
     if (this.boss) return this.boss.id;
-    if (!this.map.bridges[1]) return undefined;
+    if (!this.map.expansion?.southBridge && !this.map.bridges[1]) return undefined;
     this.dragon.restore(cycle);
     const wall = this.wallClock();
     // 本窗口已经被击败过就等到下一个钟点；否则（包括重启打断的战斗）直接开一场新的。
@@ -2122,7 +2122,7 @@ export class World {
   }
 
   private createDragon(now: number, level: number, sleeping: boolean): number {
-    const bridge = this.map.bridges[1]!;
+    const bridge = this.map.expansion?.southBridge ?? this.map.bridges[1]!;
     const stats = dragonStats(level);
     const id = this.nextId++;
     const x = bridge.x + bridge.w / 2;
@@ -2152,7 +2152,7 @@ export class World {
 
   /** 到点刷新：移除旧龙（包括没打完的那场），按当前世界难度生成新的一只并全图公告。 */
   private updateDragonSchedule(now: number): void {
-    if (!(this.dragonNextSpawnAt > 0) || !this.map.bridges[1]) return;
+    if (!(this.dragonNextSpawnAt > 0) || !(this.map.expansion?.southBridge ?? this.map.bridges[1])) return;
     if (now < this.dragonNextSpawnAt) {
       if (!this.dragonWarned && now >= this.dragonNextSpawnAt - ANCIENT_DRAGON.warnMs) {
         this.dragonWarned = true;
@@ -2169,7 +2169,7 @@ export class World {
     this.dragon.awaken(level);
     this.createDragon(now, level, false);
     const status = this.dragon.status;
-    this.broadcastAll({ t: 'bossStatus', status, notice: this.chat.systemNotice(`${ANCIENT_DRAGON.name}已在中桥刷新（${level} 级）。`) });
+    this.broadcastAll({ t: 'bossStatus', status, notice: this.chat.systemNotice(`${ANCIENT_DRAGON.name}已在南境桥刷新（${level} 级）。`) });
   }
 
   private removeDragon(): void {

@@ -9,7 +9,7 @@ import { QuestNavigation } from '../src/questNavigation';
 import { QuestView } from '../src/questView';
 
 function setup(map: GameMap, from: Point) {
-  const local = new LocalPlayer(map), pathfinder = new Pathfinder(map), navigation = new QuestNavigation(pathfinder);
+  const local = new LocalPlayer(map), pathfinder = new Pathfinder(map), navigation = new QuestNavigation(pathfinder, map);
   local.place(from.x, from.z);
   const orders: Point[] = [], steps: Point[] = [];
   const move = vi.fn((x: number, z: number) => {
@@ -57,6 +57,16 @@ describe('任务分段导航', () => {
     const s = setup(map, mentorPosition(map.size, faction === 'stonewatch' ? 'tidebound' : 'stonewatch'));
     expect(s.navigation.start(s.local, target, s.move)).toBe('moving'); s.finish();
     expect(s.orders.length).toBeGreaterThan(1);
+    expect(Math.hypot(s.local.x - target.x, s.local.z - target.z)).toBeLessThan(CLIENT_QUEST_INTERACTION_RANGE);
+  });
+
+  it('从新手村去北境桥时分段跨越数百米，所有指令仍符合单次移动限制', () => {
+    const map = generateMap(20261127), s = setup(map, { x: 512.5, z: 512.5 });
+    const target = map.expansion!.relic;
+    expect(s.pathfinder.findPath(s.local.x, s.local.z, target.x, target.z)).toBeNull();
+    expect(s.navigation.start(s.local, target, s.move)).toBe('moving');
+    s.finish();
+    expect(s.orders.length).toBeGreaterThan(5);
     expect(Math.hypot(s.local.x - target.x, s.local.z - target.z)).toBeLessThan(CLIENT_QUEST_INTERACTION_RANGE);
   });
 

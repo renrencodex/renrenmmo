@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  defaultAppearance, emptyMap, generateMap, isWalkable, MONSTER_COUNT, MONSTER_RESPAWN_MIN_MS, MONSTER_RESPAWN_MAX_MS,
+  defaultAppearance, emptyMap, generateMap, inStarterRegion, isWalkable, LEGACY_MAP_SIZE, MONSTER_COUNT,
+  MONSTER_RESPAWN_MIN_MS, MONSTER_RESPAWN_MAX_MS,
   MONSTERS, monsterPopulation, monsterXp, Pathfinder, questSnapshot, readQuestState,
   MONSTER_HABITAT_RADIUS, REGULAR_MONSTER_KINDS, SAFE_ZONE_RADIUS, STARTER_HIGH_LEVEL_MARGIN, STARTER_MONSTERS,
-  Terrain, TICK_MS, totalXpForLevel, villagePositions, WILD_MONSTER_COUNT,
+  riverBank, Terrain, TICK_MS, totalXpForLevel, villagePositions, WILD_MONSTER_COUNT,
 } from '@mmo/shared';
 import type { ServerMsg } from '@mmo/shared';
 import { MonsterHabitatPlanner, planMonsterSpawns } from '../src/monsterSpawns';
@@ -23,6 +24,15 @@ describe('双村低等级怪物规划', () => {
     expect(elites.map(s => s.level).sort((a, b) => a - b)).toEqual(
       Array.from({ length: 10 }, (_, i) => [i + 21, i + 21]).flat(),
     );
+    expect(spawns.some(s => s.level === 10)).toBe(true);
+    for (const spawn of spawns) {
+      expect(inStarterRegion(map, spawn.x, spawn.z), `${spawn.kind} ${spawn.level} 级的区域`).toBe(spawn.level <= 10);
+      if (spawn.level > 10) {
+        const habitat = habitats.get(spawn.habitatId!)!;
+        expect(habitat.points.every(p => !inStarterRegion(map, p.x, p.z)
+          && riverBank(map, p.x, p.z) === riverBank(map, spawn.x, spawn.z))).toBe(true);
+      }
+    }
     for (const kind of REGULAR_MONSTER_KINDS) {
       expect(spawns.filter(s => s.kind === kind && !s.starterVillage && !s.elite)).toHaveLength(MONSTERS[kind].count);
     }
@@ -76,6 +86,15 @@ describe('双村低等级怪物规划', () => {
         && map.sites!.objects.every(o => Math.hypot(p.x - o.at.x, p.z - o.at.z) >= 2))).toBe(true);
     }
     expect(planMonsterSpawns(map, MONSTER_COUNT)).toEqual(spawns);
+  });
+
+  it('原有 1–10 级怪的驻点保留原布局，只平移到新手区域', () => {
+    const seed = 20261127;
+    const old = planMonsterSpawns(generateMap(seed, LEGACY_MAP_SIZE), MONSTER_COUNT)
+      .filter(s => s.level <= 10 && !s.elite);
+    const expanded = planMonsterSpawns(generateMap(seed), MONSTER_COUNT)
+      .filter(s => s.level <= 10 && !s.elite);
+    expect(expanded).toEqual(old.map(s => ({ ...s, x: s.x + 384, z: s.z + 384 })));
   });
 
   it('局部栖息地固定在初始区域，候选点不会跨河、跨桥或越过隔离墙', () => {

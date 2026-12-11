@@ -8,7 +8,7 @@ import {
 describe('裂隙余烬任务数据与旧存档', () => {
   it('八章文本对应原有目标，只有前两章增加调查条件', () => {
     expect(STORY_CONTENT).toHaveLength(STORY_CHAPTERS.length);
-    expect(STORY_CONTENT.map(c => c.title)).toEqual(['林边警报', '浑浊之水', '孢子的蔓延', '断粮的商路', '哨站余音', '未归的守军', '裂隙彼端', '中桥的守望者']);
+    expect(STORY_CONTENT.map(c => c.title)).toEqual(['林边警报', '浑浊之水', '孢子的蔓延', '断粮的商路', '哨站余音', '未归的守军', '裂隙彼端', '南境桥的守望者']);
     expect(STORY_CONTENT.filter(c => c.clue).map(c => c.clue?.id)).toEqual(['patrol', 'water']);
     for (const content of STORY_CONTENT) for (const faction of FACTIONS) {
       expect(content.briefing[faction].length).toBeGreaterThan(0);
@@ -91,7 +91,7 @@ describe('剧情调查布局与宝箱兼容', () => {
   });
 
   it('新增剧情点后宝箱继续读写原有键，不重置轮次与冷却', () => {
-    expect(MAP_LAYOUT_VERSION).toBe(9); expect(CHEST_LAYOUT_VERSION).toBe(8);
+    expect(MAP_LAYOUT_VERSION).toBe(10); expect(CHEST_LAYOUT_VERSION).toBe(8);
     expect(chestWorldKey(20261127)).toBe('20261127:8');
   });
 });

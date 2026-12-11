@@ -58,7 +58,9 @@ const PLANT_TINT: Record<Terrain, readonly [number, number, number]> = {
 };
 
 /** 混合纹理的四个通道是泥土、石板、湿岸、到水边的有符号距离。 */
-export function terrainLayers({ size, terrain, seed, landmarks }: GameMap): { layers: Uint8Array; tint: Uint8Array } {
+export interface TerrainLayerData { layers: Uint8Array; tint: Uint8Array }
+
+export function terrainLayers({ size, terrain, seed, landmarks }: GameMap): TerrainLayerData {
   const layers = new Uint8Array(terrain.length * 4);
   const tint = new Uint8Array(layers.length);
   const random = mulberry32(seed ^ 0x23254ed9);
@@ -125,9 +127,9 @@ function controlTexture(data: Uint8Array, size: number): THREE.DataTexture {
   return texture;
 }
 
-export function createTerrain(map: GameMap, textures: LandscapeTextures) {
+export function createTerrain(map: GameMap, textures: LandscapeTextures, prepared?: TerrainLayerData) {
   const { size } = map;
-  const { layers, tint } = terrainLayers(map);
+  const { layers, tint } = prepared ?? terrainLayers(map);
   const layerMap = controlTexture(layers, size);
   const tintMap = controlTexture(tint, size);
   const groundMaterial = new THREE.MeshStandardMaterial({ roughness: 0.96 });

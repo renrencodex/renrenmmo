@@ -1,0 +1,56 @@
+{
+  "license": "CC0-1.0",
+  "source": "Medieval Village MegaKit[Source]/glTF",
+  "models": [
+    "house_plaster",
+    "house_wood",
+    "house_stone"
+  ],
+  "sources": [
+    {
+      "name": "Wall_Plaster_Window_Wide_Flat",
+      "sha256": "548aab2c01d593a744a9704511068e5485d84bee6f722c50e071cf866aa2ba62"
+    },
+    {
+      "name": "Wall_Plaster_Straight",
+      "sha256": "3bef920cbba4d124df4ca401439d893e0569f88f56049239e3480a04008fd0ac"
+    },
+    {
+      "name": "Wall_Plaster_Door_Flat",
+      "sha256": "d2bf9bd8bb88068c79ec6c2bcb0915b0dfc94341f02d9612a4d97da9583e75b3"
+    },
+    {
+      "name": "Roof_FlatTiles_6x6",
+      "sha256": "35f8bb318c16da9f3de9c93dfa6364b124c2aa31b85e1213c78b8bdb12daaebf"
+    },
+    {
+      "name": "Wall_WoodBrick_Window_Wide_Flat",
+      "sha256": "87520f6bb4e4e3996358af9985cafd3c787d927578c2e26dffb4a06c25a8d46d"
+    },
+    {
+      "name": "Wall_WoodBrick_Straight",
+      "sha256": "3c0455b9cccd9443f8db9cd5b6862d21270df11324db5043c2c866147d976448"
+    },
+    {
+      "name": "Wall_WoodBrick_Door_Flat",
+      "sha256": "7b181e2030c6b449d44a26b246e2666cccce2cce6763ecb59b8f6747b510ff35"
+    },
+    {
+      "name": "Roof_RoundTiles_6x6",
+      "sha256": "646a34dc9c8da1f2766b8c338b31e045b536a9c6efcebbd9ee44b84906cd18bb"
+    },
+    {
+      "name": "Wall_UnevenBrick_Window_Wide_Flat",
+      "sha256": "3e50147bd935675187019398ea590466fbecf81b35fa3db3bae870faf2cdda43"
+    },
+    {
+      "name": "Wall_UnevenBrick_Straight",
+      "sha256": "3b004772bace43cc43bf76f3c75d47f68dce175510a26690468efe63bfc05f95"
+    },
+    {
+      "name": "Wall_UnevenBrick_Door_Flat",
+      "sha256": "51c6364927fbe67bab7dc979bb7e95a98f2444fa59fe72dc3db6e50afce4136c"
+    }
+  ],
+  "bytes": 339704
+}

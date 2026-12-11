@@ -30,6 +30,7 @@ import type { GameSettings } from './settings';
 import { loadLandscapeTextures } from './terrain';
 import { loadNatureAssets } from './natureAssets';
 import { WebGLContextError } from './renderer';
+import { prepareMap } from './prepareMap';
 
 const app = document.getElementById('app') as HTMLElement;
 const overlay = document.getElementById('overlay') as HTMLElement;
@@ -221,11 +222,11 @@ function enterWorld(): void {
       assetsPromise = null;
       throw err;
     });
-    void assetsPromise.then((assets) => {
+    void Promise.all([assetsPromise, prepareMap(msg.seed)]).then(([assets, prepared]) => {
       if (connection !== net) return;
       try {
         game = new assets.Game(app, net, hud, sound, characters, assets.items, assets.landscape, assets.nature,
-          msg.selfId, msg.seed, settings.quality);
+          msg.selfId, msg.seed, settings.quality, prepared.map, prepared.atlas, prepared.terrainData);
         game.setAutoAttack(settings.autoAttack);
         game.setCombatFeedback(settings.combatFeedback);
         game.setSpaceAction(settings.spaceAction);

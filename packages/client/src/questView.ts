@@ -145,7 +145,7 @@ export class QuestView {
     interact: () => void,
     private readonly level: () => number,
   ) {
-    this.navigation = new QuestNavigation(pathfinder);
+    this.navigation = new QuestNavigation(pathfinder, map);
     this.mentorPoint = mentorPosition(map.size, faction);
     this.boardPoint = contractBoardPosition(map.size, faction);
     this.officerPoint = bountyOfficerPosition(map.size, faction);

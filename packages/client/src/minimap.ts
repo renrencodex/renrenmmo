@@ -4,7 +4,7 @@ import { uiText } from './ui';
 
 const RADIUS = 32;
 const SIDE = 256;
-const TERRAIN_SCALE = 3;
+const TERRAIN_SCALE = 1;
 const UPDATE_MS = 100;
 
 export interface QuestMarker extends Point {
@@ -37,7 +37,7 @@ export class Minimap {
   readonly element = document.createElement('section');
   private readonly canvas = document.createElement('canvas');
   private readonly ctx = this.canvas.getContext('2d');
-  private terrain: HTMLCanvasElement | null = null;
+  private terrain: HTMLCanvasElement | ImageBitmap | null = null;
   private merchants: Point[] = [];
   private warehouses: Point[] = [];
   private questMarkers: readonly QuestMarker[] = [];
@@ -58,13 +58,15 @@ export class Minimap {
     this.element.append(this.canvas, uiText('minimap-north', '北'));
   }
 
-  setMap(map: GameMap): void {
+  setMap(map: GameMap, atlas?: HTMLCanvasElement | ImageBitmap | null): void {
     this.carriers = [];
-    this.terrain = terrainImage(map);
+    this.terrain = atlas ?? terrainImage(map);
     this.merchants = villagePositions(map.size).map(({ faction }) => merchantPosition(map.size, faction));
     this.warehouses = villagePositions(map.size).map(({ faction }) => warehousePosition(map.size, faction));
     this.lastPaint = this.lastX = this.lastZ = this.lastYaw = -Infinity;
   }
+
+  get atlas(): HTMLCanvasElement | ImageBitmap | null { return this.terrain; }
 
   setQuestMarkers(markers: readonly QuestMarker[]): void {
     this.questMarkers = markers;

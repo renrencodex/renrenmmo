@@ -44,7 +44,7 @@ function kill(world: World, id: number, from = 0): number {
   world.setTarget(player, id);
   let now = from;
   while (!world.getMonster(id)!.dead && now < from + 15_000) world.tick(now += TICK_MS);
-  expect(world.getMonster(id)!.dead).toBe(true);
+  expect(world.getMonster(id)!.dead, `击杀失败：怪物 ${id} ${point.monsterKind} ${point.level} 级在 ${point.x},${point.z}；剩余 ${world.getMonster(id)!.hp} HP`).toBe(true);
   world.leave(player);
   return now;
 }
@@ -154,7 +154,7 @@ describe('重生与世界状态', () => {
     world.spawnWorldBoss();
     const monsters = world['monsters'].filter(m => m.monsterKind !== 'ancientDragon');
     const candidates = monsters.filter(m => m.habitat!.starterVillage ||
-      (m.monsterKind === 'ghost' && !m.habitat!.id.startsWith('elite:')));
+      (m.monsterKind === 'ghost' && m.level <= 20));
     const random = mulberry32(seed ^ 31);
     let now = 0;
     const advance = (ms: number) => {

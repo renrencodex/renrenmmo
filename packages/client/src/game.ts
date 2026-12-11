@@ -94,7 +94,7 @@ import type { SoundPlayer } from './sound';
 import type { SoundId } from './synth';
 import { Targeting } from './targeting';
 import { AutoAttack } from './autoAttack';
-import type { LandscapeTextures } from './terrain';
+import type { LandscapeTextures, TerrainLayerData } from './terrain';
 import type { NatureAssets } from './natureAssets';
 
 /** 视野里除自己以外的一个实体（其他玩家或怪物）。 */
@@ -136,10 +136,10 @@ const MIN_PICK_RADIUS = 22;
 const USE_RETRY_MS = 500;
 /** 同时捡到几样东西时，每一行提示文字之间的间隔。 */
 const LOOT_TEXT_GAP = 0.4;
-/** 首领栏只在离中桥这么近或与巨龙交战时显示，避免常驻遮挡画面。 */
+/** 首领栏只在离首领这么近或与巨龙交战时显示，避免常驻遮挡画面。 */
 const BOSS_STATUS_RANGE = 30;
 
-/** 首领栏的显示条件：靠近中桥，或正与巨龙交战（选中它、被它攻击）。 */
+/** 首领栏的显示条件：靠近首领，或正与巨龙交战（选中它、被它攻击）。 */
 export function bossStatusRelevant(x: number, z: number, bridge: Point, engaged: boolean): boolean {
   return engaged || Math.hypot(bridge.x - x, bridge.z - z) <= BOSS_STATUS_RANGE;
 }
@@ -267,7 +267,7 @@ export class Game {
   private selfHp = PLAYER_MAX_HP;
   private selfMaxHp = PLAYER_MAX_HP;
   private bossStatus: BossStatus | null = null;
-  /** 巨龙固定守在中桥；首领栏按与它的距离决定是否显示。 */
+  /** 巨龙守在扩建区南境桥；首领栏按与它的距离决定是否显示。 */
   private readonly dragonPoint: Point;
   /** 预计复活的本地时间，只用来显示倒计时；真正的复活以服务器的消息为准。 */
   private respawnAt = 0;
@@ -298,11 +298,14 @@ export class Game {
     private readonly selfId: number,
     seed: number,
     qualityMode: QualityMode,
+    preparedMap?: GameMap,
+    mapAtlas?: HTMLCanvasElement | null,
+    terrainData?: TerrainLayerData,
   ) {
     // 用服务器下发的种子生成和服务端完全相同的地图。
-    const map = generateMap(seed);
+    const map = preparedMap ?? generateMap(seed);
     this.map = map;
-    this.dragonPoint = patrolSites(map).middleBridge;
+    this.dragonPoint = map.expansion?.dragon ?? patrolSites(map).middleBridge;
     this.villages = villagePositions(map.size);
     this.local = new LocalPlayer(map);
     const pathfinder = this.pathfinder = new Pathfinder(map);
@@ -313,7 +316,7 @@ export class Game {
       (x, z) => isWalkable(map, x, z) && !villageAt(this.villages, Math.floor(x) + .5, Math.floor(z) + .5),
     );
     this.renderer = createGameRenderer(false);
-    this.world = new WorldScene(map, landscape, this.renderer, nature);
+    this.world = new WorldScene(map, landscape, this.renderer, nature, terrainData);
     this.portraits = new CharacterPortraits(this.renderer, assets, this.world.reflections);
     this.world.scene.add(this.marker.mesh, this.ring.mesh);
     this.floating = new FloatingTexts(this.world.scene);
@@ -410,7 +413,7 @@ export class Game {
 
     // 刚进入世界时，服务器那边药水先走一轮冷却。
     this.potionReadyAt = performance.now() + POTION_COOLDOWN_MS;
-    this.hud.setMap(map);
+    this.hud.setMap(map, mapAtlas);
     this.hud.setPotionCooldown(this.potionReadyAt);
     this.hud.onUsePotion = (item = 'potion', index) => this.usePotion(item, index);
     this.hud.onSkill = skill => this.useSkill(skill);
@@ -1212,7 +1215,7 @@ export class Game {
     if (status.phase === 'alive') {
       const percent = dragonLegendaryPercent(status.level);
       const reward = percent === 100 ? '必出传奇' : percent ? `传奇 ${percent}%` : '贡献 1% 有奖';
-      this.hud.setBossStatus(`中桥 · ${status.level} 级 · ${reward}`, title, true);
+      this.hud.setBossStatus(`南境桥 · ${status.level} 级 · ${reward}`, title, true);
       return;
     }
     if (status.phase === 'settling') {
@@ -1391,6 +1394,12 @@ export class Game {
   private readonly onKeyDown = (ev: KeyboardEvent): void => this.handleKeyDown(ev);
 
   private handleKeyDown(ev: KeyboardEvent): void {
+    if (this.hud.mapOpen) {
+      if (ev.key === 'Escape' || ev.key === 'm' || ev.key === 'M') {
+        ev.preventDefault(); this.hud.closeMap();
+      }
+      return;
+    }
     if (isMoveKey(ev.code)) {
       if (!this.keyboardAllowed(ev)) return;
       ev.preventDefault();
@@ -1439,7 +1448,7 @@ export class Game {
       this.reload();
     }
     else if (ev.key === 'b' || ev.key === 'B') this.hud.toggleBag();
-    else if (ev.key === 'm' || ev.key === 'M') this.hud.toggleSound();
+    else if (ev.key === 'm' || ev.key === 'M') { ev.preventDefault(); this.hud.toggleMap(); }
     else if (ev.key === 'Escape') {
       if (this.mageCast) { ev.preventDefault(); this.cancelMageCast(); return; }
       if (this.selectedId || this.targeting.targetId) {

@@ -213,10 +213,10 @@ describe('交互布局', () => {
   it.each([1, 99, 12345, 20261127])('种子 %s 包含全部点位且每个操作点可到达', (seed) => {
     const map = generateMap(seed),
       path = new Pathfinder(map);
-    expect(map.sites!.objects).toHaveLength(12);
+    expect(map.sites!.objects).toHaveLength(14);
     for (const o of map.sites!.objects) {
       expect(isWalkable(map, o.at.x, o.at.z), o.id).toBe(true);
-      expect(path.findPath(128, 128, o.at.x, o.at.z, 65536), o.id).not.toBeNull();
+      expect(path.findPath(512, 512, o.at.x, o.at.z, 65536), o.id).not.toBeNull();
     }
     for (const chest of map.sites!.objects.filter((o) => o.kind === 'chest'))
       for (const fire of map.sites!.objects.filter((o) => o.kind === 'campfire'))

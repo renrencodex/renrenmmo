@@ -1,4 +1,4 @@
-import { MAP_SIZE, SAFE_ZONE_RADIUS } from './constants';
+import { LEGACY_MAP_SIZE, MAP_SIZE, SAFE_ZONE_RADIUS } from './constants';
 import type { Point } from './pathfinding';
 
 export const FACTIONS = ['stonewatch', 'tidebound'] as const;
@@ -18,11 +18,13 @@ export interface Village extends Point {
 
 export function villagePosition(size: number, faction: Faction): Village {
   const center = Math.floor(size / 2);
-  return { faction, name: VILLAGE_NAMES[faction], x: faction === 'tidebound' && size >= MAP_SIZE ? size - 17 : center, z: center };
+  const oldOrigin = size === MAP_SIZE ? (size - LEGACY_MAP_SIZE) / 2 : 0;
+  return { faction, name: VILLAGE_NAMES[faction],
+    x: faction === 'tidebound' && size >= LEGACY_MAP_SIZE ? oldOrigin + LEGACY_MAP_SIZE - 17 : center, z: center };
 }
 
 export function villagePositions(size: number): Village[] {
-  const factions = size >= MAP_SIZE ? FACTIONS : [FACTIONS[0]];
+  const factions = size >= LEGACY_MAP_SIZE ? FACTIONS : [FACTIONS[0]];
   return factions.map((faction) => villagePosition(size, faction));
 }
 

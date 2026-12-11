@@ -27,6 +27,7 @@ import { setPortraitImage } from './portraits';
 import type { GameSettings } from './settings';
 import { ItemTooltip } from './itemTooltip';
 import { Minimap } from './minimap';
+import { WorldMapPanel } from './worldMap';
 import type { QuestMarker } from './minimap';
 import { QuestTrackerLayout } from './questLayout';
 import type { Affix, DiscardRequest, DiscardReceipt, DiscardErrorReason, RuneErrorReason, RunePouch, RuneTarget } from '@mmo/shared';
@@ -164,6 +165,7 @@ export class Hud {
   private readonly threatFill = document.createElement('span');
   private readonly threatValue = uiText('target-threat-value', '');
   private readonly minimap = new Minimap();
+  private readonly worldMap = new WorldMapPanel();
   private readonly setStatus = new SetStatusPanel();
   readonly itemTooltip = new ItemTooltip();
   private readonly bag = new BagPanel(this.itemTooltip);
@@ -194,6 +196,7 @@ export class Hud {
   private readonly menuButton = document.createElement('button');
   private readonly status = document.createElement('div');
   private readonly soundButton = document.createElement('button');
+  private readonly mapButton = document.createElement('button');
   private readonly soundLabel = uiText('hud-action-label', '');
   private readonly bannerIcon = uiIcon('skull');
   private readonly bannerText = uiText('banner-text', '');
@@ -323,16 +326,23 @@ export class Hud {
 
     this.soundButton.type = 'button';
     this.soundButton.className = 'hud-button hud-sound';
-    this.soundButton.setAttribute('aria-keyshortcuts', 'M');
     this.soundButton.append(
       uiIcon('sound', 'sound-on-icon'),
       uiIcon('mute', 'sound-off-icon'),
-      keyHint('M'),
       this.soundLabel,
     );
     this.soundButton.addEventListener('click', () => this.toggleSound());
     this.setSoundOn(true);
-    actions.append(this.bagButton, this.menuButton, this.soundButton, this.actionBar.edit);
+    this.mapButton.type = 'button';
+    this.mapButton.className = 'hud-button hud-map';
+    this.mapButton.title = '查看世界地图（M 键）';
+    this.mapButton.setAttribute('aria-keyshortcuts', 'M');
+    this.mapButton.setAttribute('aria-controls', 'world-map');
+    this.mapButton.append(keyHint('M'), uiText('hud-action-label', '地图'));
+    this.mapButton.onclick = () => this.toggleMap();
+    this.worldMap.element.id = 'world-map';
+    this.worldMap.onClose = () => this.closeMap();
+    actions.append(this.bagButton, this.menuButton, this.mapButton, this.soundButton, this.actionBar.edit);
     dock.append(weapon, this.actionBar.element, this.mouseSkills.element, actions);
     this.firearmPanel.className = 'hud-firearm';
     this.firearmPanel.hidden = true;
@@ -379,7 +389,7 @@ export class Hud {
     panelLayer.className = 'hud-panel-layer';
     const panels = document.createElement('div');
     panels.className = 'hud-panels';
-    panels.append(this.shop.element, this.bag.element);
+    panels.append(this.shop.element, this.bag.element, this.worldMap.element);
     panelLayer.append(panels);
 
     this.banner.setAttribute('role', 'status');
@@ -420,6 +430,8 @@ export class Hud {
     this.party.setVisible(!open && !this.el.hidden);
     this.el.classList.toggle('panel-open', open);
     this.menuButton.classList.toggle('open', this.menuOpen);
+    this.mapButton.classList.toggle('open', this.worldMap.open);
+    this.mapButton.setAttribute('aria-expanded', String(this.worldMap.open));
     this.menuButton.setAttribute('aria-expanded', String(this.menuOpen));
     this.bagButton.classList.toggle('open', this.bag.open);
     this.bagButton.classList.toggle('notice', this.hasIdleWeapon && !this.bag.open);
@@ -428,7 +440,7 @@ export class Hud {
   }
 
   get panelOpen(): boolean {
-    return this.bag.open || this.shop.open || this.menuOpen || this.externalPanel;
+    return this.bag.open || this.shop.open || this.menuOpen || this.worldMap.open || this.externalPanel;
   }
 
   /** 由独立 dialog（例如修改造型）接入统一的输入拦截。 */
@@ -460,6 +472,7 @@ export class Hud {
     this.targetMenu.close();
     this.itemTooltip.hide();
     this.setStatus.reset();
+    this.worldMap.hide();
     this.el.hidden = true;
     this.chat.setHudVisible(false);
   }
@@ -474,12 +487,14 @@ export class Hud {
   private readonly targetHonor = uiText('target-faction', '');
   setCarrierMarkers(markers: import('@mmo/shared').CarrierMarker[]): void { this.minimap.setCarriers(markers); }
 
-  setMap(map: GameMap): void {
-    this.minimap.setMap(map);
+  setMap(map: GameMap, atlas?: HTMLCanvasElement | ImageBitmap | null): void {
+    this.minimap.setMap(map, atlas);
+    this.worldMap.setMap(map, this.minimap.atlas);
   }
 
   setQuestMarkers(markers: readonly QuestMarker[]): void {
     this.minimap.setQuestMarkers(markers);
+    this.worldMap.setQuestMarkers(markers);
   }
 
   setTreasureHint(x: number, z: number, until: number): void {
@@ -623,6 +638,7 @@ export class Hud {
 
   toggleBag(): void {
     if (this.menuOpen) return;
+    if (this.worldMap.open) this.closeMap();
     if (this.bag.open) {
       this.closeBag();
       return;
@@ -659,6 +675,7 @@ export class Hud {
 
   openShop(): void {
     if (this.shop.open || this.menuOpen) return;
+    if (this.worldMap.open) this.closeMap();
     this.onBeforePanelOpen?.();
     this.shop.show();
     this.syncPanels();
@@ -679,6 +696,7 @@ export class Hud {
 
   private openMenu(): void {
     if (this.menuOpen) return;
+    if (this.worldMap.open) this.closeMap();
     this.onBeforePanelOpen?.();
     this.itemTooltip.hide();
     if (this.bag.open) this.bag.hide();
@@ -696,6 +714,7 @@ export class Hud {
 
   closePanels(): void {
     this.mouseSkills.editor.close();
+    if (this.worldMap.open) this.closeMap();
     if (this.menuOpen) {
       this.closeMenu();
       return;
@@ -711,6 +730,26 @@ export class Hud {
     this.onToggleSound?.();
   }
 
+  get mapOpen(): boolean { return this.worldMap.open; }
+
+  toggleMap(): void {
+    if (this.worldMap.open) { this.closeMap(); return; }
+    if (this.menuOpen || this.externalPanel) return;
+    this.onBeforePanelOpen?.();
+    if (this.bag.open) this.bag.hide();
+    if (this.shop.open) this.shop.hide();
+    this.worldMap.show();
+    this.syncPanels();
+    this.onPanelSound?.();
+  }
+
+  closeMap(): void {
+    if (!this.worldMap.open) return;
+    this.worldMap.hide();
+    this.syncPanels();
+    this.onPanelSound?.();
+  }
+
   setSettings(settings: GameSettings): void {
     this.menu.setSettings(settings);
     this.mouseSkills.setControlMode(settings.controlMode);
@@ -723,7 +762,7 @@ export class Hud {
   private setSoundOn(on: boolean): void {
     this.soundLabel.textContent = on ? '音效' : '静音';
     this.soundButton.classList.toggle('off', !on);
-    this.soundButton.title = on ? '关掉声音（M 键）' : '打开声音（M 键）';
+    this.soundButton.title = on ? '关掉声音' : '打开声音';
     this.soundButton.setAttribute('aria-label', '音效');
     this.soundButton.setAttribute('aria-pressed', String(on));
   }
@@ -806,6 +845,7 @@ export class Hud {
     this.party.update(data.serverNow ?? now);
     this.updateCooldown(now);
     this.minimap.update(now, data.x, data.z, data.yaw);
+    this.worldMap.setPlayer(data.x, data.z, data.yaw);
     this.frames++;
     const elapsed = now - this.lastUpdate;
     if (elapsed < UPDATE_MS) return;

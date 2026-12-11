@@ -28,7 +28,7 @@ function dropCount(messages: readonly ServerMsg[], item: ItemId): number | undef
 
 describe('野外阵营战斗', () => {
   it.each(FACTIONS)('%s 的同一造型在本村出生，进视野时阵营和模型分别下发', (faction) => {
-    const world = new World(emptyMap());
+    const world = new World(emptyMap(256));
     const { conn, messages } = record();
     const appearance = defaultAppearance('female');
     const id = world.join('守村人', conn, 0, undefined, undefined, {}, null, { characterId: 1, faction, appearance });
@@ -39,7 +39,7 @@ describe('野外阵营战斗', () => {
   });
 
   it('同阵营免伤，墙会挡住近战', () => {
-    const map = emptyMap();
+    const map = emptyMap(256);
     map.blocked[80 * map.size + 81] = 1;
     const world = new World(map);
     const attacker = put(world, 1, 'stonewatch', 80.6, 80.6);
@@ -53,7 +53,7 @@ describe('野外阵营战斗', () => {
   });
 
   it('村界拒绝或解除目标时，通知客户端对应的点选请求', () => {
-    const world = new World(emptyMap());
+    const world = new World(emptyMap(256));
     const attacker = put(world, 1, 'tidebound', 143.5, 128.5);
     const enemy = put(world, 2, 'stonewatch', 141.8, 128.5);
     expect(world.setTarget(attacker.id, enemy.id, 1)).toBe(false);
@@ -73,7 +73,7 @@ describe('野外阵营战斗', () => {
 
   it('少量财物确认后才可拾取，容量不足的余量保留并按时公开', () => {
     const pending: Array<{ state: CharacterState; change: LootTransfer; confirm: (id: string, time: number) => void }> = [];
-    const world = new World(emptyMap(), () => 0.5, {
+    const world = new World(emptyMap(256), () => 0.5, {
       save() {},
       transfer(_characterId, state, change, confirm) {
         pending.push({ state, change, confirm });
@@ -118,7 +118,7 @@ describe('野外阵营战斗', () => {
   });
 
   it('断线期间能被击败，接回原实体保留复活倒计时和阵营', () => {
-    const world = new World(emptyMap());
+    const world = new World(emptyMap(256));
     const winner = put(world, 1, 'stonewatch', 80.5, 80.5, 100, {}, 'sword');
     const victim = put(world, 2, 'tidebound', 80.6, 80.7, 40, { potion: 2 });
     world.setTarget(winner.id, victim.id);
@@ -139,7 +139,7 @@ describe('野外阵营战斗', () => {
   });
 
   it('战利品已结算后重连，倒地期间仍会收到战败提示且保留装备', () => {
-    const world = new World(emptyMap());
+    const world = new World(emptyMap(256));
     const winner = put(world, 1, 'stonewatch', 80.5, 80.5);
     const victim = put(world, 2, 'tidebound', 80.6, 80.7, 12, { gold: 80 }, 'sword');
     world.setTarget(winner.id, victim.id);
@@ -158,7 +158,7 @@ describe('野外阵营战斗', () => {
 
   it('拾取结算未返回时被杀，按已确认拾取计算少量损失', () => {
     const pending: Array<{ change: LootTransfer; confirm: (id: string, time: number) => void }> = [];
-    const world = new World(emptyMap(), () => 0.5, {
+    const world = new World(emptyMap(256), () => 0.5, {
       save() {},
       transfer(_characterId, _state, change, confirm) {
         pending.push({ change, confirm });
@@ -181,7 +181,7 @@ describe('野外阵营战斗', () => {
   });
 
   it('怪物击杀保留物品，已到期的 PvP 物品无法捡起', () => {
-    const world = new World(emptyMap());
+    const world = new World(emptyMap(256));
     const victim = put(world, 1, 'tidebound', 80.5, 80.5, 8, { potion: 2 }, 'sword');
     world.spawnMonster(80.6, 80.6);
     world.tick(0);

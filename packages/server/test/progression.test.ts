@@ -241,8 +241,8 @@ describe('生态、贡献和世界首领', () => {
     const nextSpawnAt = world.scheduleDragonByClock();
     const bossState = world.getMonster(bossId)!;
     expect(bossState).toMatchObject({ monsterKind: 'ancientDragon', level: 20, maxHp: dragonStats(20).maxHp });
-    expect(bossState.x).toBe(map.bridges[1].x + map.bridges[1].w / 2);
-    expect(bossState.z).toBe(map.bridges[1].z + map.bridges[1].d / 2);
+    expect(bossState.x).toBe(map.expansion!.dragon.x);
+    expect(bossState.z).toBe(map.expansion!.dragon.z);
 
     const fullSlots: BagSlots = Array.from({ length: 40 }, () => ({
       item: 'potion' as const, count: ITEMS.potion.stackSize,

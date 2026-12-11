@@ -141,7 +141,7 @@ export interface SnapshotFrame {
 const HEADER_BYTES = 20;
 const ENTITY_BYTES = 11;
 
-/** 坐标沿用原来的百分位精度。长度从消息边界推导，长时间运行的服务器时钟保留双精度。 */
+/** 2 厘米精度让 1024 米地图仍能使用 16 位坐标，保持每实体 11 字节。 */
 export function encodeSnapshot(frame: SnapshotFrame): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(HEADER_BYTES + frame.entities.length * ENTITY_BYTES);
   const view = new DataView(bytes.buffer);
@@ -153,8 +153,8 @@ export function encodeSnapshot(frame: SnapshotFrame): Uint8Array<ArrayBuffer> {
   let at = HEADER_BYTES;
   for (const [id, x, z, state, hp] of frame.entities) {
     view.setUint32(at, id, true);
-    view.setUint16(at + 4, Math.round(x * 100), true);
-    view.setUint16(at + 6, Math.round(z * 100), true);
+    view.setUint16(at + 4, Math.round(x * 50), true);
+    view.setUint16(at + 6, Math.round(z * 50), true);
     view.setUint8(at + 8, state);
     view.setUint16(at + 9, hp, true);
     at += ENTITY_BYTES;
@@ -172,7 +172,7 @@ export function decodeSnapshot(bytes: Uint8Array): SnapshotFrame | null {
   for (let at = HEADER_BYTES; at < bytes.byteLength; at += ENTITY_BYTES) {
     const state = view.getUint8(at + 8), id = view.getUint32(at, true);
     if (!id || (state !== STATE_IDLE && state !== STATE_MOVING && state !== STATE_DEAD)) return null;
-    entities.push([id, view.getUint16(at + 4, true) / 100, view.getUint16(at + 6, true) / 100, state, view.getUint16(at + 9, true)]);
+    entities.push([id, view.getUint16(at + 4, true) / 50, view.getUint16(at + 6, true) / 50, state, view.getUint16(at + 9, true)]);
   }
   return { time, seq, base, entities };
 }

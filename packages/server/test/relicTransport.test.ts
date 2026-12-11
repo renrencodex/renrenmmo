@@ -47,7 +47,7 @@ describe('北桥遗迹物资', () => {
     }
     for (const peer of [a,ally,b,watcher]) {
       expect(notices(peer.messages).map(m => m.text)).toEqual([
-        '石溪守望的林舟在北桥遗迹取得了封印物资。','晨潮同盟的青禾在北桥遗迹附近夺得了封印物资。','石溪守望的林舟在北桥遗迹附近夺得了封印物资。']);
+        '石溪守望的林舟在北境桥取得了封印物资。','晨潮同盟的青禾在北境桥附近夺得了封印物资。','石溪守望的林舟在北境桥附近夺得了封印物资。']);
     }
     world.tick(now + RELIC.markerMs);
     const marker = latest(watcher.messages,'relicMarkers').markers[0];
@@ -184,7 +184,7 @@ describe('北桥遗迹物资', () => {
     world.villageAction(players[1], { t: 'relic', action: 'pickup', cargo }, 9100);
     world.tick(9100 + RELIC.pickupMs);
     const [first, second] = receipts[0];
-    expect(first).toBe('石溪守望的成员0在北桥遗迹取得了封印物资。');
+    expect(first).toBe('石溪守望的成员0在北境桥取得了封印物资。');
     expect(second).toBe('晨潮同盟的成员1在西岸旧哨站附近夺得了封印物资。');
     expect(receipts.every(messages => messages.length === 2 && messages[0] === first && messages[1] === second)).toBe(true);
   });

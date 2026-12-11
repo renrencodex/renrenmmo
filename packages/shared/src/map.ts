@@ -1,6 +1,6 @@
 import { placeStorySites, placeWorldSites } from './worldObjects';
 import type { WorldSites } from './worldObjects';
-import { MAP_SIZE, SPAWN_CLEAR_RADIUS } from './constants';
+import { LEGACY_MAP_SIZE, MAP_SIZE, SPAWN_CLEAR_RADIUS } from './constants';
 import type { Point } from './pathfinding';
 import { villagePositions } from './villages';
 
@@ -48,6 +48,28 @@ export interface GameMap {
   readonly obstacles: readonly Obstacle[];
   readonly bridges: readonly Bridge[];
   readonly landmarks: readonly Landmark[];
+  readonly expansion?: MapExpansion;
+}
+
+export interface MapExpansion {
+  readonly core: { x: number; z: number; w: number; d: number };
+  readonly riverCenters: Uint16Array;
+  readonly northBridge: Bridge;
+  readonly southBridge: Bridge;
+  readonly relic: Point;
+  readonly dragon: Point;
+  readonly outposts: readonly Point[];
+}
+
+export function inStarterRegion(map: GameMap, x: number, z: number): boolean {
+  const core = map.expansion?.core;
+  return !!core && x >= core.x && x < core.x + core.w && z >= core.z && z < core.z + core.d;
+}
+
+/** 桥上仍按河道中心分岸；安全区与 PvP 规则不由区域归属决定。 */
+export function riverBank(map: GameMap, x: number, z: number): 'west' | 'east' {
+  const row = Math.max(0, Math.min(map.size - 1, Math.floor(z)));
+  return x < (map.expansion?.riverCenters[row] ?? Math.round(map.size * .702)) ? 'west' : 'east';
 }
 
 /** 确定性的伪随机数生成器。同一个种子在前后端产生完全相同的序列。 */
@@ -76,13 +98,17 @@ export function emptyMap(size: number = MAP_SIZE, seed = 0): GameMap {
 
 /** 先确定河道、桥和地标之间的通路，再放置会挡路的景物。 */
 export function generateMap(seed: number, size: number = MAP_SIZE): GameMap {
+  return size === MAP_SIZE ? generateExpandedMap(seed) : generateLegacyMap(seed, size);
+}
+
+function generateLegacyMap(seed: number, size: number): GameMap {
   const { terrain, blocked } = emptyMap(size, seed);
   const rand = mulberry32(seed);
   const reserved = new Uint8Array(size * size);
   const obstacles: Obstacle[] = [];
   const center = size / 2;
   const c = Math.floor(center);
-  const scale = size / MAP_SIZE;
+  const scale = size / LEGACY_MAP_SIZE;
   const landmarks: Landmark[] = [];
   const bridges: Bridge[] = [];
 
@@ -209,6 +235,113 @@ export function generateMap(seed: number, size: number = MAP_SIZE): GameMap {
   // 最后叠加无阻挡调查点，不占用原有布局的随机数或改变宝箱与怪物候选地形。
   sites.story = placeStorySites({ seed, size, terrain, blocked, obstacles, bridges, landmarks, sites });
   return { seed, size, terrain, blocked, obstacles, bridges, landmarks, sites };
+}
+
+/** 旧地图原样嵌入中央；扩建区使用独立随机流，不能改变旧地图的种子结果。 */
+function generateExpandedMap(seed: number): GameMap {
+  const size = MAP_SIZE;
+  const old = generateLegacyMap(seed, LEGACY_MAP_SIZE);
+  const origin = (size - LEGACY_MAP_SIZE) / 2;
+  const core = { x: origin, z: origin, w: LEGACY_MAP_SIZE, d: LEGACY_MAP_SIZE };
+  const terrain = new Uint8Array(size * size);
+  const blocked = new Uint8Array(size * size);
+  const reserved = new Uint8Array(size * size);
+  const riverCenters = new Uint16Array(size);
+  const oldCenters = new Uint16Array(LEGACY_MAP_SIZE);
+  for (let z = 0; z < LEGACY_MAP_SIZE; z++) {
+    let first = -1, last = -1;
+    for (let x = 0; x < LEGACY_MAP_SIZE; x++) if (old.terrain[z * LEGACY_MAP_SIZE + x] === Terrain.Water) {
+      if (first < 0) first = x;
+      last = x;
+    }
+    const bridge = old.bridges.find(b => z >= b.z && z < b.z + b.d);
+    oldCenters[z] = first >= 0 ? Math.round((first + last) / 2) : bridge ? Math.round(bridge.x + bridge.w / 2) : oldCenters[Math.max(0, z - 1)];
+  }
+  const north = origin + oldCenters[0];
+  const south = origin + oldCenters[LEGACY_MAP_SIZE - 1];
+  for (let z = 0; z < size; z++) {
+    const center = z < origin
+      ? north + Math.round(9 * Math.sin((z - origin) / 71) + 4 * Math.sin((z - origin) / 29))
+      : z >= origin + LEGACY_MAP_SIZE
+        ? south + Math.round(9 * Math.sin((z - origin - LEGACY_MAP_SIZE + 1) / 71)
+          + 4 * Math.sin((z - origin - LEGACY_MAP_SIZE + 1) / 29))
+        : origin + oldCenters[z - origin];
+    riverCenters[z] = center;
+    for (let x = 0; x < size; x++) {
+      const index = z * size + x;
+      const west = x < center;
+      const woodland = z < origin ? west : z >= origin + LEGACY_MAP_SIZE && !west;
+      const stone = z < origin && !west;
+      terrain[index] = woodland ? Terrain.Forest : stone ? Terrain.Stone : Terrain.Meadow;
+      const delta = Math.abs(x - center);
+      if (delta <= 3) { terrain[index] = Terrain.Water; blocked[index] = 1; }
+      else if (delta <= 5) terrain[index] = Terrain.Bank;
+    }
+  }
+
+  const outerBridge = (z: number): Bridge => {
+    const centers = Array.from(riverCenters.subarray(z - 2, z + 3));
+    const x = Math.min(...centers) - 6;
+    const end = Math.max(...centers) + 7;
+    const bridge = { x, z: z - 2, w: end - x, d: 5 };
+    paintRect(terrain, size, bridge, Terrain.Bridge);
+    paintRect(blocked, size, bridge, 0);
+    return bridge;
+  };
+  const northBridge = outerBridge(240);
+  const southBridge = outerBridge(912);
+  const road = (...points: Point[]) => paintRoad(terrain, reserved, size, 1.7, points);
+  road({ x: 512, z: origin }, { x: 505, z: 240 }, { x: northBridge.x, z: 240 });
+  road({ x: 623, z: origin }, { x: 650, z: 240 }, { x: northBridge.x + northBridge.w, z: 240 });
+  road({ x: 512, z: origin + LEGACY_MAP_SIZE }, { x: 320, z: 820 }, { x: 505, z: 912 }, { x: southBridge.x, z: 912 });
+  road({ x: 623, z: origin + LEGACY_MAP_SIZE }, { x: 800, z: 820 }, { x: 650, z: 912 },
+    { x: southBridge.x + southBridge.w, z: 912 });
+  road({ x: northBridge.x - 6, z: 240 }, { x: northBridge.x + northBridge.w + 6, z: 240 });
+  road({ x: southBridge.x - 6, z: 912 }, { x: southBridge.x + southBridge.w + 6, z: 912 });
+
+  // 旧地图的任何格子都不重绘，既保住旧路线，也保住宝箱附近的占位。
+  for (let z = 0; z < LEGACY_MAP_SIZE; z++) {
+    terrain.set(old.terrain.subarray(z * LEGACY_MAP_SIZE, (z + 1) * LEGACY_MAP_SIZE), (z + origin) * size + origin);
+    blocked.set(old.blocked.subarray(z * LEGACY_MAP_SIZE, (z + 1) * LEGACY_MAP_SIZE), (z + origin) * size + origin);
+  }
+  const shift = <T extends Point>(point: T): T => ({ ...point, x: point.x + origin, z: point.z + origin });
+  const obstacles: Obstacle[] = old.obstacles.map(shift);
+  const bridges: Bridge[] = [...old.bridges.map(shift), northBridge, southBridge];
+  const landmarks: Landmark[] = old.landmarks.map(shift);
+  const sites = {
+    objects: (old.sites?.objects ?? []).map(o => ({ ...shift(o), at: shift(o.at) })),
+    props: (old.sites?.props ?? []).map(shift),
+    story: (old.sites?.story ?? []).map(shift),
+  };
+  const outposts: Point[] = [{ x: 320, z: 820 }, { x: 800, z: 820 }];
+  const random = mulberry32(seed ^ 0x587c1f2b);
+  for (let i = 0; i < 3_200; i++) {
+    const x = 2 + Math.floor(random() * (size - 4));
+    const z = 2 + Math.floor(random() * (size - 4));
+    if (x >= origin - 3 && x < origin + LEGACY_MAP_SIZE + 3 && z >= origin - 3 && z < origin + LEGACY_MAP_SIZE + 3) continue;
+    const index = z * size + x;
+    if (blocked[index] || reserved[index] || terrain[index] === Terrain.Bank || terrain[index] === Terrain.Bridge
+      || outposts.some(p => Math.hypot(x - p.x, z - p.z) < 22)) continue;
+    const tree = terrain[index] === Terrain.Forest || random() < .4;
+    blocked[index] = 1;
+    obstacles.push({ kind: tree ? 'tree' : 'rock', x, z, w: 1, d: 1, h: tree ? 4 + random() * 2 : 1 + random() });
+  }
+  for (const [index, point] of outposts.entries()) {
+    landmarks.push({ ...point, kind: 'outpost', name: index === 0 ? '西境哨站' : '东境哨站' });
+    const houses: Obstacle[] = [
+      { kind: 'house', x: point.x - 14, z: point.z - 12, w: 6, d: 5, h: 3.4 },
+      { kind: 'house', x: point.x + 9, z: point.z + 8, w: 6, d: 5, h: 3.2 },
+    ];
+    for (const house of houses) { paintRect(blocked, size, house, 1); obstacles.push(house); }
+    const x = point.x + 2, z = point.z - 5;
+    blocked[z * size + x] = 1;
+    sites.objects.push({ id: index === 0 ? 'camp_outer_west' : 'camp_outer_east', kind: 'campfire',
+      name: '边境营火', model: 'FirePit', x, z, at: { x, z: z + 1.5 } });
+  }
+  return { seed, size, terrain, blocked, obstacles, bridges, landmarks, sites,
+    expansion: { core, riverCenters, northBridge, southBridge,
+      relic: { x: northBridge.x + northBridge.w / 2, z: northBridge.z + northBridge.d / 2 },
+      dragon: { x: southBridge.x + southBridge.w / 2, z: southBridge.z + southBridge.d / 2 }, outposts } };
 }
 
 function paintRect(grid: Uint8Array, size: number, { x, z, w, d }: CellRect, value: number): void {

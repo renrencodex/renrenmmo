@@ -11,6 +11,16 @@ const AGENT_RADIUS = 0.3;
 const SQRT2 = Math.SQRT2;
 const NEIGHBOR_X = [1, -1, 0, 0, 1, 1, -1, -1];
 const NEIGHBOR_Z = [0, 0, 1, -1, 1, -1, 1, -1];
+const PAGE_BITS = 6;
+const PAGE_SIZE = 1 << PAGE_BITS;
+const PAGE_MASK = PAGE_SIZE - 1;
+
+interface PathPage {
+  g: Float64Array;
+  parent: Int32Array;
+  seen: Uint32Array;
+  closed: Uint32Array;
+}
 
 /**
  * 网格 A* 寻路，带路径平滑。
@@ -21,11 +31,9 @@ const NEIGHBOR_Z = [0, 0, 1, -1, 1, -1, 1, -1];
 export class Pathfinder {
   private readonly size: number;
   private readonly blocked: Uint8Array;
-  private readonly g: Float64Array;
-  private readonly parent: Int32Array;
+  private readonly pages: (PathPage | undefined)[];
+  private readonly pagesPerRow: number;
   /** seen[i] === searchId 表示 g[i] 在本次搜索中有效。 */
-  private readonly seen: Uint32Array;
-  private readonly closed: Uint32Array;
   private searchId = 0;
   private readonly heapNode: number[] = [];
   private readonly heapF: number[] = [];
@@ -33,12 +41,23 @@ export class Pathfinder {
   constructor(map: GameMap) {
     this.size = map.size;
     this.blocked = map.blocked;
-    const n = map.size * map.size;
-    this.g = new Float64Array(n);
-    this.parent = new Int32Array(n);
-    this.seen = new Uint32Array(n);
-    this.closed = new Uint32Array(n);
+    this.pagesPerRow = Math.ceil(map.size / PAGE_SIZE);
+    this.pages = new Array(this.pagesPerRow ** 2);
   }
+
+  private page(x: number, z: number): PathPage {
+    const key = (z >> PAGE_BITS) * this.pagesPerRow + (x >> PAGE_BITS);
+    let page = this.pages[key];
+    if (!page) {
+      const n = PAGE_SIZE * PAGE_SIZE;
+      page = { g: new Float64Array(n), parent: new Int32Array(n),
+        seen: new Uint32Array(n), closed: new Uint32Array(n) };
+      this.pages[key] = page;
+    }
+    return page;
+  }
+
+  private offset(x: number, z: number): number { return ((z & PAGE_MASK) << PAGE_BITS) | (x & PAGE_MASK); }
 
   /**
    * 返回从起点到终点的折线，第一个点是起点，最后一个点是终点。
@@ -125,42 +144,47 @@ export class Pathfinder {
 
   /** 八方向 A*，不允许斜着擦过障碍物的角。返回从起点到终点的格子下标。 */
   private search(startIdx: number, goalIdx: number, maxExpansions: number): number[] | null {
-    const { size, blocked, g, parent, seen, closed } = this;
+    const { size, blocked } = this;
     const id = ++this.searchId;
     const goalX = goalIdx % size;
     const goalZ = Math.floor(goalIdx / size);
 
     this.heapNode.length = 0;
     this.heapF.length = 0;
-    g[startIdx] = 0;
-    parent[startIdx] = -1;
-    seen[startIdx] = id;
+    const startX = startIdx % size, startZ = Math.floor(startIdx / size);
+    const startPage = this.page(startX, startZ), startOffset = this.offset(startX, startZ);
+    startPage.g[startOffset] = 0;
+    startPage.parent[startOffset] = -1;
+    startPage.seen[startOffset] = id;
     this.heapPush(startIdx, heuristic(startIdx % size, Math.floor(startIdx / size), goalX, goalZ));
 
     let expansions = 0;
     while (this.heapNode.length > 0) {
       const cur = this.heapPop();
-      if (closed[cur] === id) continue;
-      if (cur === goalIdx) return this.reconstruct(cur);
-      closed[cur] = id;
-      if (++expansions > maxExpansions) return null;
-
       const cx = cur % size;
       const cz = Math.floor(cur / size);
-      const gCur = g[cur];
+      const curPage = this.page(cx, cz), curOffset = this.offset(cx, cz);
+      if (curPage.closed[curOffset] === id) continue;
+      if (cur === goalIdx) return this.reconstruct(cur);
+      curPage.closed[curOffset] = id;
+      if (++expansions > maxExpansions) return null;
+
+      const gCur = curPage.g[curOffset];
       for (let i = 0; i < 8; i++) {
         const nx = cx + NEIGHBOR_X[i];
         const nz = cz + NEIGHBOR_Z[i];
         if (nx < 0 || nz < 0 || nx >= size || nz >= size) continue;
         const n = nz * size + nx;
-        if (blocked[n] === 1 || closed[n] === id) continue;
+        if (blocked[n] === 1) continue;
         const diagonal = i >= 4;
         if (diagonal && (blocked[cz * size + nx] === 1 || blocked[nz * size + cx] === 1)) continue;
+        const page = this.page(nx, nz), offset = this.offset(nx, nz);
+        if (page.closed[offset] === id) continue;
         const ng = gCur + (diagonal ? SQRT2 : 1);
-        if (seen[n] === id && ng >= g[n]) continue;
-        g[n] = ng;
-        parent[n] = cur;
-        seen[n] = id;
+        if (page.seen[offset] === id && ng >= page.g[offset]) continue;
+        page.g[offset] = ng;
+        page.parent[offset] = cur;
+        page.seen[offset] = id;
         this.heapPush(n, ng + heuristic(nx, nz, goalX, goalZ));
       }
     }
@@ -169,7 +193,11 @@ export class Pathfinder {
 
   private reconstruct(goalIdx: number): number[] {
     const cells: number[] = [];
-    for (let c = goalIdx; c !== -1; c = this.parent[c]) cells.push(c);
+    for (let c = goalIdx; c !== -1;) {
+      cells.push(c);
+      const x = c % this.size, z = Math.floor(c / this.size);
+      c = this.page(x, z).parent[this.offset(x, z)];
+    }
     return cells.reverse();
   }
 

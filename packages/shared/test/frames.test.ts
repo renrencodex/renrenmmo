@@ -5,12 +5,14 @@ import type { SnapshotFrame } from '../src/index';
 const frame: SnapshotFrame = { seq: 123456789, base: 8, time: 8589934691.25,
   entities: [[4200000000, 255.999, 3.125, 2, 0], [17, 1.23, 4.56, 1, 600]] };
 describe('二进制快照', () => {
-  it('保留长时间戳、32 位编号和百分位坐标，可解码合包中的切片', () => {
+  it('保留长时间戳、32 位编号和大地图坐标，可解码合包中的切片', () => {
     const bytes = encodeSnapshot(frame);
     const batch = new Uint8Array(bytes.length + 6);
     batch.set(bytes, 3);
     expect(decodeSnapshot(batch.subarray(3, -3))).toEqual({ ...frame,
-      entities: [[4200000000, 256, 3.13, 2, 0], frame.entities[1]] });
+      entities: [[4200000000, 256, 3.12, 2, 0], [17, 1.24, 4.56, 1, 600]] });
+    expect(decodeSnapshot(encodeSnapshot({ ...frame, entities: [[1, 1023.5, 1023.5, 1, 0]] }))?.entities[0])
+      .toEqual([1, 1023.5, 1023.5, 1, 0]);
   });
   it('拒绝截断、错误版本、倒序基线和非法状态', () => {
     const bytes = encodeSnapshot(frame);

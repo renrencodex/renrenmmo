@@ -60,6 +60,9 @@ export class Scenery {
   private readonly levels: { near: Batch; far: Batch; bounds: THREE.Sphere; fallbackKey?: string }[] = [];
   private readonly natureEntries: NaturePlacement[] = [];
   private readonly natureChunks: NatureChunk[] = [];
+  private readonly ownedMaterials: THREE.Material[] = [];
+  private readonly ownedGeometries: THREE.BufferGeometry[] = [];
+  private readonly ownedTextures: THREE.Texture[] = [];
   private reduced = false;
 
   constructor(private readonly nature: NatureAssets | null = null) {}
@@ -92,6 +95,7 @@ export class Scenery {
     const mineral = rockSurface();
     const weatheredRock = rockMaterial(mineral, false);
     const distantRock = rockMaterial(mineral, true);
+    this.ownedTextures.push(mineral);
     const materials: Record<Shape, THREE.Material> = {
       box: plain, produce: plain, wood: grain, trunk: grain, stone: masonryMaterial(dust), plaster: wall, gable: wall,
       rock: weatheredRock, slab: weatheredRock, pebble: distantRock,
@@ -101,6 +105,11 @@ export class Scenery {
       grass: blades, fern: blades, bloom: blades,
       contact: new THREE.MeshBasicMaterial({ map: contactTexture(), transparent: true, depthWrite: false }),
     };
+    this.ownedMaterials.push(...new Set([...Object.values(materials), distantRock]));
+    for (const material of this.ownedMaterials) {
+      const texture = (material as THREE.MeshStandardMaterial).map;
+      if (texture && texture !== wood && texture !== dust && !this.ownedTextures.includes(texture)) this.ownedTextures.push(texture);
+    }
     const geometryCache = new Map<string, THREE.BufferGeometry>();
     const transform = new THREE.Object3D();
     const color = new THREE.Color();
@@ -150,8 +159,20 @@ export class Scenery {
       } else if (fallbackKey) this.fallbacks.push({ mesh, detail, key: fallbackKey });
     }
     this.buildNature(transform);
+    this.ownedGeometries.push(...geometryCache.values());
     this.parts.clear();
     this.natureEntries.length = 0;
+  }
+
+  dispose(): void {
+    this.group.traverse(node => { if (node instanceof THREE.InstancedMesh) node.dispose(); });
+    this.group.removeFromParent();
+    this.group.clear();
+    for (const geometry of this.ownedGeometries) geometry.dispose();
+    for (const material of this.ownedMaterials) material.dispose();
+    for (const texture of this.ownedTextures) texture.dispose();
+    this.ownedGeometries.length = this.ownedMaterials.length = this.ownedTextures.length = 0;
+    this.ornaments.length = this.fallbacks.length = this.levels.length = this.natureChunks.length = 0;
   }
 
   setReducedDetail(reduced: boolean): void {

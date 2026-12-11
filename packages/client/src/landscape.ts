@@ -3,10 +3,10 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { mulberry32, Terrain, villagePositions } from '@mmo/shared';
 import type { Bridge, GameMap, Obstacle, Point, Village } from '@mmo/shared';
 import { FACTION_CRESTS } from './ui';
-import { addCottage } from './cottages';
 import { Scenery } from './scenery';
 import { createTerrain } from './terrain';
-import type { LandscapeTextures } from './terrain';
+import { VillageBuildings } from './villageBuildings';
+import type { LandscapeTextures, TerrainLayerData } from './terrain';
 import type { NatureAssets } from './natureAssets';
 
 const FULL_TURN = Math.PI * 2;
@@ -42,35 +42,72 @@ function pick<T>(palette: readonly T[], random: () => number): T {
   return palette[Math.floor(random() * palette.length)];
 }
 
-export function createLandscape(map: GameMap, textures: LandscapeTextures, nature: NatureAssets | null = null) {
+export function createLandscape(map: GameMap, textures: LandscapeTextures, nature: NatureAssets | null = null,
+  prepared?: TerrainLayerData) {
   const group = new THREE.Group();
   const scenery = new Scenery(nature);
-  const surface = createTerrain(map, textures);
+  const buildings = new VillageBuildings(map.obstacles);
+  group.add(buildings.group);
+  const core = map.expansion?.core;
+  const withinCore = (o: Obstacle) => !core || o.x >= core.x && o.x < core.x + core.w && o.z >= core.z && o.z < core.z + core.d;
+  const outerObstacles = new Map<string, Obstacle[]>();
+  const chunkSize = 64;
+  const chunkKey = (x: number, z: number) => `${x}:${z}`;
+  const surface = createTerrain(map, textures, prepared);
   group.add(surface.ground, surface.river, scenery.group);
 
   const random = mulberry32(map.seed ^ 0xf132ac43);
   for (const obstacle of map.obstacles) {
+    if (obstacle.kind === 'house') continue;
+    if (!withinCore(obstacle)) {
+      const key = chunkKey(Math.floor(obstacle.x / chunkSize), Math.floor(obstacle.z / chunkSize));
+      const entries = outerObstacles.get(key) ?? [];
+      entries.push(obstacle); outerObstacles.set(key, entries);
+      continue;
+    }
     switch (obstacle.kind) {
       case 'tree': addTree(scenery, obstacle, random); break;
       case 'rock': addRock(scenery, obstacle, map.terrain[obstacle.z * map.size + obstacle.x] as Terrain, random); break;
       case 'wall': addWall(scenery, obstacle, random); break;
-      case 'house': addCottage(scenery, obstacle, random); break;
       case 'fence': addFence(scenery, obstacle); break;
       case 'stall': if (!map.sites) addStall(scenery, obstacle, random); break;
     }
   }
   for (const bridge of map.bridges) addBridge(scenery, map, bridge, random);
-  addShoreDetails(scenery, map, mulberry32(map.seed ^ 0x45fcd711));
-  addPlants(scenery, map, mulberry32(map.seed ^ 0x78a27b51));
+  addShoreDetails(scenery, map, mulberry32(map.seed ^ 0x45fcd711), core);
+  addPlants(scenery, map, mulberry32(map.seed ^ 0x78a27b51), core);
   for (const site of map.landmarks) if (site.kind === 'village') addPlazaRim(scenery, site, random);
   addSigns(scenery, group, map);
   const standards = villagePositions(map.size).map((village) => villageStandard(scenery, village));
   group.add(...standards);
   scenery.build(textures.wood, textures.dirt);
 
+  const loaded = new Map<string, Scenery>();
+  let reducedDetail = false;
+  const loadOuter = (cx: number, cz: number): void => {
+    const key = chunkKey(cx, cz);
+    const chunk = new Scenery(nature);
+    const rand = mulberry32(map.seed ^ Math.imul(cx + 1, 0x17a445) ^ Math.imul(cz + 1, 0x9e3779b9));
+    for (const obstacle of outerObstacles.get(key) ?? []) {
+      if (obstacle.kind === 'tree') addTree(chunk, obstacle, rand);
+      else if (obstacle.kind === 'rock') addRock(chunk, obstacle, map.terrain[obstacle.z * map.size + obstacle.x] as Terrain, rand);
+      else if (obstacle.kind === 'wall') addWall(chunk, obstacle, rand);
+      else if (obstacle.kind === 'fence') addFence(chunk, obstacle);
+      else if (obstacle.kind === 'stall') addStall(chunk, obstacle, rand);
+    }
+    const bounds = { x: cx * chunkSize, z: cz * chunkSize, w: chunkSize, d: chunkSize };
+    addShoreDetails(chunk, map, rand, bounds);
+    addPlants(chunk, map, rand, bounds);
+    chunk.build(textures.wood, textures.dirt);
+    chunk.setReducedDetail(reducedDetail);
+    group.add(chunk.group); loaded.set(key, chunk);
+  };
+
   return {
     group,
     dispose() {
+      for (const chunk of loaded.values()) chunk.dispose();
+      scenery.dispose(); buildings.dispose();
       for (const standard of standards) {
         standard.material.map?.dispose();
         standard.material.dispose();
@@ -80,10 +117,31 @@ export function createLandscape(map: GameMap, textures: LandscapeTextures, natur
     update(camera: THREE.Camera, seconds: number) {
       surface.time.value = seconds;
       scenery.update(camera);
+      buildings.update(camera);
+      if (core) {
+        const cx = Math.floor(camera.position.x / chunkSize), cz = Math.floor(camera.position.z / chunkSize);
+        const desired = new Set<string>();
+        const pending: { x: number; z: number; distance: number }[] = [];
+        for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
+          const x = cx + dx, z = cz + dz;
+          if (x < 0 || z < 0 || x * chunkSize >= map.size || z * chunkSize >= map.size) continue;
+          const x0 = x * chunkSize, z0 = z * chunkSize;
+          if (x0 >= core.x && x0 + chunkSize <= core.x + core.w &&
+            z0 >= core.z && z0 + chunkSize <= core.z + core.d) continue;
+          const key = chunkKey(x, z); desired.add(key);
+          if (!loaded.has(key)) pending.push({ x, z, distance: dx * dx + dz * dz });
+        }
+        for (const [key, chunk] of loaded) if (!desired.has(key)) { chunk.dispose(); loaded.delete(key); }
+        pending.sort((a, b) => a.distance - b.distance);
+        if (pending[0]) loadOuter(pending[0].x, pending[0].z);
+        for (const chunk of loaded.values()) chunk.update(camera);
+      }
     },
     setReducedDetail(reduced: boolean) {
+      reducedDetail = reduced;
       surface.detail.value = reduced ? 0 : 1;
       scenery.setReducedDetail(reduced);
+      for (const chunk of loaded.values()) chunk.setReducedDetail(reduced);
     },
   };
 }
@@ -297,9 +355,12 @@ function addBridge(scenery: Scenery, map: GameMap, { x, z, w, d }: Bridge, rando
   }
 }
 
-function addShoreDetails(scenery: Scenery, { size, terrain, blocked }: GameMap, random: () => number): void {
-  for (let row = 2; row < size - 2; row += 3) {
-    for (let col = 1; col < size - 1; col++) {
+interface SceneBounds { x: number; z: number; w: number; d: number }
+
+function addShoreDetails(scenery: Scenery, { size, terrain, blocked }: GameMap, random: () => number,
+  bounds: SceneBounds = { x: 0, z: 0, w: size, d: size }): void {
+  for (let row = Math.max(2, bounds.z); row < Math.min(size - 2, bounds.z + bounds.d); row += 3) {
+    for (let col = Math.max(1, bounds.x); col < Math.min(size - 1, bounds.x + bounds.w); col++) {
       const cell = row * size + col;
       if (terrain[cell] !== Terrain.Bank || blocked[cell]) continue;
       const towardWater = terrain[cell + 1] === Terrain.Water ? 1 : terrain[cell - 1] === Terrain.Water ? -1 : 0;
@@ -320,12 +381,13 @@ function addShoreDetails(scenery: Scenery, { size, terrain, blocked }: GameMap, 
   }
 }
 
-function addPlants(scenery: Scenery, { size, terrain, blocked, landmarks }: GameMap, random: () => number): void {
+function addPlants(scenery: Scenery, { size, terrain, blocked, landmarks }: GameMap, random: () => number,
+  bounds: SceneBounds = { x: 0, z: 0, w: size, d: size }): void {
   const at = (x: number, z: number) => Math.floor(z) * size + Math.floor(x);
   const villages = landmarks.filter(({ kind }) => kind === 'village');
-  for (let i = 0; i < size * 19; i++) {
-    const x = random() * size;
-    const z = random() * size;
+  for (let i = 0; i < Math.round(bounds.w * bounds.d * 19 / 256); i++) {
+    const x = bounds.x + random() * Math.min(bounds.w, size - bounds.x);
+    const z = bounds.z + random() * Math.min(bounds.d, size - bounds.z);
     const index = at(x, z);
     if (blocked[index]) continue;
     const surface = terrain[index];
@@ -345,7 +407,8 @@ function addPlants(scenery: Scenery, { size, terrain, blocked, landmarks }: Game
   }
 
   const meadow = landmarks.find(({ kind }) => kind === 'meadow');
-  if (!meadow) return;
+  if (!meadow || meadow.x < bounds.x || meadow.x >= bounds.x + bounds.w ||
+    meadow.z < bounds.z || meadow.z >= bounds.z + bounds.d) return;
   for (let patch = 0; patch < 135; patch++) {
     const x = meadow.x + (random() - 0.5) * 95;
     const z = meadow.z + (random() - 0.5) * 68;

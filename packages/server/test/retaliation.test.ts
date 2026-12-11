@@ -4,7 +4,7 @@ import type { Equipment, GameMap, ServerMsg } from '@mmo/shared';
 import { World } from '../src/world';
 import type { WorldCompute } from '../src/compute';
 
-function setup(hp = 100, equipment: Equipment = {}, compute?: WorldCompute, map: GameMap = emptyMap()) {
+function setup(hp = 100, equipment: Equipment = {}, compute?: WorldCompute, map: GameMap = emptyMap(256)) {
   const world = new World(map, () => .9, undefined, compute);
   const messages: ServerMsg[] = [], observerMessages: ServerMsg[] = [];
   const conn = { send: (msg: ServerMsg) => messages.push(msg) };
@@ -45,7 +45,7 @@ describe('权威受击反击提示', () => {
   });
 
   it.each(['moving', 'pending', 'worker'] as const)('%s 状态受伤也不能发出站定反击提示', stage => {
-    const map = emptyMap(); map.blocked[85 * map.size + 80] = 1;
+    const map = emptyMap(256); map.blocked[85 * map.size + 80] = 1;
     // 工作线程暂时没有额度，或已经接单但尚未返回路线。
     const compute: WorldCompute = { hasPaths: true, pathCapacity: stage === 'pending' ? 0 : 32, submit() {} };
     const { world, id, messages, player } = setup(100, {}, stage === 'moving' ? undefined : compute, map);
@@ -63,7 +63,7 @@ describe('权威受击反击提示', () => {
   });
 
   it('玩家之间的有效伤害不触发怪物自动反击', () => {
-    const world = new World(emptyMap(), () => .9), messages: ServerMsg[] = [];
+    const world = new World(emptyMap(256), () => .9), messages: ServerMsg[] = [];
     const id = world.join('防守方', { send: msg => messages.push(msg) }, 0, { x: 80.5, z: 80.5 }, 100,
       undefined, null, { characterId: 1, faction: 'stonewatch', appearance: defaultAppearance('male') });
     const attacker = world.join('攻击方', { send() {} }, 0, { x: 81.5, z: 80.5 }, 100,
@@ -105,7 +105,7 @@ describe('权威受击反击提示', () => {
   });
 
   it('村庄内不会由附近怪物触发反击', () => {
-    const world = new World(emptyMap(), () => .9), messages: ServerMsg[] = [];
+    const world = new World(emptyMap(256), () => .9), messages: ServerMsg[] = [];
     const home = villagePosition(256, 'stonewatch');
     const id = world.join('安全区玩家', { send: msg => messages.push(msg) }, 0, home);
     world.spawnMonster(home.x + 1, home.z);

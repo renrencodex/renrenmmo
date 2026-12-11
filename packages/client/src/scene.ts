@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { merchantPosition, warehousePosition, SAFE_ZONE_RADIUS, villagePositions } from '@mmo/shared';
 import type { GameMap, Point } from '@mmo/shared';
 import { createLandscape } from './landscape';
-import type { LandscapeTextures } from './terrain';
+import type { LandscapeTextures, TerrainLayerData } from './terrain';
 import type { NatureAssets } from './natureAssets';
 import { WorldReflections } from './daylight';
 
@@ -23,7 +23,8 @@ export class WorldScene {
   private readonly landscape: ReturnType<typeof createLandscape>;
   private readonly fog = new THREE.Fog(SKY_COLOR, FOG_NEAR, FOG_FAR);
 
-  constructor(map: GameMap, textures: LandscapeTextures, renderer: THREE.WebGLRenderer, nature: NatureAssets | null = null) {
+  constructor(map: GameMap, textures: LandscapeTextures, renderer: THREE.WebGLRenderer, nature: NatureAssets | null = null,
+    prepared?: TerrainLayerData) {
     this.reflections = new WorldReflections(renderer.extensions);
     const scene = this.scene;
     scene.background = new THREE.Color(SKY_COLOR);
@@ -46,7 +47,7 @@ export class WorldScene {
     scene.add(sun, sun.target);
     this.sun = sun;
 
-    this.landscape = createLandscape(map, textures, nature);
+    this.landscape = createLandscape(map, textures, nature, prepared);
     scene.add(this.landscape.group, createSurroundings(map.size));
     for (const village of villagePositions(map.size)) {
       scene.add(createSafeZoneRing(village), createMerchantRug(merchantPosition(map.size, village.faction)));
