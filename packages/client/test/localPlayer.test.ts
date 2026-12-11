@@ -55,6 +55,15 @@ describe('LocalPlayer', () => {
     expect(player).toMatchObject({ x: 100.5, z: 100.5, moving: false });
   });
 
+  it('方向输入可限制短途寻路预算，普通点地仍可完整绕障', () => {
+    const map = emptyMap(32);
+    map.blocked[1 * map.size + 3] = 1;
+    const player = new LocalPlayer(map);
+    player.place(1.5, 1.5);
+    expect(player.findMovePath(5.5, 1.5, undefined, 0)).toBeNull();
+    expect(player.findMovePath(5.5, 1.5)).not.toBeNull();
+  });
+
   it('服务端只是慢一点、还在同一条路上时，不纠正', () => {
     const player = new LocalPlayer(emptyMap(256));
     player.place(100, 100);
