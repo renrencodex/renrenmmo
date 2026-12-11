@@ -37,11 +37,11 @@ describe.each(FACTIONS)('%s 村庄内外的权威战斗', faction => {
     const b = s.player(s.enemy, 13.5).p;
     expect(s.world.setTarget(p.id, b.id, 1)).toBe(true);
     s.world.tick(0); s.world.tick(2000);
-    expect(b.hp).toBeLessThan(b.maxHp); expect(p.firearm.rounds).toBe(5);
+    expect(b.hp).toBeLessThan(b.maxHp); expect(p.firearm.rounds).toBe(7);
     expect(s.world.moveTo(b.id, s.village.x + 14.5, b.z, 2050)).toBe(true);
     for (let now = 2050; now <= 3000; now += 50) s.world.tick(now);
     expect(s.world.inSafeZone(b.x, b.z)).toBe(false);
-    expect(p.targetId).toBe(0); expect(p.firearm.rounds).toBe(5);
+    expect(p.targetId).toBe(0); expect(p.firearm.rounds).toBe(7);
     expect(messages).toContainEqual({ t: 'targetCleared', id: b.id, seq: 1 });
   });
 
@@ -50,7 +50,7 @@ describe.each(FACTIONS)('%s 村庄内外的权威战斗', faction => {
     const b = s.player(faction, 15.5).p;
     expect(s.world.setTarget(a.id, b.id, 1)).toBe(true);
     s.world.tick(0); s.world.tick(2000);
-    expect(a.firearm.rounds).toBe(5); expect(b.hp).toBeLessThan(b.maxHp);
+    expect(a.firearm.rounds).toBe(7); expect(b.hp).toBeLessThan(b.maxHp);
   });
 
   it.each(['fireBolt', 'frostBolt', 'arcaneBurst'] as const)('守方法术 %s 正常消耗法力并命中村内入侵者', (skill: MageSpell) => {
@@ -69,10 +69,10 @@ describe.each(FACTIONS)('%s 村庄内外的权威战斗', faction => {
     const s = setup(faction), a = s.player(s.enemy, 12.5, 'mage', { mainHand: 'pistol_1' }).p;
     const { p: b, messages } = s.player(faction, 13.5, 'mage');
     b.shieldUntil = 10000; b.shieldAmount = 40;
-    a.targetId = b.id; a.firearm.rounds = 6;
+    a.targetId = b.id; a.firearm.rounds = 8;
     const mana = a.mana, lastPvp = b.lastPvpAt;
     s.world['playerAttack'](a, 0);
-    expect(a.targetId).toBe(0); expect(a.firearm.rounds).toBe(6);
+    expect(a.targetId).toBe(0); expect(a.firearm.rounds).toBe(8);
     for (const skill of ['fireBolt', 'frostBolt', 'arcaneBurst'] as const) {
       a.targetId = b.id;
       expect(s.world.useSkill(a.id, skill, 0)).toBe(false);

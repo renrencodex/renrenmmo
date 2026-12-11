@@ -93,7 +93,7 @@ describe('法师的权威战斗与资源', () => {
     for (const change of ['death', 'leave', 'evade'] as const) {
       const s = setup();
       s.world.setTarget(s.id, s.monster, 2, false, manual);
-      s.p.firearm.rounds = 6;
+      s.p.firearm.rounds = 8;
       const nearby = s.world.spawnMonster(86, 80.5, 'demon', 30);
       const other = s.world['monstersById'].get(nearby)!;
       const mana = s.p.mana;
@@ -121,7 +121,7 @@ describe('法师的权威战斗与资源', () => {
       expect(other.hp).toBeLessThan(other.maxHp);
       expect(s.p.mana).toBe(mana - 35);
       expect(s.p.skillCooldowns.arcaneBurst).toBe(cast.until + 18000);
-      expect(s.p.firearm.rounds).toBe(6);
+      expect(s.p.firearm.rounds).toBe(8);
       expect(s.p.mageCast).toBeUndefined();
       // 完成后普通选敌仍会清理失效目标，不留下永久自动攻击。
       s.world['playerAttack'](s.p, cast.until);

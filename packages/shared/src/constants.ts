@@ -3,7 +3,7 @@ import { monsterPopulation } from './monsters';
 /** 面向玩家显示的游戏版本；README 中的版本号必须同步。 */
 export const GAME_VERSION = '0.23.0';
 /** 入场协议单独版本化，更新战斗消息不能重置以地图版本为键的宝箱。 */
-export const GAME_PROTOCOL_VERSION = 31;
+export const GAME_PROTOCOL_VERSION = 32;
 
 /** 单挑仅放开同意的双方；所有时限使用服务器时钟。 */
 export const DUEL_INVITE_RANGE = 12;
@@ -89,7 +89,7 @@ export const AUTO_ATTACK_MANUAL_GRACE_MS = 1000;
 export const PISTOL_RANGE = 10;
 export const CLIENT_PISTOL_RANGE = 9.5;
 export const CLIENT_PISTOL_HOLD_RANGE = 9.8;
-export const PISTOL_MAGAZINE_SIZE = 6;
+export const PISTOL_MAGAZINE_SIZE = 8;
 export const PISTOL_RELOAD_MS = 2000;
 /** 跑动射击在全部战斗加成结算后按此倍率折算，近战不受影响。 */
 export const MOVING_PISTOL_DAMAGE_MULTIPLIER = 0.8;

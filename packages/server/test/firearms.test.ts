@@ -54,7 +54,7 @@ describe('权威手枪战斗', () => {
     gunner.messages.length = 0;
     bystander.messages.length = 0;
     world.attackInput(gunner.id, true, PISTOL_RELOAD_MS, { x: 1, z: 0 });
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 5, reloadUntil: null });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 7, reloadUntil: null });
     expect(gunner.messages).toContainEqual({ t: 'attackMiss', id: gunner.id, direction: { x: 1, z: 0 }, shot: { interval: 800 } });
     expect(bystander.messages).toContainEqual({ t: 'attackMiss', id: gunner.id, direction: { x: 1, z: 0 }, shot: { interval: 800 } });
     expect(hits(gunner.messages, gunner.id)).toHaveLength(0);
@@ -66,7 +66,7 @@ describe('权威手枪战斗', () => {
     const gunner = player(world, { mainHand: 'pistol_1' }, { x: 128.5, z: 128.5 });
     world.tick(0);
     world.tick(PISTOL_RELOAD_MS);
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 6, reloadUntil: null });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 8, reloadUntil: null });
     gunner.messages.length = 0;
     world.attackInput(gunner.id, true, PISTOL_RELOAD_MS, { x: 1, z: 0 });
     expect(gunner.messages).toContainEqual({ t: 'attackMiss', id: gunner.id, direction: { x: 1, z: 0 },
@@ -83,7 +83,7 @@ describe('权威手枪战斗', () => {
       world.tick(duration - 1);
       expect(ammunition(gunner.messages).rounds).toBe(0);
       world.tick(duration);
-      expect(ammunition(gunner.messages)).toEqual({ rounds: 6, reloadUntil: null });
+      expect(ammunition(gunner.messages)).toEqual({ rounds: 8, reloadUntil: null });
     }
   });
   it('空弹匣登录，完整装填后在近战范围外命中，子弹通过私有可靠消息同步', () => {
@@ -96,7 +96,7 @@ describe('权威手枪战斗', () => {
     expect(hits(gunner.messages, gunner.id)).toHaveLength(0);
     world.tick(2000);
     expect(world.getPlayer(target.id)?.hp).toBe(80);
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 5, reloadUntil: null });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 7, reloadUntil: null });
     expect(hits(gunner.messages, gunner.id)).toEqual([
       { t: 'hit', from: gunner.id, to: target.id, damage: 20,
         shot: { origin: { x: 80.5, z: 80.5 }, target: { x: 90.5, z: 80.5 }, interval: 800 } },
@@ -106,23 +106,23 @@ describe('权威手枪战斗', () => {
     expect(target.messages).toContainEqual({ t: 'reloadPose', id: gunner.id, until: null, completed: true });
   });
 
-  it('六发后等最后一枪冷却再换弹，装填期间不伤人、不消耗背包', () => {
+  it('八发后等最后一枪冷却再换弹，装填期间不伤人、不消耗背包', () => {
     const world = new World(emptyMap(256), () => .9, undefined, undefined, Math.random, () => 0, () => 1);
     const gunner = player(world), target = player(world, armor, { x: 89.5, z: 80.5 }, 'tidebound');
     world.setTarget(gunner.id, target.id); world.tick(0);
-    for (let time = 2000; time <= 6000; time += 800) world.tick(time);
-    expect(hits(gunner.messages, gunner.id)).toHaveLength(6);
+    for (let time = 2000; time <= 7600; time += 800) world.tick(time);
+    expect(hits(gunner.messages, gunner.id)).toHaveLength(8);
     expect(ammunition(gunner.messages)).toEqual({ rounds: 0, reloadUntil: null });
-    world.tick(6799);
-    expect(world.reload(gunner.id, 6799)).toBe(false);
-    world.tick(6800);
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 0, reloadUntil: 8800 });
-    world.tick(8799);
-    expect(hits(gunner.messages, gunner.id)).toHaveLength(6);
-    world.tick(8800);
-    expect(hits(gunner.messages, gunner.id)).toHaveLength(7);
+    world.tick(8399);
+    expect(world.reload(gunner.id, 8399)).toBe(false);
+    world.tick(8400);
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 0, reloadUntil: 10400 });
+    world.tick(10399);
+    expect(hits(gunner.messages, gunner.id)).toHaveLength(8);
+    world.tick(10400);
+    expect(hits(gunner.messages, gunner.id)).toHaveLength(9);
     expect(gunner.messages.filter(m => m.t === 'inv')).toHaveLength(1);
-    expect(world.stats.pistolShots).toBe(7);
+    expect(world.stats.pistolShots).toBe(9);
     expect(world.stats.reloadsCompleted).toBe(2);
   });
 
@@ -132,7 +132,7 @@ describe('权威手枪战斗', () => {
     const world = new World(map, () => .9, undefined, undefined, Math.random, () => 0, () => 1);
     const gunner = player(world), target = player(world, {}, { x: reason === '距离' ? 90.51 : 89.5, z: 80.5 }, 'tidebound');
     world.setTarget(gunner.id, target.id); world.tick(0); world.tick(2000);
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 6, reloadUntil: null });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 8, reloadUntil: null });
     expect(world.getPlayer(target.id)?.hp).toBe(100);
   });
 
@@ -153,14 +153,14 @@ describe('权威手枪战斗', () => {
     expect(world.reload(gunner.id, 1000)).toBe(false);
     world.tick(2000);
     expect(hits(gunner.messages, gunner.id)).toMatchObject([{ damage: 16 }]);
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 5, reloadUntil: null });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 7, reloadUntil: null });
   });
 
   it('后台寻路期间仍能射击，走远后可手动补弹', () => {
     const { world, requests } = backgroundWorld();
     const gunner = player(world), target = player(world, {}, { x: 89.5, z: 80.5 }, 'tidebound');
     world.setTarget(gunner.id, target.id); world.tick(0); world.tick(2000);
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 5, reloadUntil: null });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 7, reloadUntil: null });
     expect(world.moveTo(gunner.id, 80.5, 90.5, 2100)).toBe(true);
     world.tick(2800);
     expect(requests).toHaveLength(1);
@@ -175,21 +175,21 @@ describe('权威手枪战斗', () => {
     expect(world.getVitals(gunner.id)).toMatchObject({ x: 80.5, z: 90.5 });
     expect(world.reload(gunner.id, 6500)).toBe(true);
     world.tick(6500 + PISTOL_RELOAD_MS);
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 6, reloadUntil: null });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 8, reloadUntil: null });
   });
 
   it('后台寻路耗时超过装填时长仍正常完成自动换弹', () => {
     const { world, requests } = backgroundWorld(), gunner = player(world);
     world.moveTo(gunner.id, 80.5, 90.5, 0); world.tick(0); world.tick(3000);
     expect(requests).toHaveLength(1);
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 6, reloadUntil: null });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 8, reloadUntil: null });
     expect(world.reload(gunner.id, 3000)).toBe(false);
     requests[0].finish('unreachable');
     expect(world.reload(gunner.id, 4000)).toBe(false);
     world.tick(4000);
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 6, reloadUntil: null });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 8, reloadUntil: null });
     world.tick(6000);
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 6, reloadUntil: null });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 8, reloadUntil: null });
   });
 
   it.each(['path', 'failed'] as const)('旧任务返回 %s 不会覆盖新路线或额外射击', outcome => {
@@ -216,7 +216,7 @@ describe('权威手枪战斗', () => {
     requests[0].finish(outcome); world.tick(200);
     expect(world.getVitals(gunner.id)).toMatchObject({ x: 80.5, z: 80.5 });
     world.tick(2150);
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 6, reloadUntil: null });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 8, reloadUntil: null });
     expect(requests).toHaveLength(1);
   });
 
@@ -235,7 +235,7 @@ describe('权威手枪战斗', () => {
     }
     for (let now = 200; now <= 7000; now += 50) world.tick(now);
     expect(world.getVitals(gunner.id)).toMatchObject({ x: 80.5, z: 90.5 });
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 6, reloadUntil: null });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 8, reloadUntil: null });
   });
 
   it('原路线已绕到墙另一侧时重新寻路，等待旧结果期间装填继续', () => {
@@ -245,14 +245,14 @@ describe('权威手枪战斗', () => {
     expect(requests).toHaveLength(1);
     for (let now = 200; now <= 2500; now += 50) world.tick(now);
     expect(world.getVitals(gunner.id)).toMatchObject({ x: 82.5, z: 86.5 });
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 6, reloadUntil: null });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 8, reloadUntil: null });
     requests[0].finish(); world.tick(2550);
     // 旧结果的首段要穿墙；当前位置重算后应沿墙上方水平走，不能切回旧的拐点。
     expect(world.getVitals(gunner.id)?.x).toBeLessThan(82.5);
     expect(world.getVitals(gunner.id)?.z).toBe(86.5);
     for (let now = 2600; now <= 6000; now += 50) world.tick(now);
     expect(world.getVitals(gunner.id)).toMatchObject({ x: 79.5, z: 86.5 });
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 6, reloadUntil: null });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 8, reloadUntil: null });
   });
 
   it.each([true, false])('寻路期间重新接入（先断线：%s）不会被旧任务永久阻止换弹', disconnect => {
@@ -264,7 +264,7 @@ describe('权威手枪战斗', () => {
     requests[0].finish(); world.tick(100);
     expect(world.getVitals(gunner.id)).toMatchObject({ x: 80.5, z: 80.5 });
     world.tick(2050);
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 6, reloadUntil: null });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 8, reloadUntil: null });
   });
 
   it('寻路期间被怪物击杀，复活后旧结果不能移动人物或妨碍重新装填', () => {
@@ -281,7 +281,7 @@ describe('权威手枪战斗', () => {
     requests[0].finish(); world.tick(respawnAt + 50);
     expect(world.getVitals(gunner.id)).toEqual(at);
     world.tick(respawnAt + PISTOL_RELOAD_MS);
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 6, reloadUntil: null });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 8, reloadUntil: null });
   });
 
   it('手动补满剩余弹量，挨打不会中断换弹', () => {
@@ -292,9 +292,9 @@ describe('权威手枪战斗', () => {
     expect(world.reload(gunner.id, 2800)).toBe(true);
     world.setTarget(target.id, gunner.id); world.tick(3000);
     expect(world.getPlayer(gunner.id)!.hp).toBeLessThan(100);
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 5, reloadUntil: 4800 });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 7, reloadUntil: 4800 });
     world.tick(4800);
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 6, reloadUntil: null });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 8, reloadUntil: null });
   });
 
   it('确认后的换枪和换盾不赠送弹量，未提交的换装不能开火', () => {
@@ -314,7 +314,7 @@ describe('权威手枪战斗', () => {
     world.tick(3000);
     expect(hits(gunner.messages, gunner.id)).toHaveLength(1);
     confirm!(); world.tick(3050);
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 4, reloadUntil: null });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 6, reloadUntil: null });
   });
 
   it('同实体重连取消换弹并保留弹量，新实体必须重新装填', () => {
@@ -324,7 +324,7 @@ describe('权威手枪战斗', () => {
     world.setTarget(gunner.id, 0); world.reload(gunner.id, 2800);
     world.disconnect(gunner.id);
     world.reconnect(gunner.id, gunner.conn, 3100);
-    expect(ammunition(gunner.messages)).toEqual({ rounds: 5, reloadUntil: null });
+    expect(ammunition(gunner.messages)).toEqual({ rounds: 7, reloadUntil: null });
     world.leave(gunner.id);
     expect(ammunition(player(world).messages)).toEqual({ rounds: 0, reloadUntil: null });
   });
@@ -344,11 +344,11 @@ describe('权威手枪战斗', () => {
     world.setTarget(gunner.id, 0); world.reload(gunner.id, 2800);
     const messages: ServerMsg[] = [];
     world.reconnect(gunner.id, { send: msg => messages.push(msg) }, 3100);
-    expect(ammunition(messages)).toEqual({ rounds: 5, reloadUntil: null });
+    expect(ammunition(messages)).toEqual({ rounds: 7, reloadUntil: null });
     expect(target.messages.filter(m => m.t === 'reloadPose').at(-1))
       .toEqual({ t: 'reloadPose', id: gunner.id, until: null });
     world.tick(4800);
-    expect(ammunition(messages)).toEqual({ rounds: 5, reloadUntil: null });
+    expect(ammunition(messages)).toEqual({ rounds: 7, reloadUntil: null });
   });
 
   it('使用补给中断装填，不立即抢回饮用动作', () => {
@@ -369,7 +369,7 @@ describe('权威手枪战斗', () => {
     expect(world.inSafeZone(141.5, 128.5)).toBe(true);
     const target = world.spawnMonster(147.5, 128.5);
     world.setTarget(gunner.id, target); world.tick(0); world.tick(2000);
-    expect(ammunition(gunner.messages).rounds).toBe(6);
+    expect(ammunition(gunner.messages).rounds).toBe(8);
     expect(hits(gunner.messages, gunner.id)).toHaveLength(0);
   });
 

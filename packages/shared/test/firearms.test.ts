@@ -12,6 +12,8 @@ describe('手枪规则与互斥换装', () => {
     expect(ranged.holdRange).toBeLessThan(ranged.range);
     expect(melee.range).toBe(2);
     expect(ranged.range).toBe(10);
+    for (const item of ['apprentice_pistol', 'pistol_1', 'pistol_2', 'pistol_3', 'pistol_4', 'pistol_5', 'pistol_6', 'pistol_7', 'dragon_pistol'] as const)
+      expect(ITEMS[item].weapon?.magazineSize, item).toBe(8);
     expect(ITEMS.pistol_1.buyPrice).toBe(120);
     expect(FIELD_LOOT).not.toContain('pistol_1');
     expect(FORGE_RECIPES.find(r => r.id === 'pistol_2')).toMatchObject({ input: 'pistol_1', output: 'pistol_2', level: 5 });
@@ -50,7 +52,7 @@ describe('手枪规则与互斥换装', () => {
 
   it('换弹意图不接受客户端上报弹量，协议版本可区分旧客户端', () => {
     expect(decodeClientMsg(JSON.stringify({ t: 'reload' }))).toEqual({ t: 'reload' });
-    for (const fields of [{ rounds: 6 }, { reloadUntil: 0 }, { damage: 999 }])
+    for (const fields of [{ rounds: 8 }, { reloadUntil: 0 }, { damage: 999 }])
       expect(decodeClientMsg(JSON.stringify({ t: 'reload', ...fields }))).toBeNull();
     for (const protocolVersion of [0, -1, '1', 1.5, Number.MAX_SAFE_INTEGER + 1])
       expect(decodeClientMsg(JSON.stringify({ t: 'join', token: 'token', protocolVersion }))).toBeNull();

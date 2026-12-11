@@ -143,7 +143,7 @@ pnpm capacity --count 1000 --suite   # 单世界容量测试，使用独立测�
 **手枪与换弹**
 
 - `pistol_1` 使用 `attackProfile` 的 10 米服务端射程、9.5 米追击停止和 9.8 米保持距离，近战继续使用原规则。手枪在村内不能攻击怪物；对玩家使用阵营 PvP 规则，允许本村守方射击村内入侵者，也允许无庇护的入侵者射击村外玩家。
-- 弹匣 6 发、无限备用弹药、换弹 2 秒。弹量只在 `Player.firearm` 保存，不落库、不进入背包、不从 `hit` 推算。私有可靠 `firearmState` 同步弹量，可靠 `reloadPose` 和 `CharacterInfo.reloadUntil` 恢复旁观者动画。移动、用药、交互、换装、死亡、断线中断，受击不中断；自动换弹必须等最后一枪的冷却结束。
+- 弹匣 8 发、无限备用弹药、换弹 2 秒。弹量只在 `Player.firearm` 保存，不落库、不进入背包、不从 `hit` 推算。私有可靠 `firearmState` 同步弹量，可靠 `reloadPose` 和 `CharacterInfo.reloadUntil` 恢复旁观者动画。移动、用药、交互、换装、死亡、断线中断，受击不中断；自动换弹必须等最后一枪的冷却结束。
 - 移动排队、后台寻路和结果等待应用期间都不能射击或换弹。`Player.pathJobSeq` 保留当前后台任务的命令序号，主线程应用结果或重新排队后才解除；新命令、断线、重连和死亡使旧任务失效，迟到的结果不能清除新任务的等待状态。
 - 切枪不重置弹量；同一实体重连保留剩余弹量并取消换弹，新实体和死亡从 0 发开始。待确认的装备事务不能开火。`prepareEquipFromBag` 原子归还互斥的盾牌／手枪，容量不足整笔拒绝；试穿和属性比较使用 `equipmentWithItem`。
 - 手枪模型由 `build-firearms.mjs` 读取 Ultimate Gun Pack 原始 OBJ/MTL，枪管沿 +Z，人物独立握点 `Pistol_R`，枪口节点 `Muzzle`；不能更改剑使用的 `Weapon_R` 坐标。六种体型都有 `Pistol_Idle_Loop`、三个 `Pistol_Aim_*`、`Pistol_Shoot` 和 `Pistol_Reload`，不做枪体拆件动画。
