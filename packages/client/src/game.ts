@@ -216,6 +216,8 @@ export class Game {
   private mouseAttackSlot: MouseSlot | null = null;
   /** 目标栏也可以查看友方和安全区玩家，只有可交战的点选才进入追击。 */
   private selectedId = 0;
+  /** Tab 主动取消后暂停空闲自动索敌，直到玩家再次明确选敌。 */
+  private tabClearedTarget = false;
   private manualTarget = false;
   /** 键盘移动接管后保留目标，但松键不会把玩家重新送回怪物身边。 */
   private chaseSuspended = false;
@@ -478,6 +480,7 @@ export class Game {
     this.hud.onEditAppearance = () => this.openAppearanceEditor();
 
     window.addEventListener('resize', this.resize);
+    window.addEventListener('keydown', this.onTabKeyDown, true);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('focusin', this.onFocusIn);
@@ -826,6 +829,7 @@ export class Game {
     this.autoAttack.reset();
     this.renderer.setAnimationLoop(null);
     window.removeEventListener('resize', this.resize);
+    window.removeEventListener('keydown', this.onTabKeyDown, true);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('focusin', this.onFocusIn);
@@ -1447,6 +1451,23 @@ export class Game {
 
   private readonly onKeyDown = (ev: KeyboardEvent): void => this.handleKeyDown(ev);
 
+  private readonly onTabKeyDown = (ev: KeyboardEvent): void => this.handleTabKeyDown(ev);
+
+  /** 游戏内 Tab 在选中和取消目标间切换，始终不交给浏览器切换焦点。 */
+  private handleTabKeyDown(ev: KeyboardEvent): void {
+    if (ev.code !== 'Tab' || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (ev.repeat || ev.isComposing || ev.keyCode === 229 || document.visibilityState !== 'visible') return;
+    if (!this.selfView || this.selfDead || this.hud.panelOpen || this.hud.editingActions ||
+      this.quest?.dialog.open || this.relics.panel.mode || this.interactions.panel.hidden === false) return;
+    if (this.selectedId || this.targeting.targetId) {
+      this.tabClearedTarget = true;
+      this.cancelSelectedTarget();
+    }
+    else this.selectNearestTarget();
+  }
+
   private handleKeyDown(ev: KeyboardEvent): void {
     if (this.hud.mapOpen) {
       if (ev.key === 'Escape' || ev.key === 'm' || ev.key === 'M') {
@@ -1463,12 +1484,6 @@ export class Game {
       if (!wasActive && this.movementActive) this.beginKeyboard();
       this.updateKeyboard(performance.now(), true);
       return;
-    }
-    if (ev.code === 'Tab' && !ev.shiftKey && this.keyboardAllowed(ev) && !this.quest?.dialog.open &&
-      !this.relics.panel.mode && this.interactions.panel.hidden !== false &&
-      !(ev.target instanceof Element && ev.target.closest('button, select, summary, a, [tabindex]'))) {
-      // 没有候选目标时交还浏览器的 Tab 导航，键盘用户仍能进入 HUD 控件。
-      if (ev.repeat || this.selectNearestTarget()) { ev.preventDefault(); return; }
     }
     if (this.quest?.dialog.open || this.relics.panel.mode) return;
     if (this.interactions.panel.hidden === false) {
@@ -1505,10 +1520,7 @@ export class Game {
     else if (ev.key === 'm' || ev.key === 'M') { ev.preventDefault(); this.hud.toggleMap(); }
     else if (ev.key === 'Escape') {
       if (this.mageCast) { ev.preventDefault(); this.cancelMageCast(); return; }
-      if (this.selectedId || this.targeting.targetId) {
-        const chasing = this.targeting.targetId !== 0 && !this.chaseSuspended && !this.manualTarget && !this.autoAttack.active;
-        this.clearTarget(true, chasing ? 'stop' : 'manual');
-      }
+      if (this.selectedId || this.targeting.targetId) this.cancelSelectedTarget();
       this.interactions.close();
       this.net.send({t:'cancelInteraction'});
       this.hud.chat.collapse();
@@ -1912,6 +1924,7 @@ export class Game {
 
   /** 自动与手动选敌共用目标栏；手动再次点中同一只怪也必须接管并更新指令序号。 */
   private selectTarget(id: number, remote: Remote, automatic: boolean, manual = false, chase = true): void {
+    this.tabClearedTarget = false;
     this.input?.cancelAttack();
     this.chaseSuspended = !chase;
     // 已在追这只目标时，左键接上攻击不截断当前路线；换目标才停掉旧路线。
@@ -2100,6 +2113,12 @@ export class Game {
     if (text) this.floating.spawn(this.local.x, 2.3, this.local.z, text, 'loot-text');
   }
 
+  /** 按键取消目标时只停止目标追击，不截断玩家主动走位。 */
+  private cancelSelectedTarget(): void {
+    const chasing = this.targeting.targetId !== 0 && !this.chaseSuspended && !this.manualTarget && !this.autoAttack.active;
+    this.clearTarget(true, chasing ? 'stop' : 'manual');
+  }
+
   /** 放弃当前的目标。notify 为 false 时不通知服务器（服务器自己已经清掉了，比如玩家死亡）。 */
   private clearTarget(notify: boolean, input?: 'manual' | 'stop'): void {
     this.input?.cancelAttack();
@@ -2134,6 +2153,7 @@ export class Game {
   }
 
   private acquireAutoTarget(now: number): void {
+    if (this.tabClearedTarget) return;
     const id = this.autoAttack.acquire({
       now, self: this.local,
       busy: !!this.mageCast || this.duelSession.busy || this.movementActive || this.jumpInput === 'pending' || this.local.hasMovement || this.local.display.yaw !== undefined ||
@@ -2147,6 +2167,7 @@ export class Game {
   setAutoAttack(enabled: boolean): void {
     if (this.autoAttack.enabled === enabled) return;
     if (!enabled && this.autoAttack.active) this.clearTarget(true);
+    if (enabled) this.tabClearedTarget = false;
     this.autoAttack.enabled = enabled;
     this.autoAttack.reset();
   }

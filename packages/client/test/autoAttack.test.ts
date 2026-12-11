@@ -472,6 +472,67 @@ describe('Esc 取消目标', () => {
   });
 });
 
+describe('Tab 交替锁定和取消目标', () => {
+  function tab(shiftKey = false, repeat = false): Event {
+    return Object.assign(new Event('keydown', { cancelable: true, bubbles: true }), {
+      key: 'Tab', code: 'Tab', shiftKey, repeat,
+      ctrlKey: false, metaKey: false, altKey: false, isComposing: false, keyCode: 0,
+    });
+  }
+
+  it.each([false, true])('连续按 Tab（Shift：%s）依次锁定、取消、锁定、取消', shift => {
+    const s = gameSetup();
+    for (const [index, id] of [7, 0, 7, 0].entries()) {
+      const event = tab(shift);
+      s.call('handleTabKeyDown', event);
+      expect(event.defaultPrevented).toBe(true);
+      expect(event.cancelBubble).toBe(true);
+      expect(s.messages.at(-1)).toMatchObject({ t: 'target', id, seq: index + 1 });
+      expect(Reflect.get(s.game, 'selectedId')).toBe(id);
+    }
+    expect(s.hud.hideTarget).toHaveBeenCalledTimes(2);
+  });
+
+  it('取消追击会停步，间隔超过自动索敌保护期仍保持未锁定', () => {
+    const s = gameSetup();
+    s.call('handleTabKeyDown', tab());
+    s.local.requestMove(105.5, self.z);
+    s.call('chaseTarget', 1000);
+    expect(s.local.hasMovement).toBe(true);
+    s.call('handleTabKeyDown', tab());
+    expect(s.local.hasMovement).toBe(false);
+    expect(s.messages.at(-1)).toMatchObject({ t: 'target', id: 0, stopMove: true });
+    const count = s.messages.length;
+    s.call('acquireAutoTarget', performance.now() + AUTO_ATTACK_MANUAL_GRACE_MS + 1000);
+    expect(s.messages).toHaveLength(count);
+    s.call('handleTabKeyDown', tab());
+    expect(s.messages.at(-1)).toMatchObject({ t: 'target', id: 7, seq: 3 });
+  });
+
+  it('没有可用目标、面板打开或按键重复时仍阻止焦点跳转，不改变目标', () => {
+    const s = gameSetup();
+    s.remote.dead = true;
+    for (const event of [tab(), tab(true)]) {
+      s.call('handleTabKeyDown', event);
+      expect(event.defaultPrevented).toBe(true);
+    }
+    expect(s.messages).toHaveLength(0);
+    s.remote.dead = false;
+    s.call('selectTarget', 7, s.remote, false);
+    const previous = s.messages.length;
+    Object.assign(s.hud, { panelOpen: true });
+    const panelEvent = tab();
+    s.call('handleTabKeyDown', panelEvent);
+    expect(panelEvent.defaultPrevented).toBe(true);
+    Object.assign(s.hud, { panelOpen: false });
+    const repeatEvent = tab(false, true);
+    s.call('handleTabKeyDown', repeatEvent);
+    expect(repeatEvent.defaultPrevented).toBe(true);
+    expect(s.messages).toHaveLength(previous);
+    expect(Reflect.get(s.game, 'selectedId')).toBe(7);
+  });
+});
+
 describe('桌面鼠标战斗指令', () => {
   it('选敌入口跳过友方、尸体并选择最近的可攻击目标，随后自动追击', () => {
     const s = gameSetup();
