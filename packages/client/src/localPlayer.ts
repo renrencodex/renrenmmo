@@ -64,9 +64,9 @@ export class LocalPlayer implements Mover {
     this.stopRequestedAt = performance.now();
   }
   /** 确认腾空后从权威落点寻路。试探新目的地时保留当前路线。 */
-  findMovePath(x: number, z: number, from: Point = this.motion?.to ?? this): Point[] | null {
+  findMovePath(x: number, z: number, from: Point = this.motion?.to ?? this, maxExpansions?: number): Point[] | null {
     if (!isValidMoveTarget(this.map, from.x, from.z, x, z, CLIENT_MOVE_DISTANCE)) return null;
-    return this.pathfinder.findPath(from.x, from.z, x, z);
+    return this.pathfinder.findPath(from.x, from.z, x, z, maxExpansions);
   }
   readonly display: LocalMotionDisplay;
 

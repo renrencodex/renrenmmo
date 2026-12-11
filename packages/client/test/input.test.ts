@@ -3,6 +3,7 @@ import { PerspectiveCamera, Vector3 } from 'three';
 import { CameraRig } from '../src/camera';
 import { Game } from '../src/game';
 import { Input } from '../src/input';
+import type { VirtualJoystick } from '../src/virtualJoystick';
 
 function makeCanvas(): HTMLElement {
   const captured = new Set<number>();
@@ -15,6 +16,14 @@ function makeCanvas(): HTMLElement {
     classList: { add() {}, remove() {} },
     getBoundingClientRect: () => ({ left: 5, top: 8, width: 100, height: 100 }),
   }) as unknown as HTMLElement;
+}
+
+function groundCamera(): PerspectiveCamera {
+  const camera = new PerspectiveCamera(35, 1, 1, 100);
+  camera.position.set(0, 10, 10);
+  camera.lookAt(0, 0, 0);
+  camera.updateMatrixWorld();
+  return camera;
 }
 
 function mouse(canvas: HTMLElement, type: string, x: number, y: number, button: number, buttons: number, movementX = 0, movementY = 0, at?: number, altKey = false): void {
@@ -51,6 +60,169 @@ function mockPointerLock(canvas: HTMLElement) {
   Object.assign(doc, { exitPointerLock: exit });
   return { change, request, exit };
 }
+
+it('摇杆移动时第二指旋转视角，不触发地图点选或移动', () => {
+  const canvas = makeCanvas();
+  const rotations: number[][] = [], moves: number[][] = [], picks: number[][] = [];
+  const input = new Input(
+    canvas,
+    new PerspectiveCamera(),
+    (x, z) => moves.push([x, z]),
+    (x, y) => { picks.push([x, y]); return false; },
+    undefined,
+    (yaw, pitch) => rotations.push([yaw, pitch]),
+  );
+  input.setLandscapeTouchMode(true);
+  const touch = { pointerType: 'touch', pointerId: 12, clientX: 70, clientY: 55, button: 0, buttons: 1 };
+  canvas.dispatchEvent(Object.assign(new Event('pointerdown', { cancelable: true }), touch));
+  canvas.dispatchEvent(Object.assign(new Event('pointermove', { cancelable: true }), { ...touch, clientX: 88, clientY: 43 }));
+  canvas.dispatchEvent(Object.assign(new Event('pointerup', { cancelable: true }), { ...touch, buttons: 0 }));
+  expect(rotations).toEqual([[4.5, 1.5]]);
+  expect(picks).toEqual([]);
+  expect(moves).toEqual([]);
+  input.dispose();
+});
+
+it('右指已开始转镜头时，左指按下不会中断旋转', () => {
+  const canvas = makeCanvas();
+  const rotations: number[][] = [], zoom: number[] = [];
+  const input = new Input(canvas, new PerspectiveCamera(), vi.fn(), vi.fn(() => false),
+    factor => zoom.push(factor), (yaw, pitch) => rotations.push([yaw, pitch]));
+  input.setLandscapeTouchMode(true);
+  const right = { pointerType: 'touch', pointerId: 31, clientX: 75, clientY: 48, button: 0, buttons: 1 };
+  canvas.dispatchEvent(Object.assign(new Event('pointerdown', { cancelable: true }), right));
+  canvas.dispatchEvent(Object.assign(new Event('pointermove', { cancelable: true }), { ...right, clientX: 87 }));
+  expect(input.hasActiveLandscapeLook()).toBe(true);
+  const left = { ...right, pointerId: 32, clientX: 25 };
+  canvas.dispatchEvent(Object.assign(new Event('pointerdown', { cancelable: true }), left));
+  canvas.dispatchEvent(Object.assign(new Event('pointermove', { cancelable: true }), { ...right, clientX: 99 }));
+  expect(rotations).toEqual([[3, -0], [3, -0]]);
+  expect(zoom).toEqual([]);
+  input.dispose();
+});
+
+it('横屏右半屏轻点仍点选，拖动超过阈值后改为旋转视角', () => {
+  const canvas = makeCanvas();
+  const rotations: number[][] = [], picks: number[][] = [];
+  const input = new Input(canvas, new PerspectiveCamera(), vi.fn(), (x, y) => { picks.push([x, y]); return false; }, undefined, (yaw, pitch) => rotations.push([yaw, pitch]));
+  input.setLandscapeTouchMode(true);
+  const point = { pointerType: 'touch', pointerId: 24, clientX: 75, clientY: 48, button: 0, buttons: 1 };
+  canvas.dispatchEvent(Object.assign(new Event('pointerdown', { cancelable: true }), point));
+  canvas.dispatchEvent(Object.assign(new Event('pointermove', { cancelable: true }), { ...point, clientX: 76, clientY: 49 }));
+  canvas.dispatchEvent(Object.assign(new Event('pointerup'), { ...point, buttons: 0 }));
+  expect(picks).toEqual([[70, 40]]);
+  expect(rotations).toEqual([]);
+
+  const drag = { ...point, pointerId: 25, clientX: 75, clientY: 48 };
+  canvas.dispatchEvent(Object.assign(new Event('pointerdown', { cancelable: true }), drag));
+  canvas.dispatchEvent(Object.assign(new Event('pointermove', { cancelable: true }), { ...drag, clientX: 88, clientY: 40 }));
+  canvas.dispatchEvent(Object.assign(new Event('pointerup'), { ...drag, clientX: 88, clientY: 40, buttons: 0 }));
+  expect(picks).toEqual([[70, 40]]);
+  expect(rotations).toEqual([[13 / 4, 1]]);
+
+  const slowDrag = { ...point, pointerId: 26, clientX: 75, clientY: 48 };
+  canvas.dispatchEvent(Object.assign(new Event('pointerdown', { cancelable: true }), slowDrag));
+  input.update(performance.now() + 1000);
+  canvas.dispatchEvent(Object.assign(new Event('pointermove', { cancelable: true }), { ...slowDrag, clientX: 90 }));
+  canvas.dispatchEvent(Object.assign(new Event('pointerup'), { ...slowDrag, clientX: 90, buttons: 0 }));
+  expect(picks).toEqual([[70, 40]]);
+  expect(rotations[0]).toEqual([13 / 4, 1]);
+  expect(rotations[1][0]).toBe(15 / 4);
+  expect(rotations[1][1]).toBeCloseTo(0);
+  input.dispose();
+});
+
+it.each([30, 70])('横屏双指捏合缩放时不会旋转镜头或触发点选（第一指横坐标：%s）', (firstX) => {
+  const canvas = makeCanvas();
+  const rotations: number[][] = [], picks: number[][] = [], zoom: number[] = [];
+  const input = new Input(canvas, new PerspectiveCamera(), vi.fn(), (x, y) => { picks.push([x, y]); return false; }, (factor) => zoom.push(factor), (yaw, pitch) => rotations.push([yaw, pitch]));
+  input.setLandscapeTouchMode(true);
+  const first = { pointerType: 'touch', pointerId: 30, clientX: firstX, clientY: 48, button: 0, buttons: 1 };
+  const second = { ...first, pointerId: 31, clientX: 90, clientY: 48 };
+  canvas.dispatchEvent(Object.assign(new Event('pointerdown', { cancelable: true }), first));
+  canvas.dispatchEvent(Object.assign(new Event('pointerdown', { cancelable: true }), second));
+  canvas.dispatchEvent(Object.assign(new Event('pointermove', { cancelable: true }), { ...second, clientX: 100 }));
+  canvas.dispatchEvent(Object.assign(new Event('pointerup'), { ...first, buttons: 0 }));
+  canvas.dispatchEvent(Object.assign(new Event('pointerup'), { ...second, buttons: 0 }));
+  expect(zoom).toEqual([(90 - firstX) / (100 - firstX)]);
+  expect(rotations).toEqual([]);
+  expect(picks).toEqual([]);
+  input.dispose();
+});
+
+it.each(['mouse', 'wasd'] as const)('横屏操作模式 %s 下轻点空地只走一次，不触发鼠标技能', (mode) => {
+  const canvas = makeCanvas();
+  const moves: number[][] = [];
+  const picks: number[][] = [];
+  const skill = vi.fn();
+  const input = new Input(canvas, groundCamera(), (x, z) => moves.push([x, z]), (x, y) => {
+    picks.push([x, y]);
+    return false;
+  }, undefined, undefined, undefined, undefined, undefined, undefined, skill);
+  input.controlMode = mode;
+  input.setLandscapeTouchMode(true);
+  const point = { pointerType: 'touch', pointerId: 7, clientX: 35, clientY: 44, button: 0, buttons: 1 };
+  canvas.dispatchEvent(Object.assign(new Event('pointerdown'), point));
+  input.update(performance.now() + 1000);
+  expect(picks).toEqual([]);
+  expect(moves).toEqual([]);
+  canvas.dispatchEvent(Object.assign(new Event('pointerup'), { ...point, buttons: 0 }));
+  expect(picks).toEqual([[30, 36]]);
+  expect(moves).toHaveLength(1);
+  expect(skill).not.toHaveBeenCalled();
+  input.dispose();
+});
+
+it('竖屏保留轻点和按住移动，转成横屏时取消旧手势', () => {
+  const canvas = makeCanvas();
+  const moves = vi.fn(), pick = vi.fn(() => false);
+  const input = new Input(canvas, groundCamera(), moves, pick);
+  const first = { pointerType: 'touch', pointerId: 41, clientX: 35, clientY: 44, button: 0, buttons: 1 };
+  canvas.dispatchEvent(Object.assign(new Event('pointerdown'), first));
+  input.setLandscapeTouchMode(true);
+  canvas.dispatchEvent(Object.assign(new Event('pointerup'), { ...first, buttons: 0 }));
+  expect(moves).not.toHaveBeenCalled();
+  expect(pick).not.toHaveBeenCalled();
+
+  const second = { ...first, pointerId: 42 };
+  canvas.dispatchEvent(Object.assign(new Event('pointerdown'), second));
+  input.update(performance.now() + 1000);
+  expect(moves).not.toHaveBeenCalled();
+  canvas.dispatchEvent(Object.assign(new Event('pointerup'), { ...second, buttons: 0 }));
+  expect(moves).toHaveBeenCalledOnce();
+
+  input.setLandscapeTouchMode(false);
+  const third = { ...first, pointerId: 43 };
+  canvas.dispatchEvent(Object.assign(new Event('pointerdown'), third));
+  const now = performance.now();
+  input.update(now + 121);
+  expect(moves).toHaveBeenCalledTimes(2);
+  input.update(now + 320);
+  expect(moves).toHaveBeenCalledTimes(3);
+  canvas.dispatchEvent(Object.assign(new Event('pointerup'), { ...third, buttons: 0 }));
+  expect(pick).toHaveBeenCalledTimes(2);
+  input.dispose();
+});
+
+it('横屏轻点目标优先交互，触控笔点空地仍可移动', () => {
+  const canvas = makeCanvas();
+  const moves = vi.fn(), pick = vi.fn(() => true);
+  const input = new Input(canvas, groundCamera(), moves, pick);
+  input.setLandscapeTouchMode(true);
+  const touch = { pointerType: 'touch', pointerId: 50, clientX: 35, clientY: 44, button: 0, buttons: 1 };
+  canvas.dispatchEvent(Object.assign(new Event('pointerdown'), touch));
+  expect(pick).not.toHaveBeenCalled();
+  canvas.dispatchEvent(Object.assign(new Event('pointerup'), { ...touch, buttons: 0 }));
+  expect(pick).toHaveBeenCalledOnce();
+  expect(moves).not.toHaveBeenCalled();
+
+  pick.mockReturnValue(false);
+  const pen = { ...touch, pointerType: 'pen', pointerId: 51 };
+  canvas.dispatchEvent(Object.assign(new Event('pointerdown'), pen));
+  expect(moves).toHaveBeenCalledOnce();
+  canvas.dispatchEvent(Object.assign(new Event('pointerup'), { ...pen, buttons: 0 }));
+  input.dispose();
+});
 
 it('点商人用指针事件触发一次，抬指不再给刚打开的商品补发点击', () => {
   const canvas = makeCanvas();
@@ -479,6 +651,43 @@ function touchContact(canvas: HTMLElement, phase: 'start' | 'move' | 'end', id: 
   }));
 }
 
+it('横屏指针锁定时由真实触点后备路径接管摇杆', () => {
+  const canvas = Object.assign(makeCanvas(), { ontouchstart: null });
+  Object.assign(canvas.ownerDocument, { pointerLockElement: canvas });
+  const move = vi.fn(), pick = vi.fn(() => false);
+  const input = new Input(canvas, groundCamera(), move, pick);
+  input.setLandscapeTouchMode(true);
+  const fallback = {
+    fallbackDown: vi.fn(),
+    fallbackMove: vi.fn((id: number) => { input.cancelTouchPointer(id); return true; }),
+    fallbackUp: vi.fn(() => true),
+  } as unknown as VirtualJoystick;
+  input.setTouchFallbackJoystick(fallback);
+  touchContact(canvas, 'start', 0, 30, 1, 50);
+  touchContact(canvas, 'move', 0, 75, 1, 50);
+  touchContact(canvas, 'end', 0, 75, 0, 50);
+  expect(fallback.fallbackDown).toHaveBeenCalledWith(-1, 30, 40);
+  expect(fallback.fallbackMove).toHaveBeenCalledWith(-1, 75, 40);
+  expect(fallback.fallbackUp).toHaveBeenCalledWith(-1);
+  expect(move).not.toHaveBeenCalled();
+  expect(pick).not.toHaveBeenCalled();
+  input.dispose();
+});
+
+it('横屏 TouchEvent 后备路径的右侧拖动仍旋转镜头', () => {
+  const canvas = Object.assign(makeCanvas(), { ontouchstart: null });
+  Object.assign(canvas.ownerDocument, { pointerLockElement: canvas });
+  const rotate = vi.fn(), move = vi.fn();
+  const input = new Input(canvas, groundCamera(), move, () => false, undefined, rotate);
+  input.setLandscapeTouchMode(true);
+  touchContact(canvas, 'start', 0, 75, 1, 50);
+  touchContact(canvas, 'move', 0, 95, 1, 50);
+  touchContact(canvas, 'end', 0, 95, 0, 50);
+  expect(rotate).toHaveBeenCalledWith(5, -0);
+  expect(move).not.toHaveBeenCalled();
+  input.dispose();
+});
+
 it('手机连续轻点地图时，每次都单独点选，系统打断中的轻点作废', () => {
   const canvas = Object.assign(makeCanvas(), { ontouchstart: null });
   const pick = vi.fn(() => true);
@@ -608,7 +817,10 @@ it('切换操作模式会丢弃未完成的鼠标技能与地面导航，旧默�
   input.dispose();
 });
 
-it('WASD 鼠标长按普通攻击持续续报，切键、抬起和失焦及时停止', () => {
+it('WASD 鼠标长按普通攻击持续续报，切键、抬起和失焦及时停止', (context) => {
+  let now = 1000;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  context.onTestFinished(() => clock.mockRestore());
   const canvas = makeCanvas();
   const send = vi.fn();
   const game = Object.create(Game.prototype) as Game;
@@ -625,8 +837,10 @@ it('WASD 鼠标长按普通攻击持续续报，切键、抬起和失焦及时�
   input.controlMode = 'wasd';
   mouse(canvas, 'pointerdown', 50, 50, 0, 1);
   expect(send).toHaveBeenLastCalledWith({ t: 'attack', pressed: true });
-  const start = performance.now();
-  for (let step = 1; step <= 5; step++) input.update(start + step * 500);
+  for (let step = 1; step <= 5; step++) {
+    now += 500;
+    input.update(now);
+  }
   expect(send.mock.calls.filter(([msg]) => msg.pressed).length).toBe(6);
 
   mouse(canvas, 'pointerdown', 50, 50, 2, 3);
