@@ -1,56 +1,462 @@
 {
   "license": "CC0-1.0",
-  "source": "Medieval Village MegaKit[Source]/glTF",
   "models": [
-    "house_plaster",
-    "house_wood",
-    "house_stone"
+    "stonewatch_northwest",
+    "stonewatch_north",
+    "stonewatch_southeast",
+    "stonewatch_southwest",
+    "tidebound_northwest",
+    "tidebound_northeast",
+    "tidebound_southwest",
+    "tidebound_southeast",
+    "outpost_west_northwest",
+    "outpost_west_southeast",
+    "outpost_east_northwest",
+    "outpost_east_southeast"
+  ],
+  "packs": [
+    {
+      "name": "exteriors.glb",
+      "bytes": 1533512
+    },
+    {
+      "name": "interiors.glb",
+      "bytes": 732896
+    }
   ],
   "sources": [
     {
+      "pack": "village",
       "name": "Wall_Plaster_Window_Wide_Flat",
       "sha256": "548aab2c01d593a744a9704511068e5485d84bee6f722c50e071cf866aa2ba62"
     },
     {
+      "pack": "village",
+      "name": "WindowShutters_Wide_Flat_Closed",
+      "sha256": "5b9b105aad29aa567d40788a09f2f824856ba4c4eaf07f28d66bacab56d804a1"
+    },
+    {
+      "pack": "village",
       "name": "Wall_Plaster_Straight",
       "sha256": "3bef920cbba4d124df4ca401439d893e0569f88f56049239e3480a04008fd0ac"
     },
     {
-      "name": "Wall_Plaster_Door_Flat",
-      "sha256": "d2bf9bd8bb88068c79ec6c2bcb0915b0dfc94341f02d9612a4d97da9583e75b3"
+      "pack": "village",
+      "name": "DoorFrame_Flat_WoodDark",
+      "sha256": "e12b923833fe91ba7c26c3984b0d7860a498bc955f6092b2af9fc0f3012105c6"
     },
     {
-      "name": "Roof_FlatTiles_6x6",
-      "sha256": "35f8bb318c16da9f3de9c93dfa6364b124c2aa31b85e1213c78b8bdb12daaebf"
+      "pack": "village",
+      "name": "Door_1_Flat",
+      "sha256": "7e69ba9bcaf45238daa22b96461e9af6c80a59f422f9effb6de7f32e1fc677d8"
     },
     {
-      "name": "Wall_WoodBrick_Window_Wide_Flat",
-      "sha256": "87520f6bb4e4e3996358af9985cafd3c787d927578c2e26dffb4a06c25a8d46d"
+      "pack": "village",
+      "name": "Roof_FlatTiles_6x4",
+      "sha256": "cb6303cf8ebecfabba112edccc1cad4162b07bf242487c46462243f8d7cd5cf5"
     },
     {
+      "pack": "village",
+      "name": "Prop_Chimney",
+      "sha256": "eeda2bd328baa49ce2260b2df1f0280db4ebc3752fa784371b2da5752697c3ba"
+    },
+    {
+      "pack": "village",
+      "name": "Corner_Exterior_Wood",
+      "sha256": "8f1ad0c8d0cb656601be4b6a48ca1ed5574d182c814ff27508bc91c81d0959a0"
+    },
+    {
+      "pack": "village",
+      "name": "Prop_ExteriorBorder_Straight1",
+      "sha256": "32d565f8338fc0b50a3493bad39e5fc4e2df536ff9e1506443708e92d969f5e4"
+    },
+    {
+      "pack": "village",
       "name": "Wall_WoodBrick_Straight",
       "sha256": "3c0455b9cccd9443f8db9cd5b6862d21270df11324db5043c2c866147d976448"
     },
     {
-      "name": "Wall_WoodBrick_Door_Flat",
-      "sha256": "7b181e2030c6b449d44a26b246e2666cccce2cce6763ecb59b8f6747b510ff35"
+      "pack": "village",
+      "name": "Wall_WoodBrick_Window_Wide_Flat",
+      "sha256": "87520f6bb4e4e3996358af9985cafd3c787d927578c2e26dffb4a06c25a8d46d"
     },
     {
-      "name": "Roof_RoundTiles_6x6",
-      "sha256": "646a34dc9c8da1f2766b8c338b31e045b536a9c6efcebbd9ee44b84906cd18bb"
+      "pack": "village",
+      "name": "DoorFrame_Flat_WoodLight",
+      "sha256": "89d230cc366d2c538e5b742716ff8df8b563718422337a9a030890ee395e9f57"
     },
     {
-      "name": "Wall_UnevenBrick_Window_Wide_Flat",
-      "sha256": "3e50147bd935675187019398ea590466fbecf81b35fa3db3bae870faf2cdda43"
+      "pack": "village",
+      "name": "Roof_RoundTiles_6x4",
+      "sha256": "c7a019fb592cd0f00a8b49d8cb45aed0fea084d3dd0abe2da0ce650848999fc4"
     },
     {
+      "pack": "village",
+      "name": "Roof_FlatTiles_6x6",
+      "sha256": "35f8bb318c16da9f3de9c93dfa6364b124c2aa31b85e1213c78b8bdb12daaebf"
+    },
+    {
+      "pack": "village",
+      "name": "Roof_Dormer_FlatTile",
+      "sha256": "34cb7077e3431daf6397e76ba8bcbe63239b683a5768caaf765e2228daf2540d"
+    },
+    {
+      "pack": "village",
       "name": "Wall_UnevenBrick_Straight",
       "sha256": "3b004772bace43cc43bf76f3c75d47f68dce175510a26690468efe63bfc05f95"
     },
     {
-      "name": "Wall_UnevenBrick_Door_Flat",
-      "sha256": "51c6364927fbe67bab7dc979bb7e95a98f2444fa59fe72dc3db6e50afce4136c"
+      "pack": "village",
+      "name": "Wall_UnevenBrick_Window_Wide_Flat",
+      "sha256": "3e50147bd935675187019398ea590466fbecf81b35fa3db3bae870faf2cdda43"
+    },
+    {
+      "pack": "village",
+      "name": "DoorFrame_Flat_Brick",
+      "sha256": "494e41138191781ff96a4cc47687b3bb57ae81007d62a13a6303dd9e4cef9c75"
+    },
+    {
+      "pack": "village",
+      "name": "Corner_Exterior_Brick",
+      "sha256": "5021a098ff1c69eb388b62ed73183d7db4ddfc7cf944e0dc24c48532567cc443"
+    },
+    {
+      "pack": "village",
+      "name": "Roof_RoundTiles_4x4",
+      "sha256": "c6a7ce0649b897a7746929b44c448f4343f55ccd969ca1e4462f2f18b61676e4"
+    },
+    {
+      "pack": "village",
+      "name": "Roof_RoundTiles_6x6",
+      "sha256": "646a34dc9c8da1f2766b8c338b31e045b536a9c6efcebbd9ee44b84906cd18bb"
+    },
+    {
+      "pack": "village",
+      "name": "Roof_Dormer_RoundTile",
+      "sha256": "c204215f437c2b231aadb287c45392125afc71e8e4bf80fcefdd31de00223483"
+    },
+    {
+      "pack": "props",
+      "name": "Bed_Twin1",
+      "sha256": "fcb79a79d71d1b24b74113f83684d4e4f0c69e9dacc8b5c9078ca88d286d253e"
+    },
+    {
+      "pack": "props",
+      "name": "Table_Large",
+      "sha256": "ffd4e5b803f38f02922c2b0303ae3b5a602f7c239e717b725c0553019be8fcf2"
+    },
+    {
+      "pack": "props",
+      "name": "Shelf_Small_Bottles",
+      "sha256": "acc121bf8385e8cf4a928a7ce0ac73dc2639ef89fc5f71e3b52a83c6eec51f93"
+    },
+    {
+      "pack": "props",
+      "name": "Lantern_Wall",
+      "sha256": "9e7623e1d3a16f9212ff7cb41c939746435187f0071bd94849ee7bc6a59785a2"
+    },
+    {
+      "pack": "props",
+      "name": "Chair_1",
+      "sha256": "9c3e659f25c850990cbf8a4d850b6222110248cd5c1419a2c0f548a312dd8457"
+    },
+    {
+      "pack": "props",
+      "name": "Bed_Bunk",
+      "sha256": "1f5e853569a2c30083508e72a6bd849d87c10eb859683c2a232c768f5848ab85"
     }
   ],
-  "bytes": 339704
+  "layouts": [
+    {
+      "id": "stonewatch_northwest",
+      "furniture": [
+        {
+          "kind": "bed",
+          "x": 1,
+          "z": 1,
+          "w": 1,
+          "d": 2
+        },
+        {
+          "kind": "table",
+          "x": 3,
+          "z": 1,
+          "w": 2,
+          "d": 1
+        }
+      ]
+    },
+    {
+      "id": "stonewatch_north",
+      "furniture": [
+        {
+          "kind": "bed",
+          "x": 1,
+          "z": 1,
+          "w": 1,
+          "d": 2
+        },
+        {
+          "kind": "table",
+          "x": 3,
+          "z": 1,
+          "w": 2,
+          "d": 1
+        }
+      ]
+    },
+    {
+      "id": "stonewatch_southeast",
+      "furniture": [
+        {
+          "kind": "bed",
+          "x": 1,
+          "z": 1,
+          "w": 1,
+          "d": 2
+        },
+        {
+          "kind": "table",
+          "x": 3,
+          "z": 3,
+          "w": 2,
+          "d": 1
+        },
+        {
+          "kind": "chair",
+          "x": 4,
+          "z": 2,
+          "w": 1,
+          "d": 1
+        }
+      ]
+    },
+    {
+      "id": "stonewatch_southwest",
+      "furniture": [
+        {
+          "kind": "bed",
+          "x": 1,
+          "z": 1,
+          "w": 2,
+          "d": 1
+        },
+        {
+          "kind": "table",
+          "x": 1,
+          "z": 2,
+          "w": 1,
+          "d": 2
+        },
+        {
+          "kind": "chair",
+          "x": 2,
+          "z": 3,
+          "w": 1,
+          "d": 1
+        }
+      ]
+    },
+    {
+      "id": "tidebound_northwest",
+      "furniture": [
+        {
+          "kind": "bed",
+          "x": 1,
+          "z": 1,
+          "w": 1,
+          "d": 2
+        },
+        {
+          "kind": "table",
+          "x": 3,
+          "z": 1,
+          "w": 2,
+          "d": 1
+        }
+      ]
+    },
+    {
+      "id": "tidebound_northeast",
+      "furniture": [
+        {
+          "kind": "bed",
+          "x": 1,
+          "z": 1,
+          "w": 1,
+          "d": 2
+        },
+        {
+          "kind": "table",
+          "x": 4,
+          "z": 1,
+          "w": 2,
+          "d": 1
+        },
+        {
+          "kind": "chair",
+          "x": 5,
+          "z": 2,
+          "w": 1,
+          "d": 1
+        }
+      ]
+    },
+    {
+      "id": "tidebound_southwest",
+      "furniture": [
+        {
+          "kind": "bed",
+          "x": 1,
+          "z": 1,
+          "w": 1,
+          "d": 2
+        },
+        {
+          "kind": "table",
+          "x": 3,
+          "z": 3,
+          "w": 2,
+          "d": 1
+        },
+        {
+          "kind": "chair",
+          "x": 4,
+          "z": 2,
+          "w": 1,
+          "d": 1
+        }
+      ]
+    },
+    {
+      "id": "tidebound_southeast",
+      "furniture": [
+        {
+          "kind": "bed",
+          "x": 2,
+          "z": 1,
+          "w": 2,
+          "d": 1
+        },
+        {
+          "kind": "table",
+          "x": 3,
+          "z": 2,
+          "w": 1,
+          "d": 2
+        },
+        {
+          "kind": "chair",
+          "x": 2,
+          "z": 3,
+          "w": 1,
+          "d": 1
+        }
+      ]
+    },
+    {
+      "id": "outpost_west_northwest",
+      "furniture": [
+        {
+          "kind": "bed",
+          "x": 1,
+          "z": 1,
+          "w": 2,
+          "d": 1
+        },
+        {
+          "kind": "table",
+          "x": 1,
+          "z": 2,
+          "w": 1,
+          "d": 2
+        },
+        {
+          "kind": "chair",
+          "x": 2,
+          "z": 3,
+          "w": 1,
+          "d": 1
+        }
+      ]
+    },
+    {
+      "id": "outpost_west_southeast",
+      "furniture": [
+        {
+          "kind": "bed",
+          "x": 3,
+          "z": 1,
+          "w": 2,
+          "d": 1
+        },
+        {
+          "kind": "table",
+          "x": 4,
+          "z": 2,
+          "w": 1,
+          "d": 2
+        },
+        {
+          "kind": "chair",
+          "x": 3,
+          "z": 3,
+          "w": 1,
+          "d": 1
+        }
+      ]
+    },
+    {
+      "id": "outpost_east_northwest",
+      "furniture": [
+        {
+          "kind": "bed",
+          "x": 1,
+          "z": 1,
+          "w": 2,
+          "d": 1
+        },
+        {
+          "kind": "table",
+          "x": 1,
+          "z": 2,
+          "w": 1,
+          "d": 2
+        },
+        {
+          "kind": "chair",
+          "x": 2,
+          "z": 3,
+          "w": 1,
+          "d": 1
+        }
+      ]
+    },
+    {
+      "id": "outpost_east_southeast",
+      "furniture": [
+        {
+          "kind": "bed",
+          "x": 3,
+          "z": 1,
+          "w": 2,
+          "d": 1
+        },
+        {
+          "kind": "table",
+          "x": 4,
+          "z": 2,
+          "w": 1,
+          "d": 2
+        },
+        {
+          "kind": "chair",
+          "x": 3,
+          "z": 3,
+          "w": 1,
+          "d": 1
+        }
+      ]
+    }
+  ]
 }

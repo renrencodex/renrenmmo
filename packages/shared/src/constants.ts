@@ -20,7 +20,7 @@ export const MANUAL_ATTACK_TIMEOUT_MS = 1200;
 export const LEGACY_MAP_SIZE = 256;
 export const MAP_SIZE = 1024;
 /** 地图布局改变时递增，让旧页面在建角和预测移动前刷新。 */
-export const MAP_LAYOUT_VERSION = 10;
+export const MAP_LAYOUT_VERSION = 11;
 /** 只有宝箱布局改变才更新；剧情调查点不能重置已经落库的轮次和冷却。 */
 export const CHEST_LAYOUT_VERSION = 8;
 export function chestWorldKey(seed: number): string { return `${seed}:${CHEST_LAYOUT_VERSION}`; }

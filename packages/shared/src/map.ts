@@ -3,6 +3,7 @@ import type { WorldSites } from './worldObjects';
 import { LEGACY_MAP_SIZE, MAP_SIZE, SPAWN_CLEAR_RADIUS } from './constants';
 import type { Point } from './pathfinding';
 import { villagePositions } from './villages';
+import houseCatalog from './houseCatalog.json';
 
 export const Terrain = {
   Grass: 0,
@@ -18,16 +19,83 @@ export const Terrain = {
 export type Terrain = (typeof Terrain)[keyof typeof Terrain];
 
 /** x、z 是最小角所在的格子，w、d 是占的格数。 */
-interface CellRect {
+export interface CellRect {
   x: number;
   z: number;
   w: number;
   d: number;
 }
 
-export interface Obstacle extends CellRect {
-  kind: 'tree' | 'rock' | 'wall' | 'house' | 'fence' | 'stall';
+export type HouseStyle = 'plaster' | 'wood' | 'stone';
+export type HouseSide = 'north' | 'east' | 'south' | 'west';
+export interface HouseObstacle extends CellRect {
+  kind: 'house';
   h: number;
+  houseId: string;
+  style: HouseStyle;
+  door: HouseSide;
+}
+
+export interface SceneryObstacle extends CellRect {
+  kind: 'tree' | 'rock' | 'wall' | 'fence' | 'stall';
+  h: number;
+}
+export type Obstacle = HouseObstacle | SceneryObstacle;
+
+interface HouseDesign {
+  id: string;
+  zone: 'stonewatch' | 'tidebound' | 'outpost_west' | 'outpost_east';
+  dx: number; dz: number; w: number; d: number; h: number;
+  style: HouseStyle; door: HouseSide;
+}
+const HOUSE_DESIGNS = houseCatalog as readonly HouseDesign[];
+
+export function houseRoom(house: HouseObstacle): CellRect {
+  return { x: house.x + 1, z: house.z + 1, w: house.w - 2, d: house.d - 2 };
+}
+
+/** 门洞占两个完整格子，人物和怪物的半径均能通过。 */
+export function houseDoorCells(house: HouseObstacle): readonly Point[] {
+  const alongX = house.x + Math.floor((house.w - 2) / 2);
+  const alongZ = house.z + Math.floor((house.d - 2) / 2);
+  switch (house.door) {
+    case 'north': return [{ x: alongX, z: house.z }, { x: alongX + 1, z: house.z }];
+    case 'south': return [{ x: alongX, z: house.z + house.d - 1 }, { x: alongX + 1, z: house.z + house.d - 1 }];
+    case 'west': return [{ x: house.x, z: alongZ }, { x: house.x, z: alongZ + 1 }];
+    case 'east': return [{ x: house.x + house.w - 1, z: alongZ }, { x: house.x + house.w - 1, z: alongZ + 1 }];
+  }
+}
+
+export interface HouseFurniture extends CellRect { kind: 'bed' | 'table' | 'chair' }
+
+/** 大型家具占格与显示都从这里取，余下的过道至少一格宽。 */
+export function houseFurniture(house: HouseObstacle): readonly HouseFurniture[] {
+  const rearZ = house.door === 'north' ? house.z + house.d - 2 : house.z + 1;
+  const rearX = house.door === 'west' ? house.x + house.w - 2 : house.x + 1;
+  if (house.door === 'north' || house.door === 'south') {
+    const furniture: HouseFurniture[] = [
+      { kind: 'bed', x: house.x + 1, z: house.z + 1, w: 1, d: 2 },
+      { kind: 'table', x: house.x + house.w - 3, z: rearZ, w: 2, d: 1 },
+    ];
+    if (house.d > 4) furniture.push({ kind: 'chair', x: house.x + house.w - 2,
+      z: house.door === 'north' ? rearZ - 1 : rearZ + 1, w: 1, d: 1 });
+    return furniture;
+  }
+  return [
+    { kind: 'bed', x: house.door === 'west' ? rearX - 1 : rearX, z: house.z + 1, w: 2, d: 1 },
+    { kind: 'table', x: rearX, z: house.z + house.d - 3, w: 1, d: 2 },
+    { kind: 'chair', x: house.door === 'west' ? rearX - 1 : rearX + 1,
+      z: house.z + house.d - 2, w: 1, d: 1 },
+  ];
+}
+
+function carveHouses(blocked: Uint8Array, size: number, obstacles: readonly Obstacle[]): void {
+  for (const obstacle of obstacles) {
+    if (obstacle.kind !== 'house') continue;
+    paintRect(blocked, size, houseRoom(obstacle), 0);
+    for (const cell of houseDoorCells(obstacle)) paintRect(blocked, size, { ...cell, w: 1, d: 1 }, 0);
+    for (const furniture of houseFurniture(obstacle)) paintRect(blocked, size, furniture, 1);
+  }
 }
 
 export type Bridge = CellRect;
@@ -175,11 +243,15 @@ function generateLegacyMap(seed: number, size: number): GameMap {
       { x: east + 5 * scale, z: (middle + south) / 2 }, { x: east, z: south });
     for (const z of [north, south]) road(1.7, { x: west, z }, { x: east, z });
 
-    // 这些建筑的入口和缺口随道路一起规划。不同种子改变周边景物，不挪动地标。
-    place({ kind: 'house', x: c - 14, z: c - 15, w: 6, d: 4, h: 3.1 });
-    place({ kind: 'house', x: c - 3, z: c - 20, w: 6, d: 4, h: 3.5 });
-    place({ kind: 'house', x: c + 10, z: c + 12, w: 6, d: 5, h: 3.1 });
-    place({ kind: 'house', x: c - 17, z: c + 9, w: 6, d: 5, h: 3.2 });
+    // 房屋入口朝向聚落空地；西北角旧位置与出生空地相交，向北挪一格补齐第四栋。
+    for (const design of HOUSE_DESIGNS) {
+      if (design.zone === 'stonewatch') place({ kind: 'house', houseId: design.id,
+        style: design.style, door: design.door, x: c + design.dx, z: c + design.dz,
+        w: design.w, d: design.d, h: design.h });
+      if (eastVillage && design.zone === 'tidebound') place({ kind: 'house', houseId: design.id,
+        style: design.style, door: design.door, x: eastVillage.x + design.dx, z: c + design.dz,
+        w: design.w, d: design.d, h: design.h });
+    }
     place({ kind: 'stall', x: c + 10, z: c - 14, w: 4, d: 3, h: 2.3 });
     place({ kind: 'stall', x: c + 15, z: c - 9, w: 3, d: 3, h: 2.1 });
     place({ kind: 'fence', x: c - 18, z: c + 10, w: 1, d: 6, h: 0.95 });
@@ -187,10 +259,6 @@ function generateLegacyMap(seed: number, size: number): GameMap {
     place({ kind: 'fence', x: c - 15, z: c - 15, w: 1, d: 5, h: 0.95 });
     if (eastVillage) {
       const x = eastVillage.x;
-      place({ kind: 'house', x: x - 15, z: c - 16, w: 6, d: 4, h: 3.4 });
-      place({ kind: 'house', x: x + 4, z: c - 19, w: 7, d: 5, h: 3.2 });
-      place({ kind: 'house', x: x - 10, z: c + 15, w: 6, d: 5, h: 3.6 });
-      place({ kind: 'house', x: x + 10, z: c + 10, w: 5, d: 5, h: 3.2 });
       place({ kind: 'stall', x: x - 16, z: c + 10, w: 4, d: 3, h: 2.3 });
       place({ kind: 'stall', x: x + 7, z: c + 16, w: 3, d: 3, h: 2.1 });
       place({ kind: 'fence', x: x + 7, z: c + 14, w: 6, d: 1, h: 0.95 });
@@ -232,6 +300,7 @@ function generateLegacyMap(seed: number, size: number): GameMap {
   }
 
   keepLandConnected(blocked, size, c * size + c, obstacles);
+  carveHouses(blocked, size, obstacles);
   // 最后叠加无阻挡调查点，不占用原有布局的随机数或改变宝箱与怪物候选地形。
   sites.story = placeStorySites({ seed, size, terrain, blocked, obstacles, bridges, landmarks, sites });
   return { seed, size, terrain, blocked, obstacles, bridges, landmarks, sites };
@@ -328,11 +397,13 @@ function generateExpandedMap(seed: number): GameMap {
   }
   for (const [index, point] of outposts.entries()) {
     landmarks.push({ ...point, kind: 'outpost', name: index === 0 ? '西境哨站' : '东境哨站' });
-    const houses: Obstacle[] = [
-      { kind: 'house', x: point.x - 14, z: point.z - 12, w: 6, d: 5, h: 3.4 },
-      { kind: 'house', x: point.x + 9, z: point.z + 8, w: 6, d: 5, h: 3.2 },
-    ];
+    const zone = index === 0 ? 'outpost_west' : 'outpost_east';
+    const houses: HouseObstacle[] = HOUSE_DESIGNS.filter(design => design.zone === zone).map(design => ({
+      kind: 'house', houseId: design.id, style: design.style, door: design.door,
+      x: point.x + design.dx, z: point.z + design.dz, w: design.w, d: design.d, h: design.h,
+    }));
     for (const house of houses) { paintRect(blocked, size, house, 1); obstacles.push(house); }
+    carveHouses(blocked, size, houses);
     const x = point.x + 2, z = point.z - 5;
     blocked[z * size + x] = 1;
     sites.objects.push({ id: index === 0 ? 'camp_outer_west' : 'camp_outer_east', kind: 'campfire',

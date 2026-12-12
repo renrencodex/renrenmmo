@@ -26,6 +26,8 @@ describe('双村低等级怪物规划', () => {
     );
     expect(spawns.some(s => s.level === 10)).toBe(true);
     for (const spawn of spawns) {
+      expect(map.obstacles.some(o => o.kind === 'house' && spawn.x >= o.x && spawn.x < o.x + o.w
+        && spawn.z >= o.z && spawn.z < o.z + o.d), `怪物出生在房屋内：${spawn.x},${spawn.z}`).toBe(false);
       expect(inStarterRegion(map, spawn.x, spawn.z), `${spawn.kind} ${spawn.level} 级的区域`).toBe(spawn.level <= 10);
       if (spawn.level > 10) {
         const habitat = habitats.get(spawn.habitatId!)!;
@@ -80,6 +82,8 @@ describe('双村低等级怪物规划', () => {
       if (point.level >= 7) for (const starter of starters) expect(Math.hypot(point.x - starter.x, point.z - starter.z)).toBeGreaterThanOrEqual(STARTER_HIGH_LEVEL_MARGIN);
     }
     for (const habitat of habitats.values()) {
+      expect(habitat.points.some(point => map.obstacles.some(o => o.kind === 'house'
+        && point.x >= o.x && point.x < o.x + o.w && point.z >= o.z && point.z < o.z + o.d))).toBe(false);
       expect(habitat.points.every(p => isWalkable(map, p.x, p.z)
         && !excludedTerrain.has(map.terrain[Math.floor(p.z) * map.size + Math.floor(p.x)])
         && villagePositions(map.size).every(v => Math.hypot(p.x - v.x, p.z - v.z) >= SAFE_ZONE_RADIUS + 6)

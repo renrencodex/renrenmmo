@@ -72,6 +72,25 @@ describe('World', () => {
     }
   });
 
+  it('旧存档落在新增房屋墙体时移到室外并保存新位置', () => {
+    const house = { kind: 'house' as const, houseId: 'new_house', style: 'plaster' as const,
+      door: 'south' as const, x: 10, z: 10, w: 6, d: 4, h: 3.1 };
+    const map = { ...emptyMap(32), obstacles: [house] };
+    for (let z = house.z; z < house.z + house.d; z++)
+      for (let x = house.x; x < house.x + house.w; x++) map.blocked[z * map.size + x] = 1;
+    const saved: unknown[] = [];
+    const world = new World(map, () => .5, {
+      save(characterId, state) { saved.push({ characterId, state }); },
+      transfer() {},
+    });
+    const id = world.join('旧角色', new FakeConn(), 1000, { x: 12.5, z: 10.5 });
+    const player = world.getPlayer(id)!;
+    expect(player.x).toBe(12.5);
+    expect(player.z).toBe(9.5);
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({ characterId: id, state: { x: 12.5, z: 9.5 } });
+  });
+
   it('视野内的玩家互相可见，视野外的互不可见', () => {
     const world = new World(emptyMap(256));
     const a = new FakeConn();

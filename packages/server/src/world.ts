@@ -589,7 +589,8 @@ export class World {
     profile?: PlayerProfile,
   ): number {
     const id = this.nextId++;
-    const pos = spawn ?? this.randomSpawn(profile?.faction);
+    const pos = spawn ? this.restoreWalkableSpawn(spawn) ?? this.randomSpawn(profile?.faction)
+      : this.randomSpawn(profile?.faction);
     const xp = profile?.xp ?? 0;
     const level = levelForXp(xp);
     const quests = readQuestState(profile?.quests, level);
@@ -681,6 +682,8 @@ export class World {
     this.grantPendingDragonRewards(player, now);
     this.sendSetState(player, now);
     if (repairedBoard) this.checkpoint(player);
+    if (spawn && (spawn.x !== pos.x || spawn.z !== pos.z))
+      this.persistence?.save(characterId, this.getSaveState(id)!);
     return id;
   }
 
@@ -4142,6 +4145,23 @@ export class World {
       if (isWalkable(this.map, x, z)) return { x, z };
     }
     return { x: center.x + 0.5, z: center.z + 0.5 };
+  }
+
+  /** 地图版本更新后，旧存档可能位于新房屋的墙体里；优先移到附近室外。 */
+  private restoreWalkableSpawn(saved: Point): Point | null {
+    if (isWalkable(this.map, saved.x, saved.z)) return saved;
+    if (!Number.isFinite(saved.x) || !Number.isFinite(saved.z)) return null;
+    const sx = Math.floor(saved.x), sz = Math.floor(saved.z);
+    let nearest: Point | null = null;
+    let best = Infinity;
+    for (let dz = -8; dz <= 8; dz++) for (let dx = -8; dx <= 8; dx++) {
+      const x = sx + dx + .5, z = sz + dz + .5;
+      if (!isWalkable(this.map, x, z) || this.map.obstacles.some(o => o.kind === 'house'
+        && x >= o.x && x < o.x + o.w && z >= o.z && z < o.z + o.d)) continue;
+      const distance = (x - saved.x) ** 2 + (z - saved.z) ** 2;
+      if (distance < best) { best = distance; nearest = { x, z }; }
+    }
+    return nearest;
   }
 }
 

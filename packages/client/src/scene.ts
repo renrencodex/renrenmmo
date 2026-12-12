@@ -56,8 +56,8 @@ export class WorldScene {
     this.followSun(map.size / 2, map.size / 2);
   }
 
-  update(camera: THREE.Camera, seconds: number): void {
-    this.landscape.update(camera, seconds);
+  update(camera: THREE.Camera, seconds: number, local: Point, dt: number): void {
+    this.landscape.update(camera, seconds, local, dt);
   }
 
   dispose(): void {

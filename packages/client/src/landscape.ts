@@ -114,10 +114,10 @@ export function createLandscape(map: GameMap, textures: LandscapeTextures, natur
         standard.geometry.dispose();
       }
     },
-    update(camera: THREE.Camera, seconds: number) {
+    update(camera: THREE.Camera, seconds: number, local: Point, dt: number) {
       surface.time.value = seconds;
       scenery.update(camera);
-      buildings.update(camera);
+      buildings.update(camera, local, dt);
       if (core) {
         const cx = Math.floor(camera.position.x / chunkSize), cz = Math.floor(camera.position.z / chunkSize);
         const desired = new Set<string>();
@@ -141,6 +141,7 @@ export function createLandscape(map: GameMap, textures: LandscapeTextures, natur
       reducedDetail = reduced;
       surface.detail.value = reduced ? 0 : 1;
       scenery.setReducedDetail(reduced);
+      buildings.setReducedDetail(reduced);
       for (const chunk of loaded.values()) chunk.setReducedDetail(reduced);
     },
   };

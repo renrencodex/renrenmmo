@@ -1,0 +1,14 @@
+[
+  { "id": "stonewatch_northwest", "zone": "stonewatch", "dx": -14, "dz": -16, "w": 6, "d": 4, "h": 3.1, "style": "plaster", "door": "south" },
+  { "id": "stonewatch_north", "zone": "stonewatch", "dx": -3, "dz": -20, "w": 6, "d": 4, "h": 3.5, "style": "wood", "door": "south" },
+  { "id": "stonewatch_southeast", "zone": "stonewatch", "dx": 10, "dz": 12, "w": 6, "d": 5, "h": 3.1, "style": "plaster", "door": "north" },
+  { "id": "stonewatch_southwest", "zone": "stonewatch", "dx": -17, "dz": 9, "w": 6, "d": 5, "h": 3.2, "style": "stone", "door": "east" },
+  { "id": "tidebound_northwest", "zone": "tidebound", "dx": -15, "dz": -16, "w": 6, "d": 4, "h": 3.4, "style": "wood", "door": "south" },
+  { "id": "tidebound_northeast", "zone": "tidebound", "dx": 4, "dz": -19, "w": 7, "d": 5, "h": 3.2, "style": "stone", "door": "south" },
+  { "id": "tidebound_southwest", "zone": "tidebound", "dx": -10, "dz": 15, "w": 6, "d": 5, "h": 3.6, "style": "plaster", "door": "north" },
+  { "id": "tidebound_southeast", "zone": "tidebound", "dx": 10, "dz": 10, "w": 5, "d": 5, "h": 3.2, "style": "wood", "door": "west" },
+  { "id": "outpost_west_northwest", "zone": "outpost_west", "dx": -14, "dz": -12, "w": 6, "d": 5, "h": 3.4, "style": "stone", "door": "east" },
+  { "id": "outpost_west_southeast", "zone": "outpost_west", "dx": 9, "dz": 8, "w": 6, "d": 5, "h": 3.2, "style": "wood", "door": "west" },
+  { "id": "outpost_east_northwest", "zone": "outpost_east", "dx": -14, "dz": -12, "w": 6, "d": 5, "h": 3.4, "style": "stone", "door": "east" },
+  { "id": "outpost_east_southeast", "zone": "outpost_east", "dx": 9, "dz": 8, "w": 6, "d": 5, "h": 3.2, "style": "wood", "door": "west" }
+]

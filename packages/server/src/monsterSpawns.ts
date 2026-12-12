@@ -3,7 +3,17 @@ import {
   mulberry32, REGULAR_MONSTER_KINDS, SAFE_ZONE_RADIUS, STARTER_DISTANCE_BAND, STARTER_HIGH_LEVEL_MARGIN,
   STARTER_MONSTERS, STARTER_SECTOR_OFFSET, Terrain, villageAt, villagePositions, riverBank,
 } from '@mmo/shared';
-import type { Faction, GameMap, Point, RegularMonsterKind, Village } from '@mmo/shared';
+import type { Faction, GameMap, HouseObstacle, Point, RegularMonsterKind, Village } from '@mmo/shared';
+
+const housesByMap = new WeakMap<GameMap, readonly HouseObstacle[]>();
+function houseFootprints(map: GameMap): readonly HouseObstacle[] {
+  let houses = housesByMap.get(map);
+  if (!houses) {
+    houses = map.obstacles.filter((obstacle): obstacle is HouseObstacle => obstacle.kind === 'house');
+    housesByMap.set(map, houses);
+  }
+  return houses;
+}
 
 export interface MonsterSpawn extends Point {
   kind: RegularMonsterKind;
@@ -50,6 +60,8 @@ function reachableLand(map: GameMap, village: Village): Uint8Array {
 function validSpawn(map: GameMap, villages: readonly Village[], point: Point): boolean {
   const terrain = map.terrain[Math.floor(point.z) * map.size + Math.floor(point.x)];
   return isWalkable(map, point.x, point.z)
+    && !houseFootprints(map).some(house => point.x >= house.x && point.x < house.x + house.w
+      && point.z >= house.z && point.z < house.z + house.d)
     && terrain !== Terrain.Road && terrain !== Terrain.Village && terrain !== Terrain.Bridge && terrain !== Terrain.Water
     && villages.every(v => Math.hypot(point.x - v.x, point.z - v.z) >= SAFE_ZONE_RADIUS + MONSTER_SPAWN_SAFE_MARGIN)
     && (map.sites?.objects ?? []).every(o => Math.hypot(point.x - o.at.x, point.z - o.at.z) >= MONSTER_SPAWN_OBJECT_MARGIN);

@@ -1,98 +1,220 @@
-// Medieval Village MegaKit CC0 部件离线组合；运行时只加载优化后的建筑包。
+// 用 CC0 模块离线组合建筑。占地、门向与游戏地图共用 houseCatalog。
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { Document, NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, EXTTextureWebP } from '@gltf-transform/extensions';
-import { dedup, mergeDocuments, prune, quantize, unpartition } from '@gltf-transform/functions';
+import { dedup, getBounds, join, mergeDocuments, prune, unpartition } from '@gltf-transform/functions';
 import sharp from 'sharp';
+import houses from '../../packages/shared/src/houseCatalog.json' with { type: 'json' };
 
 const root = process.argv[2] ?? '/root/workspace/default/material';
-const source = path.join(root, 'Medieval Village MegaKit[Source]');
-const dir = path.join(source, 'glTF');
+const village = path.join(root, 'Medieval Village MegaKit[Source]');
+const props = path.join(root, 'Fantasy Props MegaKit[Pro]');
+const sourceDirs = { village: path.join(village, 'glTF'), props: path.join(props, 'Exports/glTF') };
 const out = process.argv[3] ?? new URL('../../packages/client/public/models/village', import.meta.url).pathname;
-const license = fs.readFileSync(path.join(source, 'License_Source.txt'), 'utf8');
-if (!license.includes('CC0 1.0')) throw new Error('村庄素材授权与预期不一致');
+const licenses = [village, props].map((directory, index) => fs.readFileSync(path.join(directory,
+  index === 0 ? 'License_Source.txt' : 'License_Pro.txt'), 'utf8'));
+if (licenses.some(license => !license.includes('CC0 1.0'))) throw new Error('建筑素材授权与预期不一致');
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
-const doc = new Document();
-const scene = doc.createScene('village');
-doc.getRoot().setDefaultScene(scene);
-const templates = new Map();
-const sources = [];
+const WALL_HEIGHT = 2.35;
+const wallStyles = {
+  plaster: { wall: 'Wall_Plaster', roof: 'Roof_FlatTiles', corner: 'Corner_Exterior_Wood', frame: 'DoorFrame_Flat_WoodDark' },
+  wood: { wall: 'Wall_WoodBrick', roof: 'Roof_RoundTiles', corner: 'Corner_Exterior_Wood', frame: 'DoorFrame_Flat_WoodLight' },
+  stone: { wall: 'Wall_UnevenBrick', roof: 'Roof_FlatTiles', corner: 'Corner_Exterior_Brick', frame: 'DoorFrame_Flat_Brick' },
+};
 
-async function template(name) {
-  if (templates.has(name)) return templates.get(name);
-  const file = path.join(dir, name + '.gltf');
-  const bytes = fs.readFileSync(file);
-  const json = JSON.parse(bytes);
-  const resources = {};
-  for (const entry of [...(json.buffers ?? []), ...(json.images ?? [])]) {
-    if (entry.uri && !entry.uri.startsWith('data:'))
-      resources[entry.uri] = new Uint8Array(fs.readFileSync(path.join(dir, decodeURIComponent(entry.uri))));
+function createPack(packName) {
+  const doc = new Document();
+  const scene = doc.createScene(packName);
+  doc.getRoot().setDefaultScene(scene);
+  const templates = new Map();
+  const sources = [];
+
+  async function template(pack, name) {
+    const key = `${pack}:${name}`;
+    if (templates.has(key)) return templates.get(key);
+    const file = path.join(sourceDirs[pack], `${name}.gltf`);
+    const bytes = fs.readFileSync(file);
+    const json = JSON.parse(bytes);
+    const resources = {};
+    for (const entry of [...(json.buffers ?? []), ...(json.images ?? [])]) {
+      if (entry.uri && !entry.uri.startsWith('data:'))
+        resources[entry.uri] = new Uint8Array(fs.readFileSync(path.join(sourceDirs[pack], decodeURIComponent(entry.uri))));
+    }
+    const imported = await io.readJSON({ json, resources });
+    const original = imported.getRoot().getDefaultScene() ?? imported.getRoot().listScenes()[0];
+    const bounds = getBounds(original);
+    const copied = mergeDocuments(doc, imported).get(original);
+    const children = [...copied.listChildren()];
+    for (const mesh of doc.getRoot().listMeshes()) mesh.setName('');
+    const result = { children, bounds };
+    templates.set(key, result);
+    sources.push({ pack, name, sha256: createHash('sha256').update(bytes).digest('hex') });
+    copied.dispose();
+    return result;
   }
-  const imported = await io.readJSON({ json, resources });
-  const original = imported.getRoot().getDefaultScene() ?? imported.getRoot().listScenes()[0];
-  const copied = mergeDocuments(doc, imported).get(original);
-  const children = [...copied.listChildren()];
-  templates.set(name, children);
-  sources.push({ name, sha256: createHash('sha256').update(bytes).digest('hex') });
-  copied.dispose();
-  return children;
-}
 
-function cloneTree(node) {
-  const copy = doc.createNode(node.getName())
-    .setTranslation(node.getTranslation())
-    .setRotation(node.getRotation())
-    .setScale(node.getScale());
-  if (node.getMesh()) copy.setMesh(node.getMesh());
-  for (const child of node.listChildren()) copy.addChild(cloneTree(child));
-  return copy;
-}
-
-async function part(parent, name, x, y, z, yaw = 0, scale = [1, 1, 1]) {
-  const wrapper = doc.createNode(name + '_placed')
-    .setTranslation([x, y, z])
-    .setRotation([0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)])
-    .setScale(scale);
-  for (const node of await template(name)) wrapper.addChild(cloneTree(node));
-  parent.addChild(wrapper);
-}
-
-const designs = [
-  { id: 'house_plaster', wall: 'Wall_Plaster', roof: 'Roof_FlatTiles_6x6' },
-  { id: 'house_wood', wall: 'Wall_WoodBrick', roof: 'Roof_RoundTiles_6x6' },
-  { id: 'house_stone', wall: 'Wall_UnevenBrick', roof: 'Roof_FlatTiles_6x6' },
-];
-for (const design of designs) {
-  const house = doc.createNode(design.id);
-  scene.addChild(house);
-  for (const x of [-2, 0, 2]) {
-    await part(house, `${design.wall}_${x === 0 ? 'Door_Flat' : 'Window_Wide_Flat'}`, x, 0, 2, 0);
-    await part(house, `${design.wall}_Straight`, -x, 0, -2, Math.PI);
+  function group(parent, name) {
+    const node = doc.createNode(name);
+    parent.addChild(node);
+    return node;
   }
-  for (const z of [-1, 1]) {
-    await part(house, `${design.wall}_Straight`, -3, 0, z, -Math.PI / 2);
-    await part(house, `${design.wall}_Straight`, 3, 0, -z, Math.PI / 2);
+
+  function cloneTree(source) {
+    const copy = doc.createNode().setTranslation(source.getTranslation())
+      .setRotation(source.getRotation()).setScale(source.getScale());
+    if (source.getMesh()) copy.setMesh(source.getMesh());
+    for (const child of source.listChildren()) copy.addChild(cloneTree(child));
+    return copy;
   }
-  await part(house, design.roof, 0, 2.9, 0, 0, [.72, .5, .54]);
+
+  async function part(parent, pack, name, x, y, z, yaw = 0, scale = [1, 1, 1], centered = false) {
+    const { children, bounds } = await template(pack, name);
+    const wrapper = doc.createNode().setTranslation([x, y, z])
+      .setRotation([0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)]).setScale(scale);
+    const origin = centered ? doc.createNode().setTranslation([
+      -(bounds.min[0] + bounds.max[0]) / 2, -bounds.min[1], -(bounds.min[2] + bounds.max[2]) / 2,
+    ]) : wrapper;
+    for (const child of children) origin.addChild(cloneTree(child));
+    if (centered) wrapper.addChild(origin);
+    parent.addChild(wrapper);
+  }
+
+  async function fitted(parent, pack, name, x, floorY, z, width, height, depth) {
+    const { bounds } = await template(pack, name);
+    await part(parent, pack, name, x, floorY, z, 0, [
+      width / (bounds.max[0] - bounds.min[0]),
+      height / (bounds.max[1] - bounds.min[1]),
+      depth / (bounds.max[2] - bounds.min[2]),
+    ], true);
+  }
+
+  async function write(file, maxBytes, imageSize) {
+    for (const material of doc.getRoot().listMaterials()) if (packName === 'exteriors') material.setDoubleSided(true);
+    for (const texture of doc.getRoot().listTextures()) {
+      if (!texture.getImage()) continue;
+      texture.setImage(await sharp(texture.getImage())
+        .resize(imageSize, imageSize, { fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: packName === 'exteriors' ? 82 : 78, effort: 6 }).toBuffer()).setMimeType('image/webp');
+    }
+    doc.createExtension(EXTTextureWebP).setRequired(true);
+    await doc.transform(dedup(), join({ keepNamed: true }), prune(), unpartition());
+    const binary = await io.writeBinary(doc);
+    if (binary.length > maxBytes) throw new Error(`${file} 超出 ${maxBytes / 1048576} MiB`);
+    fs.mkdirSync(out, { recursive: true });
+    fs.writeFileSync(path.join(out, file), binary);
+    return binary.length;
+  }
+
+  return { scene, group, part, fitted, write, sources };
 }
 
-for (const texture of doc.getRoot().listTextures()) {
-  if (!texture.getImage()) continue;
-  texture.setImage(await sharp(texture.getImage())
-    .resize(256, 256, { fit: 'inside', withoutEnlargement: true })
-    .webp({ quality: 76 }).toBuffer()).setMimeType('image/webp');
+function sidesOf(house) {
+  return [
+    { name: 'north', length: house.w, axis: 'x', fixed: -house.d / 2, yaw: Math.PI },
+    { name: 'east', length: house.d, axis: 'z', fixed: house.w / 2, yaw: Math.PI / 2 },
+    { name: 'south', length: house.w, axis: 'x', fixed: house.d / 2, yaw: 0 },
+    { name: 'west', length: house.d, axis: 'z', fixed: -house.w / 2, yaw: -Math.PI / 2 },
+  ];
 }
-doc.createExtension(EXTTextureWebP).setRequired(true);
-await doc.transform(dedup(), prune(), unpartition(),
-  quantize({ pattern: /^(POSITION|NORMAL|TEXCOORD_\d+|COLOR_\d+)$/ }));
-const binary = await io.writeBinary(doc);
-if (binary.length > 8 * 1024 * 1024) throw new Error('村庄建筑包超出 8 MiB');
-fs.mkdirSync(out, { recursive: true });
-fs.writeFileSync(path.join(out, 'buildings.glb'), binary);
+
+function doorwayStart(length) { return Math.floor((length - 2) / 2); }
+
+function furnitureOf(house) {
+  const { w, d, door } = house;
+  const rearZ = door === 'north' ? d - 2 : 1;
+  const rearX = door === 'west' ? w - 2 : 1;
+  if (door === 'north' || door === 'south') return [
+    { kind: 'bed', x: 1, z: 1, w: 1, d: 2 },
+    { kind: 'table', x: w - 3, z: rearZ, w: 2, d: 1 },
+    ...(d > 4 ? [{ kind: 'chair', x: w - 2, z: door === 'north' ? rearZ - 1 : rearZ + 1, w: 1, d: 1 }] : []),
+  ];
+  return [
+    { kind: 'bed', x: door === 'west' ? rearX - 1 : rearX, z: 1, w: 2, d: 1 },
+    { kind: 'table', x: rearX, z: d - 3, w: 1, d: 2 },
+    { kind: 'chair', x: door === 'west' ? rearX - 1 : rearX + 1, z: d - 2, w: 1, d: 1 },
+  ];
+}
+
+const exterior = createPack('exteriors');
+for (const [index, house] of houses.entries()) {
+  const style = wallStyles[house.style];
+  const root = exterior.group(exterior.scene, house.id);
+  for (const side of sidesOf(house)) {
+    const wall = exterior.group(root, `wall_${side.name}`);
+    const opening = house.door === side.name ? doorwayStart(side.length) : -1;
+    for (let at = 0, segment = 0; at < side.length; segment++) {
+      const width = at === opening ? 2 : Math.min(2, side.length - at, opening > at ? opening - at : 2);
+      const position = -side.length / 2 + at + width / 2;
+      const px = side.axis === 'x' ? position : side.fixed;
+      const pz = side.axis === 'z' ? position : side.fixed;
+      if (at === opening) {
+        await exterior.part(wall, 'village', style.frame, px, .015, pz, side.yaw,
+          [1.24, WALL_HEIGHT / 2.35, 1]);
+        // 门扇贴在门框一侧，通道始终保持畅通。
+        const leafAt = position - .86;
+        await exterior.part(wall, 'village', 'Door_1_Flat', side.axis === 'x' ? leafAt : side.fixed,
+          .04, side.axis === 'z' ? leafAt : side.fixed, side.yaw + Math.PI / 2, [.72, 1, .72]);
+      } else {
+        const window = width === 2 && (segment + index) % 2 === 0;
+        await exterior.part(wall, 'village', `${style.wall}_${window ? 'Window_Wide_Flat' : 'Straight'}`,
+          px, 0, pz, side.yaw, [width / 2, WALL_HEIGHT / 3.12, 1]);
+        if (window) await exterior.part(wall, 'village', 'WindowShutters_Wide_Flat_Closed',
+          px, 0, pz, side.yaw, [width / 2, WALL_HEIGHT / 3.12, 1]);
+      }
+      at += width;
+    }
+  }
+  const roof = exterior.group(root, 'roof');
+  const roofName = `${style.roof}_${house.w === 5 ? '4x4' : house.d === 4 ? '6x4' : '6x6'}`;
+  await exterior.fitted(roof, 'village', roofName, 0, WALL_HEIGHT - .12, 0,
+    house.w + 1.15, house.h - WALL_HEIGHT + .12, house.d + 1.15);
+  if (index % 3 !== 1) await exterior.part(roof, 'village', 'Prop_Chimney',
+    house.w * .23, WALL_HEIGHT + .1, -house.d * .17, 0, [.27, .27, .27], true);
+  if (house.style !== 'stone' && house.w >= 6 && house.d >= 5)
+    await exterior.part(roof, 'village', `Roof_Dormer_${house.style === 'wood' ? 'RoundTile' : 'FlatTile'}`,
+      -house.w * .18, WALL_HEIGHT + .1, house.d * .12, 0, [.42, .42, .42], true);
+  const details = exterior.group(root, 'details');
+  for (const x of [-house.w / 2, house.w / 2]) for (const z of [-house.d / 2, house.d / 2])
+    await exterior.part(details, 'village', style.corner, x, 0, z, 0, [1, WALL_HEIGHT / 3, 1]);
+  await exterior.part(details, 'village', 'Prop_ExteriorBorder_Straight1',
+    0, WALL_HEIGHT - .15, house.d / 2 + .03, 0, [house.w / 2, 1, .45]);
+}
+
+const interior = createPack('interiors');
+for (const house of houses) {
+  const room = interior.group(interior.scene, house.id);
+  const furnitureGroup = interior.group(room, 'furniture');
+  const decor = interior.group(room, 'decor');
+  for (const furniture of furnitureOf(house)) {
+    const x = furniture.x + furniture.w / 2 - house.w / 2;
+    const z = furniture.z + furniture.d / 2 - house.d / 2;
+    const name = furniture.kind === 'bed' ? house.zone.startsWith('outpost') ? 'Bed_Bunk' : 'Bed_Twin1'
+      : furniture.kind === 'table' ? 'Table_Large' : 'Chair_1';
+    const yaw = furniture.kind === 'bed' ? furniture.w === 2 ? Math.PI / 2 : 0
+      : furniture.kind === 'table' ? furniture.d === 2 ? Math.PI / 2 : 0 : 0;
+    const scale = furniture.kind === 'chair' ? .9 : .65;
+    await interior.part(furnitureGroup, 'props', name, x, .06, z, yaw, [scale, scale, scale], true);
+  }
+  const shelfZ = house.door === 'north' ? house.d / 2 - .35 : -house.d / 2 + .35;
+  await interior.part(decor, 'props', 'Shelf_Small_Bottles', -house.w / 2 + 1.7, 1.15,
+    shelfZ, house.door === 'north' ? Math.PI : 0, [.75, .75, .75], true);
+  await interior.part(decor, 'props', 'Lantern_Wall', house.w / 2 - .65, 1.28,
+    house.door === 'south' ? -house.d / 2 + .55 : house.d / 2 - .55, Math.PI / 2,
+    [.36, .36, .36], true);
+}
+
+const exteriorBytes = await exterior.write('exteriors.glb', 2 * 1048576, 384);
+const interiorBytes = await interior.write('interiors.glb', 2 * 1048576, 256);
+if (exteriorBytes + interiorBytes > 4 * 1048576) throw new Error('建筑资源合计超出 4 MiB');
+fs.rmSync(path.join(out, 'buildings.glb'), { force: true });
 fs.writeFileSync(path.join(out, 'manifest.json'), JSON.stringify({ license: 'CC0-1.0',
-  source: 'Medieval Village MegaKit[Source]/glTF', models: designs.map(d => d.id), sources,
-  bytes: binary.length }, null, 2) + '\n');
-fs.writeFileSync(path.join(out, 'LICENSE.txt'), license.replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, ''));
-console.log(`村庄建筑 ${binary.length} bytes`);
+  models: houses.map(house => house.id), packs: [
+    { name: 'exteriors.glb', bytes: exteriorBytes }, { name: 'interiors.glb', bytes: interiorBytes },
+  ], sources: [...exterior.sources, ...interior.sources],
+  layouts: houses.map(house => ({ id: house.id, furniture: furnitureOf(house) })),
+}, null, 2) + '\n');
+fs.writeFileSync(path.join(out, 'LICENSE.txt'), licenses.join('\n\n').replace(/\r\n?/g, '\n')
+  .split('\n').map(line => line.trimEnd()).join('\n'));
+console.log(`村庄建筑 ${exteriorBytes} + ${interiorBytes} bytes`);

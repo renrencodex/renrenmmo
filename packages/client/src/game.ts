@@ -2347,7 +2347,7 @@ export class Game {
     this.skillEffects.update(this.net.serverNow(), this.rig.camera, this.selfId, this.selectedId,
       now < this.attackerUntil ? this.attackerId : 0, this.quality.lowDetail);
     this.world.followSun(display.x, display.z);
-    this.world.update(this.rig.camera, now / 1000);
+    this.world.update(this.rig.camera, now / 1000, { x: display.x, z: display.z }, dt);
 
     const appearance = this.appearanceAvailability(now);
     this.hud.setAppearanceAvailability(appearance.available, appearance.note);

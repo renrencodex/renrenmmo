@@ -147,7 +147,7 @@ pnpm capacity --count 1000 --suite   # 单世界容量测试，使用独立测�
 - 移动排队、后台寻路和结果等待应用期间都不能射击或换弹。`Player.pathJobSeq` 保留当前后台任务的命令序号，主线程应用结果或重新排队后才解除；新命令、断线、重连和死亡使旧任务失效，迟到的结果不能清除新任务的等待状态。
 - 切枪不重置弹量；同一实体重连保留剩余弹量并取消换弹，新实体和死亡从 0 发开始。待确认的装备事务不能开火。`prepareEquipFromBag` 原子归还互斥的盾牌／手枪，容量不足整笔拒绝；试穿和属性比较使用 `equipmentWithItem`。
 - 手枪模型由 `build-firearms.mjs` 读取 Ultimate Gun Pack 原始 OBJ/MTL，枪管沿 +Z，人物独立握点 `Pistol_R`，枪口节点 `Muzzle`；不能更改剑使用的 `Weapon_R` 坐标。六种体型都有 `Pistol_Idle_Loop`、三个 `Pistol_Aim_*`、`Pistol_Shoot` 和 `Pistol_Reload`，不做枪体拆件动画。
-- 游戏协议通过独立 `GAME_PROTOCOL_VERSION` 校验。不要为了协议更新改 `MAP_LAYOUT_VERSION`，它还参与宝箱持久化主键。
+- 游戏协议通过独立 `GAME_PROTOCOL_VERSION` 校验。不要为了协议更新改 `MAP_LAYOUT_VERSION`；宝箱持久化主键使用独立的 `CHEST_LAYOUT_VERSION`。
 - `pnpm capacity ... --pistols --local-cleanup` 仅给本次新注册的开发账号准备手枪，必须核验 `pistolShots` 和 `reloadsCompleted` 大于 0，结束后清理。
 
 **商人和买卖**
@@ -173,6 +173,7 @@ pnpm capacity --count 1000 --suite   # 单世界容量测试，使用独立测�
 
 **营火、宝箱和铁匠**
 
+- 村庄和哨站的 12 栋房屋以 `shared/src/houseCatalog.json` 定义占地、门向和风格，`map.ts` 的 `houseRoom`、`houseDoorCells`、`houseFurniture` 决定可走格和家具阻挡。改房屋布局要同步更新 `tools/models/build-village.mjs`、生成的外观／室内 GLB 与清单，并递增 `MAP_LAYOUT_VERSION`；只改房屋不能重置独立的宝箱布局版本。客户端 `villageBuildings.ts` 按距离显示细节、靠近门口加载室内，进屋后淡出屋顶和镜头侧墙。
 - 静态交互点和阻挡一起在 `shared/src/worldObjects.ts` 生成，不是移动实体，不进入二进制快照。改布局时更新 `MAP_LAYOUT_VERSION`；操作点必须可走且能从村庄到达。
 - `worldInteractions.ts` 是同步状态机。奖励随机源独立于怪物掉落；开箱读条完成后，通过 `queueLoot` 原子保存钥匙、宝箱轮次、冷却和掉落，确认后才广播奖励。数据库失败重试同一事务和奖励，不能重新抽取。
 - `world_chests` 以地图种子、布局版本和对象 ID 为键。条件冲突与网络失败分别处理：冲突清理该角色依赖快照并断开连接，从存档恢复；网络失败保留事务排队重试。冷却从数据库确认时间开始，重启不重置。
