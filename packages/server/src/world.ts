@@ -3524,9 +3524,9 @@ export class World {
   private dragonMageWeaponStack(boss: Monster, battle: DragonBattle): LootStack | null {
     let mage: Player | undefined;
     let top = -1;
-    for (const candidate of battle.candidates) {
+    for (const candidate of battle.contributors) {
       const p = this.characters.get(candidate.characterId);
-      if (!p || p.dead || p.disconnectedUntil !== null || p.classId !== 'mage') continue;
+      if (!p || p.dead || p.disconnectedUntil !== null || p.classId !== 'mage' || candidate.damage <= 0) continue;
       if (candidate.damage > top) { mage = p; top = candidate.damage; }
     }
     if (!mage) return null;
@@ -3730,7 +3730,8 @@ export class World {
     let mageDamage = -1;
     for (const [id, contribution] of m.contributions) {
       const p = this.players.get(id);
-      if (!p || p.dead || p.classId !== 'mage') continue;
+      if (!p || p.dead || p.disconnectedUntil !== null || p.classId !== 'mage' ||
+        contribution.damage <= 0 || now - contribution.lastAt > MONSTER_CONTRIBUTION_WINDOW_MS) continue;
       if (contribution.damage > mageDamage) { mage = p; mageDamage = contribution.damage; }
     }
     if (mage) {

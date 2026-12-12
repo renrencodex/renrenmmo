@@ -54,6 +54,8 @@ export interface DragonBattle {
   equipmentAffixes: readonly Affix[];
   /** 达标者及其贡献伤害和冻结的仇恨，用来抽归属人。 */
   candidates: { characterId: number; damage: number; threat: number }[];
+  /** 有效伤害贡献者；法师专属掉落不要求达到个人领奖门槛。 */
+  contributors: { characterId: number; damage: number }[];
   /** 结算时抽出的归属人；全员拾取时为 null，由世界按队伍模式写入。 */
   ownerCharacterId: number | null;
   /** 世界在提交前冻结的落地装备；与场次和个人凭据一起原子落库。 */
@@ -186,6 +188,7 @@ export class DragonChallenge {
     this.status = { level, defeats: this.defeats, phase: 'settling' };
     return { worldKey: this.worldKey, encounter, defeatedAt, rewards, equipment, equipmentAffixes,
       candidates: candidates.map(entry => ({ characterId: entry.characterId, damage: entry.damage, threat: threatOf(entry.characterId) })),
+      contributors: active.map(entry => ({ characterId: entry.characterId, damage: entry.damage })),
       ownerCharacterId: null, drop: null, mageDrop: null };
   }
 

@@ -218,6 +218,25 @@ describe('法师的权威战斗与资源', () => {
     const weapon = [...world['drops'].values()].find(drop => drop.item === 'mage_staff_1');
     expect(weapon?.reservedFor).toEqual({ characterId: 7, until: 10_100 });
   });
+  it.each(['已断线', '贡献过期'] as const)('%s的法师不能触发普通怪专属武器掉落', state => {
+    let rolls = 0;
+    const world = new World(emptyMap(256), () => .9, undefined, undefined, () => .9, () => .5, () => 1,
+      undefined, () => 1, () => 0, () => { rolls++; return 0; });
+    const mageId = world.join('法师贡献者', { send() {} }, 0, { x: 80.5, z: 80.5 }, undefined, {}, null,
+      { characterId: 7, classId: 'mage', faction: 'stonewatch', appearance: defaultAppearance('male') });
+    const warriorId = world.join('战士击杀者', { send() {} }, 0, { x: 80.5, z: 80.5 }, undefined, {}, null,
+      { characterId: 8, faction: 'stonewatch', appearance: defaultAppearance('male') });
+    const monsterId = world.spawnMonster(85.5, 80.5, 'wolf', 5);
+    const monster = world['monstersById'].get(monsterId)!;
+    const now = 80_000;
+    monster.contributions.set(mageId, { damage: 10, lastAt: state === '已断线' ? now : 0 });
+    monster.contributions.set(warriorId, { damage: 100, lastAt: now });
+    if (state === '已断线') world.disconnect(mageId, now - 1);
+    world['kill'](monster, world['players'].get(warriorId)!, now);
+    expect(rolls).toBe(0);
+    expect([...world['drops'].values()].some(drop => drop.item.startsWith('mage_staff_') ||
+      drop.item.startsWith('mage_pistol_'))).toBe(false);
+  });
   it('只允许手枪、法杖与布甲，冒险者仍可穿戴原装备', () => {
     const s = setup(); expect(s.world.equip(s.id, 'sword')).toBe(false);
     expect(s.world.equip(s.id, 'cloth_chest_1')).toBe(true);

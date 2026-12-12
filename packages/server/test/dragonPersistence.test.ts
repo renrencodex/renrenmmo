@@ -30,7 +30,8 @@ it.runIf(process.env.MMO_TEST_DATABASE_URL)('整场击杀与个人领取各自�
     const defeatedAt = Date.now() - 5_000;
     const battle: DragonBattle = { worldKey: key, encounter: 1, defeatedAt, rewards: [reward],
       equipment: 'blade_5', equipmentAffixes: [],
-      candidates: [{ characterId: c.id as number, damage: 1, threat: 1 }], ownerCharacterId: null,
+      candidates: [{ characterId: c.id as number, damage: 1, threat: 1 }],
+      contributors: [{ characterId: c.id as number, damage: 1 }], ownerCharacterId: null,
       mageDrop: { ownerId: c.id as number, item: 'mage_staff_7', count: 1, x: 85, z: 90,
         exclusiveMs: 10_000, lifetimeMs: DROP_LIFETIME_MS,
         party: { eligibleIds: [c.id as number], publicMs: 10_000,

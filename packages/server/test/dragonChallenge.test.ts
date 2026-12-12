@@ -255,6 +255,27 @@ describe('中桥巨龙挑战', () => {
       reservedFor: { characterId: 71, until: now + 10_010 } }));
   });
 
+  it('法师贡献未达个人领奖门槛时仍参加巨龙专属武器判定', () => {
+    let battle!: DragonBattle;
+    let rolls = 0;
+    const world = new World(map, () => 0, {
+      save() {},
+      settleDragon(value, confirm) { battle = value; confirm(now); },
+      transfer() {},
+    }, undefined, () => 0, () => 0, () => 1, () => wall, () => 1, () => 0,
+    () => { rolls++; return 0; });
+    const boss = world['monstersById'].get(world.spawnWorldBoss()!)!;
+    const mageId = world.join('少量贡献法师', connection(), 0, boss, undefined, {}, null,
+      { ...profile(71), classId: 'mage' });
+    const warriorId = world.join('主要贡献战士', connection(), 0, boss, undefined, {}, null, profile(72));
+    world['dealDamage'](world['players'].get(mageId)!, boss, 1, now - 1);
+    world['dealDamage'](world['players'].get(warriorId)!, boss, boss.hp, now);
+    expect(battle.candidates.map(entry => entry.characterId)).not.toContain(71);
+    expect(battle.contributors).toContainEqual({ characterId: 71, damage: 1 });
+    expect(battle.mageDrop).toMatchObject({ ownerId: 71, item: 'mage_staff_7' });
+    expect(rolls).toBe(1);
+  });
+
   it('到点刷新时全图公告一次，进场和重连只同步当前首领状态', () => {
     const world = scheduled();
     const id = world.spawnWorldBoss({ defeats: 0, defeatedAt: null }, 0, 20)!;
