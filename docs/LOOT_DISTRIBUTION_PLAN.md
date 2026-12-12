@@ -75,7 +75,7 @@ export function pickDamageOwner(candidates: readonly LootCandidate[], roll: numb
 | 文件 | 改动 |
 |---|---|
 | `shared/src/party.ts` | `PartyState` 增加 `lootMode: LootMode`；非队长改模式复用 `PartyErrorReason` 的 `notLeader` |
-| `shared/src/protocol.ts` | 队伍请求联合增加 `{ t: 'lootMode'; mode: LootMode }`，`decodeClientMsg` 只接受两个枚举值，其余丢弃；掉落信息（`DropInfo`）增加 `reservedFor?: { characterId: number; until: number }` |
+| `shared/src/protocol.ts` | 队伍请求联合增加 `{ t: 'lootMode'; mode: LootMode }`，`decodeClientMsg` 只接受两个枚举值，其余丢弃；掉落信息（`DropInfo`）用 `reservedFor` 表示个人独占窗口，用 `partyPublicAt` 表示达标者优先期截止时间，用 `pickupPriority` 表示本人资格 |
 | `shared/src/constants.ts` | `GAME_PROTOCOL_VERSION` 26 → 27，`MAP_LAYOUT_VERSION` 不动 |
 | `server/src/entity.ts` | `Drop` 增加 `reservedFor?: { characterId: number; until: number }` |
 | `server/src/parties.ts` | `Party` 保存 `lootMode`（建队时 `'random'`）；`request` 增加 `lootMode` 分支，`isLeader` 通过后改值并 `publish`；`state()` 带出 `lootMode` |
@@ -127,7 +127,8 @@ private lootOwner(candidates: readonly LootCandidate[], mode: LootMode | null): 
 ## 6. 客户端
 
 - 队伍面板加一个两态切换按钮（随机分配 / 全员拾取）：队长可点，队员只读；手机必须可点，不能只有快捷键。
-- 掉落名称旁在 `reservedFor` 生效时显示“仅某某可拾取 · N 秒”，到点自动消失；现有 `publicAt` 的“优先拾取”提示保留。
+- 掉落名称旁的倒计时使用服务器时钟。个人独占期内，归属人看到「你独享」，其他达标者看到「归属人独享」。独占结束后，达标者看到「你可优先拾取」，名单外的玩家始终能看到距公开还有多久。公开后恢复普通名称。
+- 持久掉落的 `publicAt` 控制个人独占，`partyPublicAt` 控制达标者优先。两者可以不同，尤其是全员拾取的巨龙装备。点击名称和点击模型走同一个接近物品的入口。
 - 收到 `partyState` 时同步按钮状态，不做本地预测。
 
 ## 7. 测试清单
@@ -189,5 +190,5 @@ private lootOwner(candidates: readonly LootCandidate[], mode: LootMode | null): 
 1. **掉落表需要迁移**：本文原先以为 `pvp_loot_transfers` 的 stacks 是 JSON 列，实际掉落是展开写进 `pvp_drops` 的固定列，所以新增 `migrations/021_loot_party.sql`（`pvp_drops.party jsonb`）。名单和窗口按距结算时刻的毫秒保存，读库时换算成绝对时间，重启按剩余时间恢复。
 2. **巨龙装备与整场原子落库**：不再通过 `dragonLoot` 挂到任意在线角色。`writeDragonBattle` 使用固定的 `dragon:<世界键>:<场次>` 掉落键，将装备堆与 `world_dragons`、`dragon_rewards` 同句提交；回执丢失重试仍读取同一堆的落库时间。落地窗口从数据库提交时间算起，无在线角色也能在重启后恢复；到期才清理。
 3. **旧凭据保留装备**：`dragon_rewards.equipment` 里升级前未领取的装备仍按老规则直接进背包，新场次不再写这一列，`DragonReward.equipment` / `equipmentAffixes` 因此保留为可选字段。
-4. **客户端提示不带名字**：`DropInfo.reservedFor` 只有角色编号和截止时间，客户端显示「仅归属人可拾取 N 秒」，不解析归属人名字。
+4. **客户端提示不带名字**。服务器按永久角色编号给每位观察者标记 `pickupPriority`，归属人为 `owner`，其他达标者为 `eligible`，其余省略。客户端不解析归属人名字，也不接收整份名单。中途入场、跨格或重连沿用原来的截止时间。
 5. **归属队伍按队伍仇恨总和**：仇恨系统上线后，`World.ownerPartyMode` 按击杀瞬间冻结的仇恨表求各队总和，取最高的一队读模式；没有队伍有仇恨时按无队伍处理。

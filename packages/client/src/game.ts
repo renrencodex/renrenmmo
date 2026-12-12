@@ -82,7 +82,7 @@ import type { Sample } from './interpolation';
 import { LocalPlayer } from './localPlayer';
 import { DIRECTIONAL_PATH_MAX_EXPANSIONS, directionalMovePlan, KeyboardMovement, isMoveKey, shouldRefreshKeyboardGoal } from './keyboardMovement';
 import type { Net } from './net';
-import { pickEntity, screenPickCandidate } from './picking';
+import { pickDropLabel, pickEntity, screenPickCandidate } from './picking';
 import type { PickCandidate } from './picking';
 import { RenderQuality } from './renderQuality';
 import { foregroundPlayers, installPlayerModels } from './crowd';
@@ -1716,8 +1716,11 @@ export class Game {
   }
 
   /** 点击与悬浮共用候选目标，实体重叠时才不会提示一件、点中另一件。 */
-  private pickAt(px: number, py: number): number {
+  private pickAt(px: number, py: number, touch = false): number {
     const canvas = this.renderer.domElement;
+    const rect = this.drops.size ? canvas.getBoundingClientRect() : null;
+    const label = rect && pickDropLabel(this.drops, px + rect.left, py + rect.top, touch ? 10 : 4);
+    if (label?.direct) return label.id;
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
     const camera = this.rig.camera;
@@ -1750,14 +1753,15 @@ export class Game {
 
     for (const c of this.relics.crates.values()) if (c.root.visible) add(c.id,c.x,c.z,1.05);
     for (const t of this.interactions.targets) if (t.root.visible) add(t.pickId,t.object.x,t.object.z,1.2);
-    return pickEntity(candidates, px, py);
+    // 名称边缘的容错区只在点空时生效，不能抢走旁边怪物或交互对象的点击。
+    return pickEntity(candidates, px, py) || label?.id || 0;
   }
 
   /** 按下时先看有没有点中怪物或地上的物品。px、py 是相对画布左上角的像素坐标。 */
   private onPick(px: number, py: number, source: 'mouse' | 'touch' = 'touch'): boolean {
     if (!this.selfView || this.selfDead) return false;
     if (source === 'mouse') this.yieldKeyboard();
-    return this.handleScenePick(this.pickAt(px, py));
+    return this.handleScenePick(this.pickAt(px, py, source === 'touch'));
   }
 
   /** 鼠标右键、触摸和左键点中可交互对象时沿用同一入口。 */

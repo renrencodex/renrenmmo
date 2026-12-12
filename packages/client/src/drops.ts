@@ -9,6 +9,7 @@ import { weaponEnchantment } from './enchantments';
 import { tintOutfitMaterial } from './outfitMaterials';
 import { loadModelSource } from './modelSources';
 import { ModelSubscriptions } from './modelSubscriptions';
+import { disposeSkeletons } from './skinnedEquipment';
 import type { WeaponEdge } from './meleeEffects';
 import type { WorldReflections } from './daylight';
 
@@ -322,6 +323,24 @@ function labelText(item: ItemId, count: number): string {
   return item === 'gold' || count > 1 ? `${name} ×${count}` : name;
 }
 
+/** 按服务器时钟显示本人当前的拾取资格。未达标者直接看到距公开还有多久。 */
+export function pickupHint(info: DropInfo, now: number): string {
+  if (info.ownerOnly) return '仅你可拾取';
+  const { reservedFor, partyPublicAt, publicAt, pickupPriority } = info;
+  const seconds = (end: number) => `${Math.ceil((end - now) / 1000)}秒`;
+  if (reservedFor && now < reservedFor.until) {
+    if (pickupPriority === 'owner') return `你独享 ${seconds(reservedFor.until)}`;
+    if (!pickupPriority && partyPublicAt !== undefined && partyPublicAt > reservedFor.until)
+      return `归属人独享 · ${seconds(partyPublicAt)}后公开`;
+    return `归属人独享 ${seconds(reservedFor.until)}`;
+  }
+  if (partyPublicAt !== undefined && now < partyPublicAt)
+    return pickupPriority ? `你可优先拾取 ${seconds(partyPublicAt)}` : `达标者优先 · ${seconds(partyPublicAt)}后公开`;
+  if (publicAt !== undefined && now < publicAt)
+    return `${pickupPriority === 'owner' ? '你' : '归属人'}优先拾取 ${seconds(publicAt)}`;
+  return '';
+}
+
 /**
  * 地上的一堆物品：模型、脚下的光晕和头顶的名字。
  * 它不会移动，位置在创建时就定了；几何体和材质都是共用的，销毁时不需要释放。
@@ -337,26 +356,22 @@ export class DropView {
   private readonly body = new THREE.Group();
   private readonly label: CSS2DObject;
   private readonly phase: number;
-  private readonly publicAt?: number;
-  private readonly reservedFor?: { characterId: number; until: number };
   private readonly text: string;
   private age = 0;
   private disposed = false;
 
-  constructor(info: DropInfo, assets: ItemAssets, reflections: WorldReflections) {
+  constructor(private readonly info: DropInfo, assets: ItemAssets, reflections: WorldReflections) {
     this.x = info.x;
     this.z = info.z;
     this.item = info.item;
     this.count = info.count;
-    this.publicAt = info.publicAt;
-    this.reservedFor = info.reservedFor;
     this.text = labelText(info.item, info.count);
     // 按 id 错开，同时掉下来的几样东西不会整齐划一地浮动。
     this.phase = info.id * 1.7;
 
     const model = assets[info.item];
     if (model) {
-      this.body.add(model.object.clone());
+      this.body.add(cloneModel(model.object));
       this.height = model.height + HOVER_HEIGHT;
     } else {
       // 新枪械加载前保留拾取标签与光晕，不能用程序化网格冒充原素材。
@@ -370,7 +385,7 @@ export class DropView {
       this.height = FALLBACK_SIZE + HOVER_HEIGHT;
       void loadItemModel(assets, info.item).then(asset => {
         if (!asset || this.disposed) return;
-        this.body.clear().add(asset.object.clone());
+        this.body.clear().add(cloneModel(asset.object));
         reflections.lightItem(this.body);
         this.height = asset.height + HOVER_HEIGHT;
         this.label.position.y = this.height + LABEL_GAP;
@@ -395,6 +410,8 @@ export class DropView {
     this.root.position.set(info.x, 0, info.z);
   }
 
+  get labelElement(): HTMLElement { return this.label.element; }
+
   update(dt: number, serverTime: number): void {
     this.age += dt;
     const t = Math.min(1, this.age / POP_SECONDS);
@@ -403,17 +420,18 @@ export class DropView {
     this.body.scale.setScalar(Math.max(0.01, pop));
     this.body.position.y = HOVER_HEIGHT + Math.sin(this.age * BOB_SPEED + this.phase) * BOB_HEIGHT;
     this.body.rotation.y += dt * SPIN_SPEED;
-    if (this.publicAt !== undefined || this.reservedFor !== undefined) {
-      const left = this.reservedFor ? this.reservedFor.until - serverTime : 0;
-      const text = left > 0 ? `${this.text} · 仅归属人可拾取 ${Math.ceil(left / 1000)} 秒`
-        : this.publicAt !== undefined && serverTime < this.publicAt ? `${this.text} · 优先拾取` : this.text;
+    if (this.info.publicAt !== undefined || this.info.partyPublicAt !== undefined || this.info.reservedFor || this.info.ownerOnly) {
+      const hint = pickupHint(this.info, serverTime);
+      const text = hint ? `${this.text} · ${hint}` : this.text;
       if (this.label.element.textContent !== text) this.label.element.textContent = text;
     }
   }
 
   dispose(): void {
+    if (this.disposed) return;
     this.disposed = true;
     this.root.removeFromParent();
     this.label.element.remove();
+    disposeSkeletons(this.body);
   }
 }

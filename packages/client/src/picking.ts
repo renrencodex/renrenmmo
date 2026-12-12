@@ -6,6 +6,29 @@ export interface PickCandidate {
   radius: number;
 }
 
+/** 名称跟随 CSS2DRenderer 排列。只在指针点选或悬停时读取显示中的标签，重叠时取最上层。 */
+export function pickDropLabel(
+  drops: ReadonlyMap<number, { readonly labelElement: HTMLElement }>,
+  clientX: number, clientY: number, padding: number,
+): { id: number; direct: boolean } | null {
+  let bestId = 0, distance = Infinity, layer = -Infinity;
+  for (const [id, { labelElement }] of drops) {
+    if (!labelElement.isConnected || labelElement.style.display === 'none') continue;
+    const rect = labelElement.getBoundingClientRect();
+    if (!rect.width || !rect.height) continue;
+    const dx = Math.max(rect.left - clientX, clientX - rect.right, 0);
+    const dy = Math.max(rect.top - clientY, clientY - rect.bottom, 0);
+    const d = dx * dx + dy * dy;
+    if (d > padding * padding || d > distance) continue;
+    const z = Number(labelElement.style.zIndex) || 0;
+    if (d === distance && z < layer) continue;
+    bestId = id;
+    distance = d;
+    layer = z;
+  }
+  return bestId ? { id: bestId, direct: distance === 0 } : null;
+}
+
 /** 投影之后的点：x、y、z 都是归一化设备坐标，范围大约是 [-1, 1]。 */
 export interface ProjectedPoint {
   x: number;

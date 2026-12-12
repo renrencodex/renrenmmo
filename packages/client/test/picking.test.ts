@@ -1,5 +1,52 @@
-import { describe, expect, it } from 'vitest';
-import { pickEntity, screenPickCandidate } from '../src/picking';
+import { describe, expect, it, vi } from 'vitest';
+import { OrthographicCamera, Vector3 } from 'three';
+import { Game } from '../src/game';
+import { pickDropLabel, pickEntity, screenPickCandidate } from '../src/picking';
+
+describe('掉落名称点选', () => {
+  function label(zIndex: number, left = 90) {
+    const labelElement = {
+      isConnected: true, style: { zIndex: String(zIndex), display: '' },
+      getBoundingClientRect: () => ({ left, right: left + 60, top: 130, bottom: 150, width: 60, height: 20 }),
+    } as HTMLElement;
+    return { labelElement };
+  }
+
+  it('点在名称边缘仍可选中，重叠按显示层级选择，隐藏或已移除的标签不参与', () => {
+    const drops = new Map([[1, label(1)], [2, label(3)], [3, label(2, 100)]]);
+    expect(pickDropLabel(drops, 150, 150, 4)).toEqual({ id: 2, direct: true });
+    drops.get(2)!.labelElement.style.display = 'none';
+    expect(pickDropLabel(drops, 120, 140, 4)?.id).toBe(3);
+    drops.delete(3);
+    Object.assign(drops.get(1)!.labelElement, { isConnected: false });
+    expect(pickDropLabel(drops, 120, 140, 4)).toBeNull();
+  });
+
+  it('悬浮、普攻键和触摸共用实际标签范围，标签外的触摸容错不抢旁边的怪物', () => {
+    const game: Game = Object.create(Game.prototype);
+    const camera = new OrthographicCamera(-10, 10, 10, -10, .1, 100);
+    camera.position.z = 10;
+    const move = vi.fn(), tooltip = vi.fn();
+    const remotes = new Map([[1, { view: { root: { position: new Vector3() }, height: 1 } }]]);
+    Object.assign(game, {
+      selfView: {}, selfDead: false, onMoveInput: move, hud: { showDropTooltip: tooltip }, remotes,
+      renderer: { domElement: { clientWidth: 200, clientHeight: 200, getBoundingClientRect: () => ({ left: 20, top: 40 }) } },
+      rig: { camera }, projected: new Vector3(), merchants: [], warehouses: [],
+      relics: { crates: new Map() }, interactions: { targets: [] },
+      drops: new Map([[7, { ...label(1), x: 6, z: 1, height: 2, item: 'cloth_legs_1', count: 1 }]]),
+    });
+    game['onHover']({ px: 100, py: 100, clientX: 120, clientY: 140 });
+    expect(tooltip).toHaveBeenCalledWith(7, 'cloth_legs_1', 1, 120, 140);
+    expect(game['onAttackPick'](100, 100)).toBe(false);
+    expect(move).toHaveBeenCalledWith(6, 1);
+    expect(game['pickAt'](100, 83, true)).toBe(1);
+    remotes.clear();
+    expect(game['pickAt'](100, 83)).toBe(0);
+    expect(game['onPick'](100, 83, 'touch')).toBe(true);
+    expect(move).toHaveBeenCalledTimes(2);
+    expect(game['pickAt'](100, 78, true)).toBe(0);
+  });
+});
 
 describe('screenPickCandidate', () => {
   it('脚和头都在画面里时，按身高算出点选圆', () => {

@@ -754,7 +754,7 @@ export class World {
       for (const near of this.aoi.neighbors(cell)) {
         for (const otherId of this.aoi.idsIn(near)) {
           const entity = this.entities.get(otherId);
-          if (entity && this.canSee(p, entity) && (entity.kind !== 'player' || entity === p || p.visiblePlayers.has(otherId))) entities.push(info(entity));
+          if (entity && this.canSee(p, entity) && (entity.kind !== 'player' || entity === p || p.visiblePlayers.has(otherId))) entities.push(info(entity, p));
         }
       }
       conn.send({ t: 'enter', entities });
@@ -2067,11 +2067,14 @@ export class World {
   spawnDrop(item: ItemId, count: number, x: number, z: number, now: number,
     affixes?: readonly Affix[], noCredit = false, partyEligibleIds?: readonly number[],
     reservedFor?: { characterId: number; until: number }, enhance = 0): number {
+    // 贴墙的回退点取整后可能越过墙角。即使斜对面的格子可走，也要能从原位直达。
+    const rx = round2(x), rz = round2(z);
+    const canRound = isWalkable(this.map, rx, rz) && this.pathfinder.lineOfSight(x, z, rx, rz);
     const drop: Drop = {
       kind: 'drop',
       id: this.nextId++,
-      x: round2(x),
-      z: round2(z),
+      x: canRound ? rx : x,
+      z: canRound ? rz : z,
       item,
       count,
       ...(affixes?.length ? { affixes: [...affixes] } : {}),
@@ -3807,8 +3810,9 @@ export class World {
   /** 物品落在尸体旁边 angle 方向上的位置。那里是墙或者被墙隔开时，就落在尸体的位置。 */
   private scatterPoint(m: Monster, angle: number): { x: number; z: number } {
     const r = DROP_SCATTER_MIN + this.lootRandom() * (DROP_SCATTER_RADIUS - DROP_SCATTER_MIN);
-    const x = m.x + Math.cos(angle) * r;
-    const z = m.z + Math.sin(angle) * r;
+    // 以实际下发的精度检查落点和整条路径，避免通过校验后再跨进墙内。
+    const x = round2(m.x + Math.cos(angle) * r);
+    const z = round2(m.z + Math.sin(angle) * r);
     return isWalkable(this.map, x, z) && this.pathfinder.lineOfSight(m.x, m.z, x, z) ? { x, z } : { x: m.x, z: m.z };
   }
 
@@ -4118,13 +4122,16 @@ export class World {
   /** 把实体放进 AOI：周围的玩家收到它的 enter；它自己是玩家的话，收到视野内所有实体（包括自己）。 */
   private addToView(e: Entity): void {
     const cell = this.aoi.add(e.id, e.x, e.z);
-    const selfEnter: ServerMsg = { t: 'enter', entities: [info(e)] };
+    // 只为有归属限制的掉落按观察者标记资格，普通掉落和角色仍共用消息。
+    const personal = e.kind === 'drop' && (e.reservedFor || e.partyEligibleIds || e.persistent);
+    const selfEnter: ServerMsg | null = personal ? null : { t: 'enter', entities: [info(e)] };
     const visible: EntityInfo[] = [];
     for (const c of this.aoi.neighbors(cell)) {
       for (const otherId of this.aoi.idsIn(c)) {
         const other = this.entities.get(otherId) as Entity;
-        if (e.kind === 'player' && this.changeView(e, other, true)) visible.push(info(other));
-        if (other !== e && other.kind === 'player' && this.changeView(other, e, true)) other.conn.send(selfEnter);
+        if (e.kind === 'player' && this.changeView(e, other, true)) visible.push(info(other, e));
+        if (other !== e && other.kind === 'player' && this.changeView(other, e, true))
+          other.conn.send(selfEnter ?? { t: 'enter', entities: [info(e, other)] });
       }
     }
     if (e.kind === 'player') e.conn.send({ t: 'enter', entities: visible });
@@ -4180,7 +4187,7 @@ export class World {
         for (const otherId of this.aoi.idsIn(c)) {
           const other = this.entities.get(otherId);
           if (!other || other === e) continue;
-          if (e.kind === 'player' && this.changeView(e, other, true)) entered.push(info(other));
+          if (e.kind === 'player' && this.changeView(e, other, true)) entered.push(info(other, e));
           if (other.kind === 'player' && this.changeView(other, e, true)) other.conn.send(selfEnter);
         }
       }
@@ -4364,12 +4371,18 @@ function snapshot(e: Character): SnapEntity {
   return [e.id, round2(e.x), round2(e.z), stateOf(e), publishedHp(e)];
 }
 
-function info(e: Entity): EntityInfo {
+function info(e: Entity, viewer?: Player): EntityInfo {
   if (e.kind === 'drop') {
+    // 全员拾取的巨龙装备也有落库 ownerId，不能把这个记账角色当成独占人。
+    const ownerId = e.reservedFor?.characterId ?? (e.partyEligibleIds ? undefined : e.persistent?.ownerId);
+    const priority = viewer && viewer.characterId === ownerId ? 'owner'
+      : viewer && e.partyEligibleIds?.includes(viewer.characterId) ? 'eligible' : undefined;
     return { id: e.id, kind: 'drop', x: e.x, z: e.z, item: e.item, count: e.count,
       ...(e.affixes?.length ? { affixes: [...e.affixes] } : {}),
       ...(e.enhance ? { enhance: e.enhance } : {}),
       ...(e.persistent && !e.persistent.ownerOnly ? { publicAt: e.persistent.publicAt } : {}),
+      ...(e.partyPublicAt !== undefined ? { partyPublicAt: e.partyPublicAt } : {}),
+      ...(priority ? { pickupPriority: priority } : {}),
       ...(e.persistent?.ownerOnly ? { ownerOnly: true as const } : {}),
       ...(e.reservedFor ? { reservedFor: { ...e.reservedFor } } : {}) };
   }

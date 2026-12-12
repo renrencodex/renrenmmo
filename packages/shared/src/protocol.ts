@@ -121,8 +121,12 @@ export interface DropInfo {
   affixes?: readonly Affix[];
   /** 装备掉落携带的铁匠强化等级。 */
   enhance?: number;
-  /** PvP 战利品何时开放给其他玩家，使用服务器时钟。 */
+  /** 持久掉落结束个人独占的服务器时间，组队掉落仍需看达标者窗口。 */
   publicAt?: number;
+  /** 达标者优先期截止的服务器时间，不同步达标名单。 */
+  partyPublicAt?: number;
+  /** 本人在这次分配中的资格，仅用于显示。 */
+  pickupPriority?: 'owner' | 'eligible';
   /** 首领背包溢出奖励只会下发给所有者。 */
   ownerOnly?: true;
   /** 随机分配的归属人独占窗口，使用服务器时钟；到点自动变成全员拾取。 */

@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   bagTotals, DROP_LIFETIME_MS,
+  defaultAppearance,
   DROP_PICKUP_DELAY_MS,
   emptyMap,
   EQUIPMENT_DROP_POOLS,
   GOLD_DROP_MAX,
   GOLD_DROP_MIN,
+  ITEM_IDS,
   ITEMS,
   LOOT_RESERVE_MS,
   MAP_LAYOUT_VERSION,
@@ -158,6 +160,44 @@ describe('怪物掉落', () => {
     ]);
   });
 
+  it('散落坐标取到两位小数后跨进墙内时，回退到可走的尸体位置并能拾取', () => {
+    const map = emptyMap(256);
+    map.blocked[100 * map.size + 101] = 1;
+    // 朝正东 0.50301 米，原始 x = 100.99801，保留两位小数就进了 101 格。
+    const world = new World(map, sequence(.9, 0, .0043, .99));
+    const conn = new FakeConn();
+    const player = world.join('a', conn, 0, { x: 100.5, z: 100.5 });
+    const id = world.spawnMonster(100.495, 100.5);
+    world['dropLoot'](world['monsters'].find(m => m.id === id)!, 0, { table: new Map(), characterIds: new Map() });
+    const [gold] = enteredDrops(conn.take());
+    expect(gold).toMatchObject({ x: 100.5, z: 100.5, item: 'gold' });
+    expect(world.moveTo(player, gold.x, gold.z)).toBe(true);
+    new Sim(world).runMs(DROP_PICKUP_DELAY_MS + TICK_MS);
+    expect(world.getPlayer(player)!.items.gold).toBe(gold.count);
+  });
+
+  it('贴墙的尸体回退点取整后会越过墙角时，站在原地就能拾取', () => {
+    const map = emptyMap(256);
+    // 正东和正南都是墙。斜对面的 (101, 101) 可走，但不能从尸体处直接穿过去。
+    map.blocked[100 * map.size + 101] = 1;
+    map.blocked[101 * map.size + 100] = 1;
+    const point = { x: 100.999, z: 100.999 };
+    const world = new World(map, sequence(.99, 0, .01, .99));
+    const sim = new Sim(world);
+    const monster = world.spawnMonster(point.x, point.z);
+    const conn = new FakeConn();
+    const player = world.join('a', conn, 0, point);
+    world.setTarget(player, monster);
+    expect(sim.runUntil(() => world.getMonster(monster)!.dead, 10000)).toBe(true);
+    const [drop] = enteredDrops(conn.take());
+    expect(drop).toMatchObject({ ...point, item: 'gold' });
+    sim.runMs(DROP_PICKUP_DELAY_MS - TICK_MS);
+    expect(world.getPlayer(player)!.items.gold ?? 0).toBe(0);
+    sim.tick();
+    expect(world.getPlayer(player)).toMatchObject({ ...point, items: { gold: drop.count } });
+    expect(leftIds(conn.take())).toContain(drop.id);
+  });
+
   it('怪物重生后再被打死，会再掉一次', () => {
     // 每次死亡依次读取金币、方向、距离、药水、剑、杂物池、徽记，最后是装备档位与法力药水；这里两次都设为不掉。
     const { world, sim, monsterId, playerId } = killMonster(sequence(0, 0.5, 0.5, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9,
@@ -201,6 +241,33 @@ describe('拾取', () => {
     const world = new World(map);
     return { world, sim: new Sim(world) };
   }
+
+  it('贴墙的原地掉落取整后不可走时，保留实际可达坐标', () => {
+    const { world, sim } = setup([[41, 40]]);
+    const conn = new FakeConn();
+    const id = world.join('a', conn, 0, { x: 40.5, z: 40.5 });
+    world.spawnDrop('cloth_legs_1', 1, 40.999, 40.5, 0);
+    const [drop] = enteredDrops(conn.take());
+    expect(drop.x).toBeLessThan(41);
+    expect(world.moveTo(id, drop.x, drop.z)).toBe(true);
+    sim.runMs(DROP_PICKUP_DELAY_MS + TICK_MS);
+    expect(world.getPlayer(id)!.items.cloth_legs_1).toBe(1);
+  });
+
+  it('每一种物品都能按 enter 给出的坐标接近、入包并离开视野', () => {
+    const { world, sim } = setup();
+    for (const item of ITEM_IDS) {
+      const conn = new FakeConn();
+      const id = world.join('拾取测试', conn, sim.now, { x: 45.5, z: 40.5 });
+      const dropId = world.spawnDrop(item, 1, 50.5, 40.5, sim.now);
+      const [drop] = enteredDrops(conn.take());
+      expect(world.moveTo(id, drop.x, drop.z), item).toBe(true);
+      expect(sim.runUntil(() => world.dropCount === 0, 3000), item).toBe(true);
+      expect(world.getPlayer(id)!.items[item], item).toBe(1);
+      expect(leftIds(conn.take()), item).toContain(dropId);
+      world.leave(id);
+    }
+  });
 
   it('走到物品旁边自动捡起：背包增加，物品从所有人的视野里消失', () => {
     const { world, sim } = setup();
@@ -370,6 +437,51 @@ describe('拾取', () => {
     expect(world.getPlayer(farId)!.items.gold ?? 0).toBe(0);
     expect(world.getPlayer(nearId)!.items.gold).toBe(5);
     expect(world.dropCount).toBe(0);
+  });
+
+  it('新掉落和中途入场均按观察者下发个人资格和公开时间，不泄露达标名单', () => {
+    const { world } = setup();
+    const owner = new FakeConn(), outsider = new FakeConn(), mate = new FakeConn();
+    const point = { x: 40.5, z: 40.5 };
+    const ownerId = world.join('owner', owner, 0, { x: 45.5, z: point.z });
+    world.join('outsider', outsider, 0, point);
+    const mateId = world.join('mate', mate, 0, { x: 98.5, z: point.z });
+    const until = 100 + LOOT_RESERVE_MS, partyPublicAt = 100 + PARTY_LOOT_PRIORITY_MS;
+    world.spawnDrop('gold', 5, point.x, point.z, 100, undefined, false, [ownerId, mateId], { characterId: ownerId, until });
+    expect(enteredDrops(owner.take())[0]).toMatchObject({ pickupPriority: 'owner', partyPublicAt, reservedFor: { until } });
+    const [outside] = enteredDrops(outsider.take());
+    expect(outside.partyPublicAt).toBe(partyPublicAt);
+    expect(outside.pickupPriority).toBeUndefined();
+    expect(outside).not.toHaveProperty('partyEligibleIds');
+    world.restoreLoot({ ...point, key: 'dragon', count: 1, item: 'hammer_5', ownerId, settledAt: 100,
+      publicAt: 100, partyEligibleIds: [ownerId, mateId], partyPublicAt });
+    // 全员拾取时持久化记录的 ownerId 只用于记账。
+    expect(enteredDrops(owner.take())[0]).toMatchObject({ pickupPriority: 'eligible', partyPublicAt });
+    expect(enteredDrops(mate.take())).toHaveLength(0);
+    expect(world.moveTo(mateId, point.x, point.z, 100)).toBe(true);
+    const sim = new Sim(world);
+    sim.runMs(1000);
+    expect(enteredDrops(mate.take()).map(d => d.pickupPriority)).toEqual(['eligible', 'eligible']);
+    const again = new FakeConn();
+    world.reconnect(ownerId, again, sim.now);
+    expect(enteredDrops(again.take()).map(d => [d.pickupPriority, d.partyPublicAt]))
+      .toEqual([['owner', partyPublicAt], ['eligible', partyPublicAt]]);
+  });
+
+  it('进入已有掉落的视野按永久角色编号标明个人优先权，并保留私有掉落的可见范围', () => {
+    const { world } = setup();
+    const owner = new FakeConn(), other = new FakeConn();
+    const point = { x: 40.5, z: 40.5 };
+    const stack = { ...point, item: 'gold' as const, count: 1, ownerId: 1234, settledAt: 0, expiresAt: 60_000 };
+    world.restoreLoot({ ...stack, key: 'public', publicAt: 30_000 });
+    world.restoreLoot({ ...stack, key: 'private', publicAt: stack.expiresAt });
+    world.join('owner', owner, 1000, point, undefined, {}, null,
+      { characterId: stack.ownerId, faction: 'stonewatch', appearance: defaultAppearance('male') });
+    world.join('other', other, 1000, point);
+    expect(enteredDrops(owner.take())).toMatchObject([{ pickupPriority: 'owner', publicAt: 30_000 }, { ownerOnly: true }]);
+    const visible = enteredDrops(other.take());
+    expect(visible).toMatchObject([{ publicAt: 30_000 }]);
+    expect(visible[0].pickupPriority).toBeUndefined();
   });
 
   it('归属人独占窗口、达标者名单和公开时间按顺序生效', () => {
