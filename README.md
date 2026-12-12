@@ -414,6 +414,8 @@ pnpm --dir tools/models build:creatures /root/workspace/material
 
 30 种 Quaternius 道具由 `tools/models/build-items.mjs` 处理。脚本按原 UV 将颜色烘到顶点，将粗糙度和金属度压入极小的共享调色板，因此不会在每个 GLB 中重复几张大图集。武器脚本把官方 OBJ/MTL 转成保留原网格和材质分区的 GLB；剑、斧、锤和盾各等级都有 Quaternius 源模型，不再使用程序拼出的替代物。
 
+客户端在 `drops.ts` 中按落地姿态测量模型的长、宽、高。最长边超过上限时，按比例缩小地面副本。药水上限为 0.42 米，其他非装备物品为 0.60 米。头部和足部装备为 0.55 米，腿部为 0.75 米，胸部和手部为 0.80 米，副手为 0.85 米，主手为 1.05 米。名称沿屏幕上方留出间距，穿戴、手持、背包图标和拾取距离保持不变。
+
 五种盾牌分别在 `build-weapons.mjs` 中标定原 OBJ 背面握把中段的截面中心，通过场景的 `shieldGrip` 导出位置和旋转。挂载时将该坐标系对准左手握点，盾面朝手背外侧，另一条握带朝向前臂；网格原点、量化缩放、掉落姿态与图标保持兼容。重建盾牌时运行 `node tools/models/build-weapons.mjs /root/workspace/material`，重建人物握点和手型时运行 `node tools/models/build.mjs /root/workspace/material --complete --bodies-only`，两者须配套更新。此调整只改善装备显示，不增加举盾防御动作或格挡规则。
 
 玩家装备与 NPC 衣物来自 Modular Character Outfits - Fantasy Source。构建保留男女农夫、法师、游侠和骑士共八包，输出到 `models/outfits-v2/`；农夫包用于 NPC，新客户端的玩家出生、预览和脱装均不再请求农夫包。NPC 四个部位作为整套绑定，完整校验通过后才遮盖基础身体；加载或绑定失败时保留原完整外观，衣物不进入装备格或背包。布甲用法师服和游侠兜帽，皮甲用游侠服（二阶胸甲带肩甲），板甲用骑士甲、Armet 头盔和一阶圆肩甲／二阶尖肩甲。部件与染色配置统一放在 `packages/client/src/outfitCatalog.json`，供构建脚本、穿戴和掉落使用；图标输出到 `ui/quaternius-outfits-v2.webp`。

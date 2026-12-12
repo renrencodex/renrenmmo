@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { ITEMS } from '@mmo/shared';
-import type { DropInfo, ItemId } from '@mmo/shared';
+import type { DropInfo, EquipSlot, ItemId } from '@mmo/shared';
 import { equipmentTint, isOutfitSkinMaterial, itemModelRef } from './equipmentModels';
 import { weaponEnchantment } from './enchantments';
 import { tintOutfitMaterial } from './outfitMaterials';
@@ -15,7 +15,7 @@ import type { WorldReflections } from './daylight';
 
 /** 一种物品掉在地上时的样子。 */
 interface ItemLook {
-  /** 模型的放大倍数。原始模型是真实大小（一堆金币只有 20 厘米宽），从游戏的视角看太小。 */
+  /** 原素材的预设缩放。落地时还要根据摆放后的实际尺寸限制大小。 */
   scale: number;
   /** 原素材顶点色的校色倍数。材质的反光由金属度和粗糙度决定。 */
   tint: [number, number, number];
@@ -100,11 +100,22 @@ function itemLook(id: ItemId): ItemLook {
     tilt: def.weapon ? 0.94 : 0.16, held };
 }
 
+/** 地面模型摆好姿态后的最长边上限（米）。只缩小超限的掉落副本，不修改穿戴或手持模型。 */
+const EQUIPMENT_DROP_LIMIT: Record<EquipSlot, number> = {
+  head: .55, chest: .8, hands: .8, legs: .75, feet: .55, mainHand: 1.05, offHand: .85,
+};
+
+function dropSizeLimit(id: ItemId): number {
+  const slot = ITEMS[id].slot;
+  if (slot) return EQUIPMENT_DROP_LIMIT[slot];
+  return id === 'potion' || id.endsWith('_potion') ? .42 : .6;
+}
+
 /** 一种物品的模型。所有同种的掉落物共用它的几何体和材质。 */
 export interface ItemModel {
-  /** 掉在地上时的样子：已经放大、摆好角度，底部贴着地面，水平方向以自己的中心为原点。 */
+  /** 地面副本已经缩放、摆好角度，底部贴着地面，水平方向以自己的中心为原点。 */
   object: THREE.Object3D;
-  /** 放大之后的高度。 */
+  /** 地面副本的实际高度，不含悬浮距离。 */
   height: number;
   /** 只有武器有：拿在手里时的样子，握柄的中点在原点，剑身沿 Y 轴。 */
   held?: { object: THREE.Object3D; edge: WeaponEdge };
@@ -192,11 +203,17 @@ export function loadItemModel(assets: ItemAssets, id: ItemId): Promise<ItemModel
     placed.scale.setScalar(look.scale);
     placed.rotation.z = look.tilt ?? 0;
     placed.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(placed);
-    const height = box.max.y - box.min.y;
-    if (!(height > 0)) throw new Error('模型没有高度');
-    placed.position.set(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
-    const model: ItemModel = { object: new THREE.Group().add(placed), height, source };
+    // 每种物品加载时只测一次真实顶点，计入倾斜和成对护手的跨度，避免旋转包围盒虚高。
+    const box = new THREE.Box3().setFromObject(placed, true);
+    const size = box.getSize(new THREE.Vector3());
+    const longest = Math.max(size.x, size.y, size.z);
+    if (!(size.y > 0) || !Number.isFinite(longest)) throw new Error('模型尺寸无效');
+    const fit = Math.min(1, dropSizeLimit(id) / longest);
+    placed.scale.multiplyScalar(fit);
+    box.getCenter(placed.position);
+    placed.position.y = box.min.y;
+    placed.position.multiplyScalar(-fit);
+    const model: ItemModel = { object: new THREE.Group().add(placed), height: size.y * fit, source };
     if (look.held) {
       const held = cloneModel(source);
       held.scale.setScalar(look.held.scale);
@@ -265,7 +282,6 @@ const SPIN_SPEED = 1.4;
 /** 刚出现时从小变大“弹”出来，持续这么久。 */
 const POP_SECONDS = 0.3;
 const GLOW_RADIUS = 0.75;
-const LABEL_GAP = 0.4;
 
 let fallbackGeometry: THREE.OctahedronGeometry | undefined;
 let glowGeometry: THREE.CircleGeometry | undefined;
@@ -355,6 +371,7 @@ export class DropView {
   height: number;
   private readonly body = new THREE.Group();
   private readonly label: CSS2DObject;
+  private readonly labelGap: number;
   private readonly phase: number;
   private readonly text: string;
   private age = 0;
@@ -365,6 +382,7 @@ export class DropView {
     this.z = info.z;
     this.item = info.item;
     this.count = info.count;
+    this.labelGap = dropSizeLimit(info.item) / 2 + BOB_HEIGHT;
     this.text = labelText(info.item, info.count);
     // 按 id 错开，同时掉下来的几样东西不会整齐划一地浮动。
     this.phase = info.id * 1.7;
@@ -388,7 +406,6 @@ export class DropView {
         this.body.clear().add(cloneModel(asset.object));
         reflections.lightItem(this.body);
         this.height = asset.height + HOVER_HEIGHT;
-        this.label.position.y = this.height + LABEL_GAP;
       });
     }
     reflections.lightItem(this.body);
@@ -404,7 +421,8 @@ export class DropView {
     element.dataset.quality = ITEMS[info.item].quality;
     element.textContent = this.text;
     this.label = new CSS2DObject(element);
-    this.label.position.set(0, this.height + LABEL_GAP, 0);
+    this.label.center.set(.5, 1);
+    this.label.position.y = this.height + this.labelGap;
 
     this.root.add(this.body, glow, this.label);
     this.root.position.set(info.x, 0, info.z);
@@ -412,7 +430,7 @@ export class DropView {
 
   get labelElement(): HTMLElement { return this.label.element; }
 
-  update(dt: number, serverTime: number): void {
+  update(dt: number, serverTime: number, screenUp = THREE.Object3D.DEFAULT_UP): void {
     this.age += dt;
     const t = Math.min(1, this.age / POP_SECONDS);
     // 先冲过头一点再收回来。
@@ -420,6 +438,9 @@ export class DropView {
     this.body.scale.setScalar(Math.max(0.01, pop));
     this.body.position.y = HOVER_HEIGHT + Math.sin(this.age * BOB_SPEED + this.phase) * BOB_HEIGHT;
     this.body.rotation.y += dt * SPIN_SPEED;
+    // 用标签底边沿屏幕向上留空，避免远景和高俯角下文字盖住小物品。
+    this.label.position.copy(screenUp).multiplyScalar(this.labelGap);
+    this.label.position.y += this.height;
     if (this.info.publicAt !== undefined || this.info.partyPublicAt !== undefined || this.info.reservedFor || this.info.ownerOnly) {
       const hint = pickupHint(this.info, serverTime);
       const text = hint ? `${this.text} · ${hint}` : this.text;

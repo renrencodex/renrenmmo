@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { ITEM_IDS, ITEMS } from '@mmo/shared';
@@ -16,7 +16,7 @@ afterEach(() => {
 const base: DropInfo = { id: 1, kind: 'drop', item: 'cloth_legs_1', count: 1, x: 513.5, z: 460.5 };
 
 describe('掉落模型', () => {
-  it('每种真实 GLB 首次加载和缓存命中都在掉落点显示，骨骼由每个掉落实例独立持有', async () => {
+  beforeEach(() => {
     // Node 里只替代图片解码和标签、光晕用的 DOM。解析实际 GLB 的顶点、骨骼和变换。
     const parser = new GLTFLoader().register(gltf => {
       gltf.loadTextureImage = async () => new THREE.Texture();
@@ -30,17 +30,54 @@ describe('掉落模型', () => {
       style: {}, dataset: {}, setAttribute() {}, remove() {},
       getContext: () => ({ createRadialGradient: () => ({ addColorStop() {} }), fillRect() {} }),
     }) });
+  });
+
+  it('全部物品按落地姿态限制长宽高，保持原模型、手持比例和落点中心', async () => {
+    const assets: ItemAssets = {};
+    const limits = { head: .55, chest: .8, hands: .8, legs: .75, feet: .55, mainHand: 1.05, offHand: .85 };
+    const potions = ['potion', 'greater_potion', 'concentrated_potion', 'fire_resist_potion', 'mana_potion', 'greater_mana_potion'];
+    for (const item of ITEM_IDS) {
+      const model = (await loadItemModel(assets, item))!;
+      model.object.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(model.object, true);
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      const slot = ITEMS[item].slot;
+      const limit = slot ? limits[slot] : potions.includes(item) ? .42 : .6;
+      expect(Math.max(size.x, size.y, size.z), item).toBeLessThanOrEqual(limit + 1e-5);
+      expect(size.y, item).toBeCloseTo(model.height, 5);
+      expect(box.min.y, item).toBeCloseTo(0, 5);
+      expect(Math.hypot(center.x, center.z), item).toBeLessThan(1e-5);
+      expect(model.source.scale.toArray(), item).toEqual([1, 1, 1]);
+      if (model.held) {
+        const scale = item === 'sword' ? .85 : 1;
+        expect(model.held.object.children[0].scale.toArray(), item).toEqual([scale, scale, scale]);
+      }
+    }
+    expect(assets.mana_potion!.height).toBeCloseTo(.42);
+    expect(assets.greater_mana_potion!.height).toBeGreaterThan(.35);
+    expect(assets.battle_sigil!.object.children[0].scale.x).toBe(3.4);
+  }, 20_000);
+
+  it('每种真实 GLB 首次加载和缓存命中都在掉落点显示，骨骼由每个掉落实例独立持有', async () => {
     const assets: ItemAssets = {}, light = new WorldReflections({ has: () => false });
+    const screenUp = new THREE.Vector3(-1, .25, -1).normalize();
     for (const item of ITEM_IDS) {
       const first = new DropView({ ...base, item }, assets, light);
       const model = await loadItemModel(assets, item);
       expect(model, item).not.toBeNull();
       const cached = new DropView({ ...base, item, id: 2, x: base.x + 4 }, assets, light);
       for (const drop of [first, cached]) {
-        drop.update(1, 1000);
+        drop.update(1, 1000, screenUp);
         drop.root.updateMatrixWorld(true);
         const body = drop.root.children[0]!;
-        const center = new THREE.Box3().setFromObject(body, true).getCenter(new THREE.Vector3());
+        const bounds = new THREE.Box3().setFromObject(body, true);
+        const center = bounds.getCenter(new THREE.Vector3());
+        expect(bounds.max.y - bounds.min.y, item).toBeCloseTo(model!.height, 5);
+        expect(drop.height, item).toBeCloseTo(model!.height + .12);
+        const label = drop.root.children[2]!;
+        const gap = label.position.clone().sub(new THREE.Vector3(0, drop.height, 0));
+        expect(gap.normalize().dot(screenUp), item).toBeCloseTo(1);
         expect(Math.hypot(center.x - drop.x, center.z - drop.z), item).toBeLessThan(1);
         const skinned: THREE.SkinnedMesh[] = [];
         body.traverse(node => { if (node instanceof THREE.SkinnedMesh) skinned.push(node); });

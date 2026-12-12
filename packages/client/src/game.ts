@@ -2342,7 +2342,7 @@ export class Game {
       }
       remote.view.update(dt, this.rig.screenUp);
     }
-    for (const drop of this.drops.values()) drop.update(dt, renderTime + INTERP_DELAY_MS);
+    for (const drop of this.drops.values()) drop.update(dt, renderTime + INTERP_DELAY_MS, this.rig.screenUp);
     this.updateMerchant(dt);
     this.updateWarehouse(dt);
     this.relics.update(this.local, this.local.hasMovement, this.selfDead, this.net.serverNow());
