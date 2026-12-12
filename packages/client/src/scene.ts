@@ -5,6 +5,7 @@ import { createLandscape } from './landscape';
 import type { LandscapeTextures, TerrainLayerData } from './terrain';
 import type { NatureAssets } from './natureAssets';
 import { WorldReflections } from './daylight';
+import { SUN_OFFSET } from './scenery';
 
 const SKY_COLOR = 0xacbeb6;
 /** 雾从离镜头这么远的地方开始，到这么远时完全盖住。按宽屏下镜头的默认远近定的。 */
@@ -12,7 +13,6 @@ const FOG_NEAR = 37;
 const FOG_FAR = 155;
 /** 阴影只覆盖玩家周围这么大的范围，跟着玩家移动。 */
 const SHADOW_RANGE = 45;
-const SUN_OFFSET = new THREE.Vector3(-35, 60, 25);
 const MERCHANT_RUG_RADIUS = 1.3;
 
 /** 3D 场景：地面、障碍物、安全区边界、商人的地毯、光照和雾。 */

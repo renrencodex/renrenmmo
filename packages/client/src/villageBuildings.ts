@@ -5,11 +5,8 @@ import { houseDoorCells, houseRoom } from '@mmo/shared';
 import type { CellRect, HouseObstacle, HouseSide, Obstacle, Point } from '@mmo/shared';
 
 const SIDES: readonly HouseSide[] = ['north', 'east', 'south', 'west'];
-const HIGH_DISTANCE = 85;
-const LOW_QUALITY_DISTANCE = 55;
 const INTERIOR_LOAD_DISTANCE = 20;
 const INTERIOR_SHOW_DISTANCE = 12;
-const LOD_HYSTERESIS = 5;
 
 interface Fadable {
   group: THREE.Object3D;
@@ -20,6 +17,7 @@ interface Fadable {
 
 interface HouseView {
   obstacle: HouseObstacle;
+  bounds: THREE.Box3;
   room: CellRect;
   doors: readonly Point[];
   low: THREE.Group;
@@ -32,7 +30,7 @@ interface HouseView {
   wallExterior?: THREE.Object3D;
 }
 
-/** 房屋阻挡来自 shared；本类只负责模型、距离等级与进入后的遮挡处理。 */
+/** 房屋阻挡来自 shared；外观按视野分帧装配，进屋后单独处理遮挡。 */
 export class VillageBuildings {
   readonly group = new THREE.Group();
   private readonly houses: HouseView[];
@@ -40,10 +38,8 @@ export class VillageBuildings {
   private readonly interiorModels = new Map<string, THREE.Object3D>();
   private readonly ownedMaterials = new Set<THREE.Material>();
   private readonly ownedGeometries = new Set<THREE.BufferGeometry>();
-  private exteriorFailed = false;
   private interiorRequested = false;
   private disposed = false;
-  private reduced = false;
   private readonly box = new THREE.BoxGeometry(1, 1, 1);
   private readonly floorPlane = new THREE.PlaneGeometry(1, 1);
   private readonly floorTexture = makeFloorTexture();
@@ -70,8 +66,7 @@ export class VillageBuildings {
         if (model) this.exteriorModels.set(house.obstacle.houseId, model);
       }
       if (this.disposed) this.disposeModelMaps();
-      else if (this.exteriorModels.size !== this.houses.length) this.exteriorFailed = true;
-    }).catch(() => { this.exteriorFailed = true; });
+    }).catch(() => { /* 外观资源不可用时保留占位房屋和门洞。 */ });
   }
 
   private createPlaceholder(obstacle: HouseObstacle): HouseView {
@@ -124,7 +119,9 @@ export class VillageBuildings {
     }
     low.add(lowRoof);
     this.group.add(low);
-    return { obstacle, room, doors, low, lowRoof, lowWalls };
+    // 预留屋檐、烟囱和镜头转动的余量，在房屋进入画面前开始装配。
+    const bounds = new THREE.Box3().setFromObject(low).expandByScalar(6);
+    return { obstacle, bounds, room, doors, low, lowRoof, lowWalls };
   }
 
   private requestInterior(): void {
@@ -139,28 +136,17 @@ export class VillageBuildings {
     }).catch(() => { /* 房屋仍可通行，保留简化室内。 */ });
   }
 
-  setReducedDetail(reduced: boolean): void { this.reduced = reduced; }
-
-  update(camera: THREE.Camera, local: Point, dt: number): void {
+  update(camera: THREE.Camera, frustum: THREE.Frustum, local: Point, dt: number): void {
     if (this.disposed) return;
     let created = 0;
     const occupied = this.houses.find(house => this.inside(house, local));
     const visit = (house: HouseView): void => {
-      const center = house.low.position;
-      const distance = Math.hypot(camera.position.x - center.x, camera.position.z - center.z);
       const inside = house === occupied;
-      const limit = this.reduced ? LOW_QUALITY_DISTANCE : HIGH_DISTANCE;
-      const near = inside || distance < limit + (house.high?.visible ? LOD_HYSTERESIS : -LOD_HYSTERESIS);
-      if (near && !house.high && created < 2 && !this.exteriorFailed) {
+      if (!house.high && created < 2 && (inside || frustum.intersectsBox(house.bounds))) {
         const source = this.exteriorModels.get(house.obstacle.houseId);
         if (source) { this.createHigh(house, source); created++; }
       }
-      if (house.high) {
-        house.high.visible = near;
-        const details = this.section(house.high, 'details');
-        if (details) details.visible = !this.reduced;
-      }
-      house.low.visible = !near || !house.high;
+      house.low.visible = !house.high;
       if (house.low.visible) {
         house.lowRoof.visible = !inside;
         for (const side of SIDES) house.lowWalls[side]!.visible = !inside || side !== this.cameraSide(house, camera);
@@ -168,15 +154,11 @@ export class VillageBuildings {
       const doorDistance = Math.min(...house.doors.map(cell => Math.hypot(local.x - cell.x - .5, local.z - cell.z - .5)));
       if (doorDistance < INTERIOR_LOAD_DISTANCE || inside) this.requestInterior();
       const showInterior = inside || doorDistance < INTERIOR_SHOW_DISTANCE;
-      if (showInterior && near && !house.interior && created < 2) {
+      if (showInterior && !house.interior && created < 2) {
         const source = this.interiorModels.get(house.obstacle.houseId);
         if (source) { this.createInterior(house, source); created++; }
       }
-      if (house.interior) {
-        house.interior.visible = near && showInterior;
-        const decor = this.section(house.interior, 'decor');
-        if (decor) decor.visible = !this.reduced;
-      }
+      if (house.interior) house.interior.visible = showInterior;
       if (house.high) this.updateCutaway(house, camera, inside, dt);
     };
     if (occupied) visit(occupied);
@@ -287,8 +269,6 @@ export class VillageBuildings {
   private createInterior(house: HouseView, source: THREE.Object3D): void {
     const interior = source.clone(true);
     interior.position.copy(house.low.position);
-    const decor = this.section(interior, 'decor');
-    if (decor) decor.visible = !this.reduced;
     interior.traverse(child => { if (child instanceof THREE.Mesh) child.receiveShadow = true; });
     house.interior = interior;
     this.group.add(interior);

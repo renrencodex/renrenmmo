@@ -5,7 +5,8 @@ import { EnhancePanel } from './enhancePanel';
 import type { ForgePhase } from './enhancePanel';
 import * as THREE from 'three';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { buildPropBatches, disposePropBatch } from './propBatches';
+import type { Decoration } from './propBatches';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { CLIENT_INTERACTION_RANGE, INTERACTION_RANGE, CHESTS, ENHANCE_ERRORS, ITEMS, RUNE_ERRORS, enhanceCost, prepareEnhance } from '@mmo/shared';
@@ -48,16 +49,11 @@ interface Target {
   object: WorldObject;
   pickId: number;
   root: THREE.Group;
-  label: HTMLElement;
+  marker: CSS2DObject;
   mixer?: THREE.AnimationMixer;
   clips?: THREE.AnimationClip[];
+  action?: THREE.AnimationAction;
   phase?: string;
-}
-interface Decoration {
-  root: THREE.Object3D;
-  x: number;
-  z: number;
-  small: boolean;
 }
 
 /** 场景交互层只显示权威状态；客户端走到操作点之后仍需要显式确认。 */
@@ -77,7 +73,7 @@ export class InteractionView {
   private readonly retry = document.createElement('button');
   private readonly states = new Map<string, ChestState>();
   private readonly decorations: Decoration[] = [];
-  private readonly batches: Decoration[] = [];
+  private readonly batches: THREE.Mesh[] = [];
   private readonly resources: THREE.Object3D[] = [];
   private selected: WorldObject | null = null;
   private arrived = false;
@@ -167,7 +163,7 @@ export class InteractionView {
       const marker = new CSS2DObject(label);
       marker.position.y = 1.8;
       root.add(marker);
-      this.targets.push({ object, pickId: -100 - i, root, label });
+      this.targets.push({ object, pickId: -100 - i, root, marker });
     }
     void this.load();
   }
@@ -243,7 +239,6 @@ export class InteractionView {
           z: number,
           height: number,
           yaw = 0,
-          small = true,
           width = Infinity,
           depth = Infinity,
           diameter = Infinity,
@@ -252,7 +247,12 @@ export class InteractionView {
           root.position.set(x, 0, z);
           root.rotation.y = yaw;
           this.scene.add(root);
-          this.decorations.push({ root, x, z, small });
+          // 以营火或村庄铁砧为中心，避免同一组摆件被网格边界拆开。
+          const camp = pack === 'camp';
+          const anchor = this.targets.find(({ object }) =>
+            object.kind === (camp ? 'campfire' : 'forge') && Math.hypot(x - object.x, z - object.z) < (camp ? 6 : 32));
+          const area = anchor?.object.id ?? Math.floor(x / 16) + ':' + Math.floor(z / 16);
+          this.decorations.push({ root, x, z, area });
         };
         if (pack === 'camp')
           for (const prop of this.map.sites?.props ?? [])
@@ -262,7 +262,6 @@ export class InteractionView {
               prop.z,
               prop.height,
               prop.yaw,
-              prop.model !== 'Wagon',
               Infinity,
               Infinity,
               prop.model === 'Wagon' ? 2.8 : 0.95,
@@ -282,7 +281,6 @@ export class InteractionView {
                 z,
                 Math.min(obstacle.h, 1.9),
                 0,
-                false,
                 obstacle.w - 0.1,
                 obstacle.d - 0.1,
               );
@@ -322,7 +320,7 @@ export class InteractionView {
                 d.root.removeFromParent();
                 d.root.visible = false;
               }
-            add('Stall_Blacksmith', x, z, 1.8, 0, false, stall.w - 0.1, stall.d - 0.1);
+            add('Stall_Blacksmith', x, z, 1.8, 0, stall.w - 0.1, stall.d - 0.1);
             [
               'Sign_Blacksmith',
               'Bellows',
@@ -339,76 +337,25 @@ export class InteractionView {
           }
         this.loaded.add(pack);
       }
-      this.batchDecorations();
     } catch (error) {
       console.warn('场景道具加载失败，可点击重试。', error);
       this.retry.hidden = false;
     } finally {
       this.loading = false;
     }
+    // 后续包下载失败时，已到达的摊位也应合批。重试成功会整体替换旧批次。
+    if (this.decorations.length) this.batchDecorations();
   }
   private clearBatches(): void {
-    for (const { root } of this.batches) {
-      root.removeFromParent();
-      if (root instanceof THREE.InstancedMesh) root.dispose();
-      else if (root instanceof THREE.Mesh) root.geometry.dispose();
-    }
+    for (const root of this.batches) disposePropBatch(root);
     this.batches.length = 0;
   }
   private batchDecorations(): void {
+    const batches = buildPropBatches(this.decorations);
     this.clearBatches();
-    const groups = new Map<string, { meshes: THREE.Mesh[]; x: number; z: number; small: boolean }>();
-    for (const d of this.decorations) {
-      if (!d.root.parent) continue;
-      d.root.updateMatrixWorld(true);
-      const cx = Math.floor(d.x / 16),
-        cz = Math.floor(d.z / 16);
-      d.root.traverse((o) => {
-        if (!(o instanceof THREE.Mesh)) return;
-        // 同一分块、材质和细节档位合并；多材质模型保留原几何分组。
-        const materialKey = Array.isArray(o.material) ? o.geometry.uuid : o.material.uuid;
-        const key = `${cx}:${cz}:${d.small}:${materialKey}`;
-        let group = groups.get(key);
-        if (!group) {
-          group = { meshes: [], x: cx * 16 + 8, z: cz * 16 + 8, small: d.small };
-          groups.set(key, group);
-        }
-        group.meshes.push(o);
-      });
-      d.root.visible = false;
-    }
-    for (const { meshes, x, z, small } of groups.values()) {
-      const first = meshes[0];
-      let root: THREE.Mesh;
-      if (meshes.every((m) => m.geometry === first.geometry)) {
-        const instances = new THREE.InstancedMesh(first.geometry, first.material, meshes.length);
-        meshes.forEach((mesh, i) => instances.setMatrixAt(i, mesh.matrixWorld));
-        instances.computeBoundingSphere();
-        root = instances;
-      } else {
-        const parts = meshes.map((mesh) => {
-          const geometry = mesh.geometry.clone();
-          // glTF 使用量化整数。先解码为浮点再烘焙世界矩阵，避免坐标被截断。
-          for (const [name, attribute] of Object.entries(geometry.attributes)) {
-            const values = new Float32Array(attribute.count * attribute.itemSize);
-            for (let i = 0; i < attribute.count; i++)
-              for (let c = 0; c < attribute.itemSize; c++)
-                values[i * attribute.itemSize + c] = attribute.getComponent(i, c);
-            geometry.setAttribute(name, new THREE.BufferAttribute(values, attribute.itemSize));
-          }
-          geometry.applyMatrix4(mesh.matrixWorld);
-          return geometry;
-        });
-        const merged = mergeGeometries(parts);
-        for (const part of parts) part.dispose();
-        if (!merged) throw new Error('场景道具几何格式不兼容');
-        merged.computeBoundingSphere();
-        root = new THREE.Mesh(merged, first.material);
-      }
-      root.receiveShadow = true;
-      this.scene.add(root);
-      this.batches.push({ root, x, z, small });
-    }
+    for (const d of this.decorations) d.root.visible = false;
+    for (const root of batches) this.scene.add(root);
+    this.batches.push(...batches);
   }
   select(id: number): boolean {
     const target = this.targets.find((t) => t.pickId === id);
@@ -594,14 +541,14 @@ export class InteractionView {
   }
   chests(states: ChestState[]): void {
     for (const s of states) {
-      if (chestOpened(this.states.get(s.id), s)) {
-        const object = this.targets.find((t) => t.object.id === s.id)?.object;
-        if (object) this.cue('chestOpen', object);
+      const previous = this.states.get(s.id);
+      const t = this.targets.find((t) => t.object.id === s.id);
+      if (chestOpened(previous, s)) {
+        if (t) this.cue('chestOpen', t.object);
         if (this.state?.objectId === s.id) this.notify('宝箱已开启！奖励在脚边，前 30 秒仅你可拾取。');
       }
       this.states.set(s.id, s);
-      const t = this.targets.find((t) => t.object.id === s.id);
-      if (t) this.animate(t);
+      if (t) this.animate(t, !previous);
     }
   }
   private animate(t: Target, instant = false): void {
@@ -621,7 +568,11 @@ export class InteractionView {
     action.setLoop(THREE.LoopOnce, 1);
     action.clampWhenFinished = true;
     action.reset().play();
-    if (instant) action.time = clip.duration;
+    t.action = action;
+    if (instant) {
+      action.time = clip.duration;
+      t.mixer.update(0);
+    }
     t.phase = phase;
   }
   update(
@@ -646,15 +597,15 @@ export class InteractionView {
     }
     for (const t of this.targets) {
       const near = Math.hypot(t.object.x - x, t.object.z - z) < 48;
-      t.root.visible = near;
-      t.mixer?.update(near ? dt : 0);
+      // 远处同样可见箱盖。仅名称和点选限距，开合完成后无需再推进混合器。
+      t.marker.visible = near;
+      if (t.action?.isRunning()) t.mixer?.update(dt);
+      if (!near) continue;
       const s = this.states.get(t.object.id);
-      t.label.textContent =
+      t.marker.element.textContent =
         t.object.name +
         (s?.phase === 'cooldown' ? ` · ${Math.max(0, Math.ceil((s.until - now) / 1000))} 秒` : '');
     }
-    for (const d of this.batches.length ? this.batches : this.decorations)
-      d.root.visible = (!reduced || !d.small) && Math.hypot(d.x - x, d.z - z) < (reduced ? 24 : 40);
     if (this.pending && performance.now() - this.pendingAt > 8000) {
       if (this.attempt) {
         if (this.forgePhase === 'confirming') {

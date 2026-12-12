@@ -1,0 +1,104 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { generateMap } from '@mmo/shared';
+import { InteractionView } from '../src/interactionView';
+import type { Decoration } from '../src/propBatches';
+
+afterEach(() => vi.restoreAllMocks());
+
+function setup(failOnce?: string) {
+  const images = new Map<string, Set<string>>();
+  const loader = new GLTFLoader().register(parser => {
+    // Node 不解码 WebP，保留实际的贴图名并对比同名图片的压缩字节。
+    parser.loadTextureImage = async (_, index) => {
+      const { name, bufferView } = parser.json.images[index];
+      const data = await parser.getDependency('bufferView', bufferView);
+      const digests = images.get(name) ?? new Set<string>();
+      digests.add(createHash('sha256').update(new Uint8Array(data)).digest('hex'));
+      images.set(name, digests);
+      const texture = new THREE.Texture();
+      texture.name = name;
+      return texture;
+    };
+    return { name: 'prop-textures' };
+  });
+  vi.spyOn(GLTFLoader.prototype, 'loadAsync').mockImplementation(async url => {
+    if (failOnce && url.endsWith(failOnce)) {
+      failOnce = undefined;
+      throw new Error('模拟下载失败');
+    }
+    const file = new URL('../public/models/props/' + url.split('/').at(-1), import.meta.url);
+    return loader.parseAsync(Uint8Array.from(readFileSync(file)).buffer, '');
+  });
+  const map = generateMap(20261127);
+  const view: InteractionView = Object.create(InteractionView.prototype);
+  const retry = { hidden: true }, decorations: Decoration[] = [], batches: THREE.Mesh[] = [];
+  // 核心交互物有独立骨架和 512 像素贴图，不参与三个静态包的合批。
+  Object.assign(view, {
+    map, scene: new THREE.Scene(), targets: map.sites!.objects.map(object => ({ object })),
+    loaded: new Set(['core']), resources: [], retry, reflections: { lightItem() {} }, decorations, batches,
+  });
+  const load = () => Reflect.apply(Reflect.get(view, 'load'), view, []);
+  const clear = () => Reflect.apply(Reflect.get(view, 'clearBatches'), view, []);
+  return { load, clear, images, retry, decorations, batches };
+}
+
+function indices(root: THREE.Object3D): number {
+  let count = 0;
+  root.traverse(mesh => {
+    if (mesh instanceof THREE.Mesh)
+      count += mesh.geometry.index!.count * (mesh instanceof THREE.InstancedMesh ? mesh.count : 1);
+  });
+  return count;
+}
+
+describe('真实场景道具合批', () => {
+  it('同名贴图内容一致，合批保留三角形、原始顶点色和所有营地的小摆件', async () => {
+    const { load, clear, images, decorations, batches, retry } = setup();
+    await load();
+    expect(retry.hidden).toBe(true);
+    expect(images.size).toBe(13);
+    for (const [name, digests] of images) expect(digests.size, name).toBe(1);
+    const active = decorations.filter(d => d.root.parent);
+    expect(active).toHaveLength(2 * 9 + 2 * 10 + 4 * 7);
+    expect(batches.reduce((sum, m) => sum + indices(m), 0))
+      .toBe(active.reduce((sum, d) => sum + indices(d.root), 0));
+    expect(active.every(d => !d.root.visible)).toBe(true);
+    // 每村一组纹理、一个木牌批次，另有一组书页。四处营地各一组。
+    expect(batches.length).toBeLessThanOrEqual(9);
+    const trims = batches.filter(b => b.geometry.hasAttribute('propLayer'));
+    expect(trims).toHaveLength(6);
+    const sizes = trims.map(m => {
+      const color = m.geometry.getAttribute('color');
+      expect(color.itemSize).toBe(4);
+      expect(color.normalized).toBe(true);
+      expect(color.array).toBeInstanceOf(Uint8Array);
+      return new Set(m.geometry.getAttribute('propLayer').array).size;
+    });
+    expect(sizes.sort()).toEqual([2, 2, 2, 2, 4, 4]);
+    const material = trims[0].material as THREE.MeshStandardMaterial;
+    const disposeMaterial = vi.spyOn(material, 'dispose');
+    const disposeTexture = vi.spyOn(material.map!, 'dispose');
+    clear();
+    expect(disposeMaterial).toHaveBeenCalledOnce();
+    expect(disposeTexture).not.toHaveBeenCalled();
+    expect(batches).toHaveLength(0);
+  });
+
+  it('营地包加载失败保留村庄合批，重试成功只显示新批次', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { load, clear, batches, retry } = setup('camp.glb');
+    await load();
+    expect(retry.hidden).toBe(false);
+    expect(batches).toHaveLength(5);
+    const old = [...batches];
+    await load();
+    expect(retry.hidden).toBe(true);
+    expect(old.every(b => !b.parent)).toBe(true);
+    expect(batches).toHaveLength(9);
+    clear();
+  });
+});

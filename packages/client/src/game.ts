@@ -1752,7 +1752,7 @@ export class Game {
     }
 
     for (const c of this.relics.crates.values()) if (c.root.visible) add(c.id,c.x,c.z,1.05);
-    for (const t of this.interactions.targets) if (t.root.visible) add(t.pickId,t.object.x,t.object.z,1.2);
+    for (const t of this.interactions.targets) if (t.marker.visible) add(t.pickId,t.object.x,t.object.z,1.2);
     // 名称边缘的容错区只在点空时生效，不能抢走旁边怪物或交互对象的点击。
     return pickEntity(candidates, px, py) || label?.id || 0;
   }
@@ -1813,7 +1813,7 @@ export class Game {
     for (const { id, at } of this.warehouses) consider(id, at.x, at.z, 1.2);
     for (const site of this.quest?.landmarks ?? []) if (site.mesh.visible) consider(site.pickId, site.x, site.z, 1.2);
     for (const crate of this.relics.crates.values()) if (crate.root.visible) consider(crate.id, crate.x, crate.z, 1.2);
-    for (const target of this.interactions.targets) if (target.root.visible) consider(target.pickId, target.object.x, target.object.z, 1.2);
+    for (const target of this.interactions.targets) if (target.marker.visible) consider(target.pickId, target.object.x, target.object.z, 1.2);
     if (!nearestId) {
       this.floating.spawn(this.local.x, 2.1, this.local.z, '附近没有可交互目标', 'loot-text');
       return;

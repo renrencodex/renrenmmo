@@ -90,23 +90,27 @@ async function loadPack(file: string, names: readonly string[], mode: NormalizeM
   const result = new Map<string, NatureVariant>();
   for (const name of names) {
     const root = scene.getObjectByName(name);
-    if (!root) throw new Error(`${file}.glb 缺少 ${name}`);
-    result.set(name, variant(root, mode));
+    try {
+      if (!root) throw new Error(`${file}.glb 缺少 ${name}`);
+      result.set(name, variant(root, mode));
+    } catch (error) {
+      console.warn(`无法使用自然模型 ${name}，已跳过该造型。`, error);
+    }
   }
   return result;
 }
 
-/** 自然模型是画质增强项；任一资源包失败时退回原有程序化场景。 */
+/** 独立加载各类素材，单个资源包失败不影响其他类别的精细模型。 */
 export async function loadNatureAssets(): Promise<NatureAssets | null> {
-  try {
-    const [trees, rocks, plants] = await Promise.all([
-      loadPack('trees', NATURE_TREES, 'height'),
-      loadPack('rocks', NATURE_ROCKS, 'box'),
-      loadPack('plants', NATURE_PLANTS, 'height'),
-    ]);
-    return { trees, rocks, plants };
-  } catch (error) {
-    console.warn('自然模型加载失败，已使用程序化场景。', error);
-    return null;
-  }
+  const optional = (file: string, names: readonly string[], mode: NormalizeMode) =>
+    loadPack(file, names, mode).catch(error => {
+      console.warn(`自然模型包 ${file} 加载失败，已使用备用场景。`, error);
+      return new Map<string, NatureVariant>();
+    });
+  const [trees, rocks, plants] = await Promise.all([
+    optional('trees', NATURE_TREES, 'height'),
+    optional('rocks', NATURE_ROCKS, 'box'),
+    optional('plants', NATURE_PLANTS, 'height'),
+  ]);
+  return trees.size || rocks.size || plants.size ? { trees, rocks, plants } : null;
 }

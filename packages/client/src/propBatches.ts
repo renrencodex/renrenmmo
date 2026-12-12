@@ -1,0 +1,163 @@
+import * as THREE from 'three';
+import { deinterleaveGeometry, mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+export interface Decoration {
+  root: THREE.Object3D;
+  x: number;
+  z: number;
+  area: string;
+}
+
+// 三个装饰包共用这四套贴图。只合并配套的颜色、切线法线和 ORM，木牌与书页保留独立材质。
+const TRIMS = ['Furniture', 'Metal', 'Props', 'Cloth'];
+
+function trimKey(m: THREE.Material | THREE.Material[]): string | undefined {
+  if (!(m instanceof THREE.MeshStandardMaterial)) return;
+  const { map, normalMap, roughnessMap } = m;
+  if (!map || !normalMap || !roughnessMap || roughnessMap !== m.metalnessMap ||
+      m.normalMapType !== THREE.TangentSpaceNormalMap || m.transparent || m.aoMap || m.alphaTest ||
+      m.color.getHex() !== 0xffffff || m.roughness !== 1 || m.side !== THREE.DoubleSide) return;
+  return TRIMS.find(name => {
+    const prefix = 'T_Trim_' + name;
+    return map.name === prefix + '_BaseColor' && normalMap.name === prefix + '_Normal' &&
+      roughnessMap.name === prefix + '_ORM';
+  });
+}
+
+function materialGroup(mesh: THREE.Mesh): string {
+  const m = mesh.material;
+  if (Array.isArray(m)) return mesh.uuid;
+  if (trimKey(m)) return 'trim';
+  // 铁匠和集市的木牌使用相同的布面色图和家具 ORM，没有法线图。
+  if (m instanceof THREE.MeshStandardMaterial && m.name === 'MI_WoodenSign' && !m.normalMap &&
+      m.map?.name === 'T_Trim_Cloth_BaseColor' && m.roughnessMap?.name === 'T_Trim_Furniture_ORM' &&
+      m.roughnessMap === m.metalnessMap) return 'sign';
+  return m.uuid;
+}
+
+/** 每套贴图用三个采样器，最多 12 个，给环境反射和阴影留出 WebGL 2 纹理单元。 */
+function trimMaterial(layers: THREE.MeshStandardMaterial[]): THREE.MeshStandardMaterial {
+  const material = layers[0].clone();
+  material.vertexColors = true;
+  material.customProgramCacheKey = () => 'scene-props-' + layers.length;
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = 'attribute float propLayer; varying float vPropLayer;\n' + shader.vertexShader
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPropLayer = propLayer;');
+    let uniforms = 'varying float vPropLayer;\n';
+    // 先求导再选贴图，保证三角形边缘的 mip 层级正确。使用独立采样器，避免移动端动态索引。
+    let sample = `
+      vec2 propDx = dFdx(vMapUv), propDy = dFdy(vMapUv);
+      vec3 propNormal, propORM;
+    `;
+    layers.forEach((layer, i) => {
+      const maps = ['map', 'normalMap', 'roughnessMap'] as const;
+      const [color, normal, orm] = maps.map(key => {
+        if (!i) return key;
+        const name = key + i;
+        shader.uniforms[name] = { value: layer[key] };
+        uniforms += 'uniform sampler2D ' + name + ';\n';
+        return name;
+      });
+      const condition = i === layers.length - 1 ? '' : `if (vPropLayer < ${i + .5})`;
+      sample += `${i ? 'else ' : ''}${condition} {
+        diffuseColor *= textureGrad(${color}, vMapUv, propDx, propDy);
+        propNormal = textureGrad(${normal}, vMapUv, propDx, propDy).xyz;
+        propORM = textureGrad(${orm}, vMapUv, propDx, propDy).rgb;
+      }`;
+    });
+    shader.fragmentShader = uniforms + shader.fragmentShader
+      .replace('#include <map_fragment>', sample)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roughness * propORM.g;')
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = metalness * propORM.b;')
+      .replace('#include <normal_fragment_maps>', `
+        vec3 mapN = propNormal * 2.0 - 1.0;
+        mapN.xy *= normalScale;
+        normal = normalize(tbn * mapN);
+      `);
+  };
+  return material;
+}
+
+function bake(mesh: THREE.Mesh, layer?: number): THREE.BufferGeometry {
+  const geometry = mesh.geometry.clone();
+  // glTF 使用量化整数。先解码再烘焙世界矩阵，避免坐标被截断。
+  for (const [name, attribute] of Object.entries(geometry.attributes)) {
+    // 装饰包的顶点色均为归一化的 8 位 RGBA，保留原精度和体积。
+    if (name === 'color') continue;
+    const values = new Float32Array(attribute.count * attribute.itemSize);
+    for (let i = 0; i < attribute.count; i++)
+      for (let c = 0; c < attribute.itemSize; c++)
+        values[i * attribute.itemSize + c] = attribute.getComponent(i, c);
+    geometry.setAttribute(name, new THREE.BufferAttribute(values, attribute.itemSize));
+  }
+  // 将交错存储的颜色转为独立属性，与下面补白的颜色格式一致。
+  deinterleaveGeometry(geometry);
+  if (layer !== undefined) {
+    const count = geometry.attributes.position.count;
+    geometry.setAttribute('propLayer', new THREE.BufferAttribute(new Uint8Array(count).fill(layer), 1));
+    // 原来不使用顶点色的部件乘白色，不能染上相邻部件的颜色。
+    if (!geometry.hasAttribute('color'))
+      geometry.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(count * 4).fill(255), 4, true));
+  }
+  return geometry.applyMatrix4(mesh.matrixWorld);
+}
+
+function instancesOf(meshes: THREE.Mesh[]): THREE.InstancedMesh {
+  const first = meshes[0];
+  const instances = new THREE.InstancedMesh(first.geometry, first.material, meshes.length);
+  meshes.forEach((mesh, i) => instances.setMatrixAt(i, mesh.matrixWorld));
+  instances.computeBoundingSphere();
+  instances.receiveShadow = true;
+  return instances;
+}
+
+export function buildPropBatches(decorations: readonly Decoration[]): THREE.Mesh[] {
+  const groups = new Map<string, THREE.Mesh[]>();
+  for (const d of decorations) {
+    if (!d.root.parent) continue;
+    d.root.updateMatrixWorld(true);
+    d.root.traverse(o => {
+      if (!(o instanceof THREE.Mesh)) return;
+      const key = d.area + ':' + materialGroup(o);
+      const group = groups.get(key);
+      if (group) group.push(o);
+      else groups.set(key, [o]);
+    });
+  }
+  const batches: THREE.Mesh[] = [];
+  for (const meshes of groups.values()) {
+    const first = meshes[0];
+    if (meshes.every(m => m.geometry === first.geometry && m.material === first.material)) {
+      batches.push(instancesOf(meshes));
+      continue;
+    }
+    const layers = new Map<string, THREE.MeshStandardMaterial>();
+    const parts = meshes.map(mesh => {
+      const key = trimKey(mesh.material);
+      if (!key || !(mesh.material instanceof THREE.MeshStandardMaterial)) return bake(mesh);
+      if (!layers.has(key)) layers.set(key, mesh.material);
+      return bake(mesh, [...layers.keys()].indexOf(key));
+    });
+    const merged = mergeGeometries(parts);
+    for (const part of parts) part.dispose();
+    if (!merged) {
+      // 新素材顶点格式不兼容时保留各自的原模型。
+      for (const mesh of meshes) batches.push(instancesOf([mesh]));
+      continue;
+    }
+    merged.computeBoundingSphere();
+    const root = new THREE.Mesh(merged, layers.size ? trimMaterial([...layers.values()]) : first.material);
+    root.receiveShadow = true;
+    batches.push(root);
+  }
+  return batches;
+}
+
+export function disposePropBatch(root: THREE.Mesh): void {
+  root.removeFromParent();
+  if (root instanceof THREE.InstancedMesh) root.dispose();
+  else {
+    if (root.geometry.hasAttribute('propLayer')) (root.material as THREE.Material).dispose();
+    root.geometry.dispose();
+  }
+}

@@ -191,14 +191,15 @@ pnpm capacity --count 1000 --suite   # 单世界容量测试，使用独立测�
 
 **营火、宝箱和铁匠**
 
-- 村庄和哨站的 12 栋房屋以 `shared/src/houseCatalog.json` 定义占地、门向和风格，`map.ts` 的 `houseRoom`、`houseDoorCells`、`houseFurniture` 决定可走格和家具阻挡。改房屋布局要同步更新 `tools/models/build-village.mjs`、生成的外观／室内 GLB 与清单，并递增 `MAP_LAYOUT_VERSION`；只改房屋不能重置独立的宝箱布局版本。客户端 `villageBuildings.ts` 按距离显示细节、靠近门口加载室内，进屋后淡出屋顶和镜头侧墙。
+- 屏幕内的静态景物在所有画质下共用精细模型。自然物按 16 米区块合批，裁剪须包含日光投影。外围地图按 64 米区块优先加载镜头内的景物，复用同一张地图的 `SceneryResources`，卸载区块时只释放实例。树木、岩石按单个素材是否可用选择备用造型，保留地图种子随机数的消费顺序。
+- 村庄和哨站的 12 栋房屋以 `shared/src/houseCatalog.json` 定义占地、门向和风格，`map.ts` 的 `houseRoom`、`houseDoorCells`、`houseFurniture` 决定可走格和家具阻挡。改房屋布局要同步更新 `tools/models/build-village.mjs`、生成的外观／室内 GLB 与清单，并递增 `MAP_LAYOUT_VERSION`；只改房屋不能重置独立的宝箱布局版本。客户端 `villageBuildings.ts` 按相机视野分帧装配外观，装配完成后保持精细模型。靠近门口加载室内，进屋后淡出屋顶和镜头侧墙。
 - 静态交互点和阻挡一起在 `shared/src/worldObjects.ts` 生成，不是移动实体，不进入二进制快照。改布局时更新 `MAP_LAYOUT_VERSION`；操作点必须可走且能从村庄到达。
 - `worldInteractions.ts` 是同步状态机。奖励随机源独立于怪物掉落；开箱读条完成后，通过 `queueLoot` 原子保存钥匙、宝箱轮次、冷却和掉落，确认后才广播奖励。数据库失败重试同一事务和奖励，不能重新抽取。
 - `world_chests` 以地图种子、布局版本和对象 ID 为键。条件冲突与网络失败分别处理：冲突清理该角色依赖快照并断开连接，从存档恢复；网络失败保留事务排队重试。冷却从数据库确认时间开始，重启不重置。
 - 宝箱存档键统一使用 `chestWorldKey` 与独立的 `CHEST_LAYOUT_VERSION`；新增剧情点只递增地图版本，不能顺带重置已有宝箱。调整宝箱布局时另行处理存档兼容。
 - 休息姿态通过可靠 `restPose` 和进入视野时的 `restAt` 同步，不增加移动快照字段或存档。客户端等插值停止移动后恢复坐姿，移动和受击立即抢占。成功声效、火花和成品提示必须跟随已确认的状态／背包变化，不能跟随请求。
 - 强化只调用 shared 的 `prepareEnhance`，校验原格、原物品和逐级目标后在背包副本上扣金币、判定成功/降级，不操作穿戴件。营火不是安全区，休息必须显式启动，行动或受伤立即中断。
-- `build-props.mjs` 读取真实素材生成四个场景包；宝箱要保留骨骼动画并独立克隆骨架，静态装饰按分块和材质合批。禁止生成替代模型。
+- `build-props.mjs` 读取真实素材生成四个场景包。宝箱独立克隆骨架，初次同步直接恢复箱盖姿态，远处开合也须播完。交互点的模型由渲染器裁剪，名称和点选限于 48 米内。静态装饰在 `propBatches.ts` 按村庄、营地和材质合批，每批最多四套颜色、法线和 ORM 贴图。更新装饰包后用 `propBatches.test.ts` 核对跨包同名贴图内容、顶点色和三角形数量。禁止生成替代模型。
 
 **共用的规则放在 shared**
 

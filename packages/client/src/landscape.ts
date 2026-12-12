@@ -3,7 +3,8 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { mulberry32, Terrain, villagePositions } from '@mmo/shared';
 import type { Bridge, GameMap, Obstacle, Point, Village } from '@mmo/shared';
 import { FACTION_CRESTS } from './ui';
-import { Scenery } from './scenery';
+import { Scenery, SceneryResources } from './scenery';
+import { LandscapeChunks, OUTER_CHUNK_SIZE as chunkSize } from './landscapeChunks';
 import { createTerrain } from './terrain';
 import { VillageBuildings } from './villageBuildings';
 import type { LandscapeTextures, TerrainLayerData } from './terrain';
@@ -51,7 +52,9 @@ export function createLandscape(map: GameMap, textures: LandscapeTextures, natur
   const core = map.expansion?.core;
   const withinCore = (o: Obstacle) => !core || o.x >= core.x && o.x < core.x + core.w && o.z >= core.z && o.z < core.z + core.d;
   const outerObstacles = new Map<string, Obstacle[]>();
-  const chunkSize = 64;
+  const resources = new SceneryResources(textures.wood, textures.dirt);
+  const frustum = new THREE.Frustum();
+  const viewProjection = new THREE.Matrix4();
   const chunkKey = (x: number, z: number) => `${x}:${z}`;
   const surface = createTerrain(map, textures, prepared);
   group.add(surface.ground, surface.river, scenery.group);
@@ -80,11 +83,9 @@ export function createLandscape(map: GameMap, textures: LandscapeTextures, natur
   addSigns(scenery, group, map);
   const standards = villagePositions(map.size).map((village) => villageStandard(scenery, village));
   group.add(...standards);
-  scenery.build(textures.wood, textures.dirt);
+  scenery.build(resources);
 
-  const loaded = new Map<string, Scenery>();
-  let reducedDetail = false;
-  const loadOuter = (cx: number, cz: number): void => {
+  const outer = new LandscapeChunks(map.size, core, (cx, cz) => {
     const key = chunkKey(cx, cz);
     const chunk = new Scenery(nature);
     const rand = mulberry32(map.seed ^ Math.imul(cx + 1, 0x17a445) ^ Math.imul(cz + 1, 0x9e3779b9));
@@ -98,16 +99,16 @@ export function createLandscape(map: GameMap, textures: LandscapeTextures, natur
     const bounds = { x: cx * chunkSize, z: cz * chunkSize, w: chunkSize, d: chunkSize };
     addShoreDetails(chunk, map, rand, bounds);
     addPlants(chunk, map, rand, bounds);
-    chunk.build(textures.wood, textures.dirt);
-    chunk.setReducedDetail(reducedDetail);
-    group.add(chunk.group); loaded.set(key, chunk);
-  };
+    chunk.build(resources);
+    group.add(chunk.group);
+    return chunk;
+  });
 
   return {
     group,
     dispose() {
-      for (const chunk of loaded.values()) chunk.dispose();
-      scenery.dispose(); buildings.dispose();
+      outer.dispose();
+      scenery.dispose(); resources.dispose(); buildings.dispose();
       for (const standard of standards) {
         standard.material.map?.dispose();
         standard.material.dispose();
@@ -116,33 +117,15 @@ export function createLandscape(map: GameMap, textures: LandscapeTextures, natur
     },
     update(camera: THREE.Camera, seconds: number, local: Point, dt: number) {
       surface.time.value = seconds;
-      scenery.update(camera);
-      buildings.update(camera, local, dt);
-      if (core) {
-        const cx = Math.floor(camera.position.x / chunkSize), cz = Math.floor(camera.position.z / chunkSize);
-        const desired = new Set<string>();
-        const pending: { x: number; z: number; distance: number }[] = [];
-        for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
-          const x = cx + dx, z = cz + dz;
-          if (x < 0 || z < 0 || x * chunkSize >= map.size || z * chunkSize >= map.size) continue;
-          const x0 = x * chunkSize, z0 = z * chunkSize;
-          if (x0 >= core.x && x0 + chunkSize <= core.x + core.w &&
-            z0 >= core.z && z0 + chunkSize <= core.z + core.d) continue;
-          const key = chunkKey(x, z); desired.add(key);
-          if (!loaded.has(key)) pending.push({ x, z, distance: dx * dx + dz * dz });
-        }
-        for (const [key, chunk] of loaded) if (!desired.has(key)) { chunk.dispose(); loaded.delete(key); }
-        pending.sort((a, b) => a.distance - b.distance);
-        if (pending[0]) loadOuter(pending[0].x, pending[0].z);
-        for (const chunk of loaded.values()) chunk.update(camera);
-      }
+      // 此时跟随镜头已移动，渲染器尚未更新本帧的视图矩阵。
+      camera.updateMatrixWorld();
+      frustum.setFromProjectionMatrix(viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      scenery.update(frustum);
+      buildings.update(camera, frustum, local, dt);
+      outer.update(frustum, local);
     },
     setReducedDetail(reduced: boolean) {
-      reducedDetail = reduced;
       surface.detail.value = reduced ? 0 : 1;
-      scenery.setReducedDetail(reduced);
-      buildings.setReducedDetail(reduced);
-      for (const chunk of loaded.values()) chunk.setReducedDetail(reduced);
     },
   };
 }
@@ -157,16 +140,18 @@ function addTree(scenery: Scenery, obstacle: Obstacle, random: () => number): vo
   const bark = pine ? 0x947c61 : 0xb29d7d;
   const variants = pine ? PINE_MODELS : BROADLEAF_MODELS;
   const variantAt = pine ? spruce / 0.72 : (spruce - 0.72) / 0.28;
-  const fallback = { fallback: 'tree' as const, fallbackOrigin: [x, z] as const };
-  scenery.addNature('tree', variants[Math.min(variants.length - 1, Math.floor(variantAt * variants.length))],
+  const modeled = scenery.addNature('tree', variants[Math.min(variants.length - 1, Math.floor(variantAt * variants.length))],
     [x, 0, z], [height, height, height], yaw);
   scenery.add('contact', [x, 0.012, z], [1.75, 1, 1.46], 0xffffff);
-  scenery.add('bark', [x, height * 0.42, z], [0.58, height * 0.84, 0.53], bark, { yaw, ...fallback });
-  for (let i = 0; i < 4; i++) {
-    const angle = yaw + i * 1.61;
-    scenery.add('bark', [x + Math.cos(angle) * 0.19, 0.112, z + Math.sin(angle) * 0.19],
-      [0.24, 0.51, 0.25], bark, { yaw: -angle, roll: -1.21, detail: true, ...fallback });
+  if (!modeled) {
+    scenery.add('bark', [x, height * 0.42, z], [0.58, height * 0.84, 0.53], bark, { yaw });
+    for (let i = 0; i < 4; i++) {
+      const angle = yaw + i * 1.61;
+      scenery.add('bark', [x + Math.cos(angle) * 0.19, 0.112, z + Math.sin(angle) * 0.19],
+        [0.24, 0.51, 0.25], bark, { yaw: -angle, roll: -1.21, detail: true });
+    }
   }
+  // 保持种子随机数的消费顺序，个别素材缺失不能改变后续树种和岩石布局。
   if (pine) {
     const palette = spruce < 0.48
       ? [0x406b4d, 0x4e7c56, 0x5f8a60, 0x739967, 0x8aa875]
@@ -176,10 +161,11 @@ function addTree(scenery: Scenery, obstacle: Obstacle, random: () => number): vo
     for (let layer = 0; layer < layers; layer++) {
       const upper = layer / (layers - 1);
       const width = height * ((spruce < 0.48 ? 0.52 : 0.61) - 0.39 * upper) * (0.93 + random() * 0.17);
+      if (modeled) continue;
       const drift = (0.055 + upper * 0.13) * Math.sin(yaw + layer * 0.7);
       scenery.add('pine', [x + drift, height * (base + upper * (0.884 - base)), z - drift * 0.46],
         [width, height * (0.30 - upper * 0.055), width * 0.95], palette[layer],
-        { yaw: yaw + layer * 0.76, ...fallback });
+        { yaw: yaw + layer * 0.76 });
     }
   } else {
     const palette = random() < 0.76 ? [0x66824b, 0x7e9b58, 0xa1ac61] : [0x8d7749, 0xb39959, 0xcdb56a];
@@ -190,17 +176,19 @@ function addTree(scenery: Scenery, obstacle: Obstacle, random: () => number): vo
       const dz = r * Math.sin(angle);
       const crownY = height * (0.65 + (branch % 3) * 0.067);
       const spread = height * (0.32 + random() * 0.092);
+      const crownHeight = height * (0.28 + random() * 0.09);
+      if (modeled) continue;
       scenery.add('leaves', [x + dx, crownY, z + dz],
-        [spread, height * (0.28 + random() * 0.09), spread * 0.99], palette[branch % palette.length],
-        { yaw: angle, ...fallback });
+        [spread, crownHeight, spread * 0.99], palette[branch % palette.length],
+        { yaw: angle });
       const from = height * (0.37 + (branch % 3) * 0.039);
       const rise = crownY - from;
       scenery.add('bark', [x + dx * 0.47, from + rise / 2, z + dz * 0.47],
         [0.22, Math.hypot(r, rise), 0.19], bark,
-        { yaw: -angle, roll: -Math.atan2(r, rise), detail: true, ...fallback });
+        { yaw: -angle, roll: -Math.atan2(r, rise), detail: true });
     }
-    scenery.add('leaves', [x - 0.20, height * 0.88, z + 0.14],
-      [height * 0.41, height * 0.34, height * 0.37], palette[2], { yaw, ...fallback });
+    if (!modeled) scenery.add('leaves', [x - 0.20, height * 0.88, z + 0.14],
+      [height * 0.41, height * 0.34, height * 0.37], palette[2], { yaw });
   }
 }
 
@@ -216,25 +204,25 @@ function addRock(scenery: Scenery, { x, z, w, d, h }: Obstacle, ground: Terrain,
   const split = shape < (ground === Terrain.Meadow ? 0.69 : 0.46);
   const height = h * (split ? 0.77 : 0.92);
   const yaw = (detail() - 0.5) * 0.21;
-  const fallback = { fallback: 'rock' as const, fallbackOrigin: [cx, cz] as const };
   const rockModels = Math.max(w, d) > 2.1 ? BIG_ROCK_MODELS : MEDIUM_ROCK_MODELS;
-  scenery.addNature('rock', rockModels[Math.floor(detail() * rockModels.length)], [cx, 0, cz],
+  const modeled = scenery.addNature('rock', rockModels[Math.floor(detail() * rockModels.length)], [cx, 0, cz],
     [w * 0.94, height, d * 0.94], yaw);
   scenery.add('contact', [cx, 0.012, cz], [w * 1.55, 1, d * 1.42], 0xffffff);
-  scenery.add(split ? 'slab' : 'rock', [cx, height * 0.43, cz], [w * 0.94, height, d * 0.94],
-    color, { yaw, roll: (detail() - 0.5) * 0.12, ...fallback });
+  const roll = (detail() - 0.5) * 0.12;
+  if (!modeled) scenery.add(split ? 'slab' : 'rock', [cx, height * 0.43, cz], [w * 0.94, height, d * 0.94],
+    color, { yaw, roll });
 
   const side = detail() < 0.5 ? -1 : 1;
-  scenery.addNature('rock', PEBBLE_MODELS[Math.floor(detail() * PEBBLE_MODELS.length)],
-    [cx + side * w * 0.26, 0, cz + d * 0.24], [w * 0.43, height * 0.32, d * 0.42], yaw + side * 0.19);
+  if (scenery.addNature('rock', PEBBLE_MODELS[Math.floor(detail() * PEBBLE_MODELS.length)],
+    [cx + side * w * 0.26, 0, cz + d * 0.24], [w * 0.43, height * 0.32, d * 0.42], yaw + side * 0.19)) return;
   scenery.add('pebble', [cx + side * w * 0.26, height * 0.13, cz + d * 0.24],
     [w * 0.43, height * 0.32, d * 0.42], pick(palette, detail),
-    { yaw: yaw + side * 0.19, roll: side * 0.12, ...fallback });
+    { yaw: yaw + side * 0.19, roll: side * 0.12 });
   for (let i = 0; i < 2; i++) {
     const chip = Math.min(w, d) * (0.14 + detail() * 0.13);
     scenery.add('pebble', [cx - side * w * (0.26 + i * 0.08), chip * 0.16, cz + d * (0.37 - i * 0.16)],
       [chip * 1.25, chip * 0.52, chip], pick(palette, detail),
-      { yaw: detail() * FULL_TURN, detail: true, ...fallback });
+      { yaw: detail() * FULL_TURN, detail: true });
   }
 }
 

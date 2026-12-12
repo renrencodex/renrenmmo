@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import * as THREE from 'three';
 import { CLIENT_INTERACTION_RANGE, INTERACTION_RANGE } from '@mmo/shared';
 import type { ChestKind, WorldObject } from '@mmo/shared';
 import { Game } from '../src/game';
@@ -21,7 +22,7 @@ function setup(kind: WorldObject['kind'] = 'chest', chest: ChestKind = 'supply')
     title: {}, hint: {}, lastUi: 0, notice: {}, noticeUntil: 0, nextFireSound: Infinity,
     effects: { update: vi.fn() }, decorations: [], batches: [], send, move, cue, notify: vi.fn(),
     states: new Map([object, other].map(o => [o.id, { id: o.id, phase: 'ready', generation: 0, until: 0 }])),
-    targets: [object, other].map((o, i) => ({ object: o, pickId: -100 - i, root: {}, label: {} })),
+    targets: [object, other].map((o, i) => ({ object: o, pickId: -100 - i, root: { visible: true }, marker: { element: {} } })),
   });
   const update = (distance = 0, dead = false) => view.update(object.at.x + distance, object.at.z, 1000, .016, dead, 'stonewatch', false);
   const activate = () => Reflect.apply(Reflect.get(view, 'activate'), view, []);
@@ -29,6 +30,48 @@ function setup(kind: WorldObject['kind'] = 'chest', chest: ChestKind = 'supply')
 }
 
 describe('场景操作对话框的生命周期', () => {
+  it('远景保留交互模型，名称和点选范围仍限 48 米内', () => {
+    const s = setup();
+    const target = s.view.targets[0];
+    s.update(50);
+    expect(target.root.visible).toBe(true);
+    expect(target.marker.visible).toBe(false);
+    s.update(10);
+    expect(target.root.visible).toBe(true);
+    expect(target.marker.visible).toBe(true);
+  });
+
+  it('首次同步直接显示箱盖姿态，远处的开合会播完，走近和重复广播不重播', () => {
+    const s = setup();
+    const target = s.view.targets[0];
+    const lid = new THREE.Object3D();
+    target.mixer = new THREE.AnimationMixer(lid);
+    const clip = (name: string, from: number, to: number) => new THREE.AnimationClip(
+      target.object.model + ':' + name, .5, [new THREE.NumberKeyframeTrack('.position[y]', [0, .5], [from, to])],
+    );
+    target.clips = [clip('Opened', 1, 1), clip('Open', 0, 1), clip('Close', 1, 0)];
+    Reflect.get(s.view, 'states').clear();
+    const sync = (phase: 'cooldown' | 'ready', generation: number) =>
+      s.view.chests([{ id: s.object.id, phase, generation, until: 10000 }]);
+    sync('cooldown', 1);
+    expect(lid.position.y).toBe(1);
+    expect(s.cue).not.toHaveBeenCalled();
+    for (const phase of ['ready', 'cooldown'] as const) {
+      const generation = phase === 'ready' ? 1 : 2;
+      sync(phase, generation);
+      for (let i = 0; i < 32; i++) {
+        s.update(51);
+        if (i === 16) sync(phase, generation);
+      }
+      expect(target.marker.visible).toBe(false);
+      expect(target.action?.isRunning()).toBe(false);
+      expect(lid.position.y).toBe(phase === 'ready' ? 0 : 1);
+      s.update(1);
+      expect(lid.position.y).toBe(phase === 'ready' ? 0 : 1);
+    }
+    expect(s.cue).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['supply', 'iron', 'treasure'] as const)('%s 宝箱离开范围后关闭，冷却广播和回到附近不会自行弹回', chest => {
     const s = setup('chest', chest);
     s.view.select(-100); s.update();
