@@ -177,6 +177,7 @@ describe('同阵营单挑', () => {
   it('第三方破甲先中断切磋，保留新破甲并按降低后的护甲结算伤害', () => {
     const s = setup(); s.begin(); s.a.p.hp = 1; s.a.p.stats.armor = 100;
     const c = s.add('敌人', 'tidebound', 50.5, 100, { battle_sigil: 10 });
+    c.p.stats.critRate = 0; // 下方按普通伤害核对破甲，避免随机暴击改变期望血量。
     s.world.setTarget(c.id, s.a.id);
     expect(s.world.useSkill(c.id, 'armorBreak', 0)).toBe(true);
     s.world.tick(0);
