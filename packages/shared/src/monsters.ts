@@ -8,7 +8,9 @@ export interface MonsterDefinition {
   readonly name: string;
   readonly minLevel: number;
   readonly maxLevel: number;
-  /** 原有野外生态配额；村外新增配额独立计算。 */
+  /** 旧地图的配额决定原始等级比例和驻点顺序。 */
+  readonly baseCount: number;
+  /** 标准地图的野外配额，村外新手怪和精锐单独计算。 */
   readonly count: number;
   readonly hpMultiplier: number;
   readonly damageMultiplier: number;
@@ -17,19 +19,26 @@ export interface MonsterDefinition {
   readonly combatRadius: number;
 }
 
+export const HIGH_LEVEL_MONSTER_MULTIPLIER = 4;
+
+function population(minLevel: number, maxLevel: number, baseCount: number) {
+  const count = minLevel >= 10 ? baseCount * HIGH_LEVEL_MONSTER_MULTIPLIER : baseCount;
+  return { minLevel, maxLevel, baseCount, count };
+}
+
 export const MONSTERS: Readonly<Record<RegularMonsterKind, MonsterDefinition>> = {
-  wolf: { name: '灰脊狼', minLevel: 1, maxLevel: 3, count: 24, hpMultiplier: 0.9, damageMultiplier: 0.9, speed: 3.5, separationRadius: 0.45, combatRadius: 0 },
-  slime: { name: '沼泽软泥', minLevel: 4, maxLevel: 6, count: 18, hpMultiplier: 1.15, damageMultiplier: 0.85, speed: 2.8, separationRadius: 0.45, combatRadius: 0 },
-  mushroom: { name: '孢子菇怪', minLevel: 7, maxLevel: 9, count: 16, hpMultiplier: 1, damageMultiplier: 1, speed: 3, separationRadius: 0.45, combatRadius: 0 },
-  bull: { name: '荒原蛮牛', minLevel: 10, maxLevel: 12, count: 16, hpMultiplier: 1.35, damageMultiplier: 1.1, speed: 3.2, separationRadius: 0.7, combatRadius: 0.25 },
-  ghost: { name: '游荡幽魂', minLevel: 13, maxLevel: 15, count: 16, hpMultiplier: 0.85, damageMultiplier: 1.2, speed: 3.8, separationRadius: 0.5, combatRadius: 0 },
-  skullGhost: { name: '骷髅幽魂', minLevel: 16, maxLevel: 18, count: 18, hpMultiplier: 1.1, damageMultiplier: 1.15, speed: 3.5, separationRadius: 0.55, combatRadius: 0.1 },
-  demon: { name: '裂隙恶魔', minLevel: 19, maxLevel: 20, count: 12, hpMultiplier: 1.3, damageMultiplier: 1.25, speed: 3.6, separationRadius: 0.65, combatRadius: 0.2 },
+  wolf: { name: '灰脊狼', ...population(1, 3, 24), hpMultiplier: 0.9, damageMultiplier: 0.9, speed: 3.5, separationRadius: 0.45, combatRadius: 0 },
+  slime: { name: '沼泽软泥', ...population(4, 6, 18), hpMultiplier: 1.15, damageMultiplier: 0.85, speed: 2.8, separationRadius: 0.45, combatRadius: 0 },
+  mushroom: { name: '孢子菇怪', ...population(7, 9, 16), hpMultiplier: 1, damageMultiplier: 1, speed: 3, separationRadius: 0.45, combatRadius: 0 },
+  bull: { name: '荒原蛮牛', ...population(10, 12, 16), hpMultiplier: 1.35, damageMultiplier: 1.1, speed: 3.2, separationRadius: 0.7, combatRadius: 0.25 },
+  ghost: { name: '游荡幽魂', ...population(13, 15, 16), hpMultiplier: 0.85, damageMultiplier: 1.2, speed: 3.8, separationRadius: 0.5, combatRadius: 0 },
+  skullGhost: { name: '骷髅幽魂', ...population(16, 18, 18), hpMultiplier: 1.1, damageMultiplier: 1.15, speed: 3.5, separationRadius: 0.55, combatRadius: 0.1 },
+  demon: { name: '裂隙恶魔', ...population(19, 20, 12), hpMultiplier: 1.3, damageMultiplier: 1.25, speed: 3.6, separationRadius: 0.65, combatRadius: 0.2 },
 };
 
 export const REGULAR_MONSTER_KINDS = Object.keys(MONSTERS) as RegularMonsterKind[];
 export const WILD_MONSTER_COUNT = REGULAR_MONSTER_KINDS.reduce((sum, kind) => sum + MONSTERS[kind].count, 0);
-export const ELITE_MONSTER_COUNT = 20;
+export const ELITE_MONSTER_COUNT = 20 * HIGH_LEVEL_MONSTER_MULTIPLIER;
 export const STARTER_MONSTERS = [
   { kind: 'wolf', perVillage: 18, minRadius: 22, preferredRadius: 48, maxRadius: 56 },
   { kind: 'slime', perVillage: 12, minRadius: 42, preferredRadius: 68, maxRadius: 76 },

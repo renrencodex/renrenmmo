@@ -353,6 +353,8 @@ export class World {
   private readonly warehouses: Point[];
   private readonly questSites: ReturnType<typeof patrolSites>;
   private readonly aoi: AoiGrid;
+  /** 与 AOI 同步进出格，避免密集怪群每次索敌、闲逛都扫描其他怪物和掉落。 */
+  private readonly playersByCell: Set<Player>[] = [];
   /** 驻点与怪物当前位置分开索引，追击离家后也不能让另一只怪占据它的家。 */
   private readonly monsterHomes: AoiGrid;
   private habitatPlanner?: MonsterHabitatPlanner;
@@ -4108,13 +4110,12 @@ export class World {
   private playersNear(m: Monster): readonly Player[] {
     const out = this.nearby;
     out.length = 0;
+    if (!this.players.size) return out;
     const cell = this.aoi.cellOf(m.id);
     if (cell === undefined) return out;
     for (const c of this.aoi.neighbors(cell)) {
-      for (const id of this.aoi.idsIn(c)) {
-        const p = this.players.get(id);
-        if (p && !p.dead) out.push(p);
-      }
+      const players = this.playersByCell[c];
+      if (players?.size) for (const p of players) if (!p.dead) out.push(p);
     }
     return out;
   }
@@ -4122,6 +4123,7 @@ export class World {
   /** 把实体放进 AOI：周围的玩家收到它的 enter；它自己是玩家的话，收到视野内所有实体（包括自己）。 */
   private addToView(e: Entity): void {
     const cell = this.aoi.add(e.id, e.x, e.z);
+    if (e.kind === 'player') (this.playersByCell[cell] ??= new Set()).add(e);
     // 只为有归属限制的掉落按观察者标记资格，普通掉落和角色仍共用消息。
     const personal = e.kind === 'drop' && (e.reservedFor || e.partyEligibleIds || e.persistent);
     const selfEnter: ServerMsg | null = personal ? null : { t: 'enter', entities: [info(e)] };
@@ -4146,6 +4148,7 @@ export class World {
     if (cell === undefined) return;
     const msg: ServerMsg = { t: 'leave', ids: [e.id] };
     if (e.kind === 'player') {
+      this.playersByCell[cell].delete(e);
       for (const observer of e.observers) {
         this.changeView(observer, e, false);
         observer.conn.send(msg);
@@ -4173,7 +4176,11 @@ export class World {
   private afterMove(e: Character): void {
     const change = this.aoi.move(e.id, e.x, e.z);
     if (change) {
-      if (e.kind === 'player') e.viewRevision++;
+      if (e.kind === 'player') {
+        this.playersByCell[change.from].delete(e);
+        (this.playersByCell[change.to] ??= new Set()).add(e);
+        e.viewRevision++;
+      }
       this.onCellChange(e, change);
     }
   }

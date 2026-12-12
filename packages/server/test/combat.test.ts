@@ -571,6 +571,32 @@ describe('玩家的死亡、复活和回血', () => {
 });
 
 describe('怪物的生成和视野', () => {
+  it('怪物只感知九宫格内的存活玩家，跨格、复活和离场同步更新', () => {
+    const world = new World(emptyMap(256), () => .5);
+    const sim = new Sim(world);
+    const west = world.spawnMonster(49.5, 40.5);
+    const east = world.spawnMonster(158.5, 40.5);
+    const home = world.spawnMonster(148.5, 128.5);
+    const nearby = (id: number) => world['playersNear'](world['monstersById'].get(id)!).map(p => p.id);
+    const id = world.join('跨格', new FakeConn(), 0, { x: 95.5, z: 40.5 });
+    const other = world.join('旁观', new FakeConn(), 0, { x: 95.5, z: 41.5 });
+    expect(nearby(west)).toEqual([id, other]);
+    expect(nearby(east)).toEqual([]);
+    world.moveTo(id, 96.5, 40.5);
+    sim.tick(10);
+    expect(nearby(west)).toEqual([other]);
+    expect(nearby(east)).toEqual([id]);
+    const player = world['players'].get(id)!;
+    world['dealDamage'](world['monstersById'].get(east)!, player, player.maxHp * 2, sim.now);
+    expect(nearby(east)).toEqual([]);
+    expect(sim.runUntil(() => !player.dead, PLAYER_RESPAWN_MS + TICK_MS)).toBe(true);
+    expect(nearby(east)).toEqual([]);
+    expect(nearby(home)).toEqual([id]);
+    world.leave(id);
+    expect(nearby(home)).toEqual([]);
+    expect(nearby(west)).toEqual([other]);
+  });
+
   it('按种子在安全区外的可行走位置生成，同一个种子位置相同', () => {
     const map = generateMap(20261127);
     const world = new World(map, undefined, undefined, undefined, Math.random, () => 0, () => 1);

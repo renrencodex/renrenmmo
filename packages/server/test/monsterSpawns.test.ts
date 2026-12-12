@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  defaultAppearance, emptyMap, generateMap, inStarterRegion, isWalkable, LEGACY_MAP_SIZE, MONSTER_COUNT,
+  defaultAppearance, ELITE_MONSTER_COUNT, emptyMap, generateMap, inStarterRegion, isWalkable, LEGACY_MAP_SIZE, MONSTER_COUNT,
   MONSTER_RESPAWN_MIN_MS, MONSTER_RESPAWN_MAX_MS,
   MONSTERS, monsterPopulation, monsterXp, Pathfinder, questSnapshot, readQuestState,
   MONSTER_HABITAT_RADIUS, REGULAR_MONSTER_KINDS, SAFE_ZONE_RADIUS, STARTER_HIGH_LEVEL_MARGIN, STARTER_MONSTERS,
@@ -12,19 +12,27 @@ import { World } from '../src/world';
 
 const excludedTerrain = new Set<number>([Terrain.Road, Terrain.Village, Terrain.Bridge, Terrain.Water]);
 
-describe('双村低等级怪物规划', () => {
+describe('双村和外围怪物规划', () => {
   it.each([20261127, 20261201, 1, 42, 20261203])('种子 %i 的完整配额、等级梯度、陆路可达性和安全间距', seed => {
     const map = generateMap(seed), { spawns, habitats } = new MonsterHabitatPlanner(map).plan(MONSTER_COUNT);
-    expect(MONSTER_COUNT).toBe(200);
-    expect(spawns).toHaveLength(200);
+    expect(MONSTER_COUNT).toBe(446);
+    expect(spawns).toHaveLength(MONSTER_COUNT);
     const starters = spawns.filter(s => s.starterVillage);
     expect(starters).toHaveLength(60);
     const elites = spawns.filter(s => s.elite);
-    expect(elites).toHaveLength(20);
-    expect(elites.map(s => s.level).sort((a, b) => a - b)).toEqual(
-      Array.from({ length: 10 }, (_, i) => [i + 21, i + 21]).flat(),
-    );
-    expect(spawns.some(s => s.level === 10)).toBe(true);
+    expect(ELITE_MONSTER_COUNT).toBe(80);
+    expect(elites).toHaveLength(ELITE_MONSTER_COUNT);
+    // 旧版 1–30 级实际分布，包含新手怪。10 级仍在中央区域，也要逐级扩到四倍。
+    const original = [20, 20, 20, 14, 14, 14, 6, 5, 5, 5, 6, 5, 5, 5, 6, 6, 6, 6, 6, 6, ...Array(10).fill(2)];
+    for (const [index, before] of original.entries()) {
+      const level = index + 1;
+      const members = spawns.filter(s => s.level === level);
+      expect(members, `${level} 级`).toHaveLength(level >= 10 ? before * 4 : before);
+      expect(members.every(s => !!s.elite === (level > 20))).toBe(true);
+      if (level > 10) {
+        expect(members.filter(s => riverBank(map, s.x, s.z) === 'west')).toHaveLength(members.length / 2);
+      }
+    }
     for (const spawn of spawns) {
       expect(map.obstacles.some(o => o.kind === 'house' && spawn.x >= o.x && spawn.x < o.x + o.w
         && spawn.z >= o.z && spawn.z < o.z + o.d), `怪物出生在房屋内：${spawn.x},${spawn.z}`).toBe(false);
@@ -78,8 +86,11 @@ describe('双村低等级怪物规划', () => {
       expect(isWalkable(map, point.x, point.z)).toBe(true);
       for (const v of villagePositions(map.size)) expect(Math.hypot(point.x - v.x, point.z - v.z)).toBeGreaterThanOrEqual(SAFE_ZONE_RADIUS + 6);
       for (const object of map.sites!.objects) expect(Math.hypot(point.x - object.at.x, point.z - object.at.z)).toBeGreaterThanOrEqual(2);
-      for (const other of spawns.slice(i + 1)) expect(Math.hypot(point.x - other.x, point.z - other.z)).toBeGreaterThanOrEqual(8);
-      if (point.level >= 7) for (const starter of starters) expect(Math.hypot(point.x - starter.x, point.z - starter.z)).toBeGreaterThanOrEqual(STARTER_HIGH_LEVEL_MARGIN);
+      const tooClose = spawns.slice(i + 1).find(other => Math.hypot(point.x - other.x, point.z - other.z) < 8);
+      expect(tooClose, `驻点过近：${point.x},${point.z}`).toBeUndefined();
+      if (point.level >= 7) {
+        expect(starters.some(s => Math.hypot(point.x - s.x, point.z - s.z) < STARTER_HIGH_LEVEL_MARGIN)).toBe(false);
+      }
     }
     for (const habitat of habitats.values()) {
       expect(habitat.points.some(point => map.obstacles.some(o => o.kind === 'house'
@@ -92,13 +103,16 @@ describe('双村低等级怪物规划', () => {
     expect(planMonsterSpawns(map, MONSTER_COUNT)).toEqual(spawns);
   });
 
-  it('原有 1–10 级怪的驻点保留原布局，只平移到新手区域', () => {
+  it('保留原有 1–10 级驻点，只在新手区域补足 10 级蛮牛', () => {
     const seed = 20261127;
     const old = planMonsterSpawns(generateMap(seed, LEGACY_MAP_SIZE), MONSTER_COUNT)
       .filter(s => s.level <= 10 && !s.elite);
     const expanded = planMonsterSpawns(generateMap(seed), MONSTER_COUNT)
       .filter(s => s.level <= 10 && !s.elite);
-    expect(expanded).toEqual(old.map(s => ({ ...s, x: s.x + 384, z: s.z + 384 })));
+    expect(expanded.slice(0, old.length)).toEqual(old.map(s => ({ ...s, x: s.x + 384, z: s.z + 384 })));
+    const extra = expanded.slice(old.length);
+    expect(extra).toHaveLength(15);
+    expect(extra.every(s => s.level === 10 && s.kind === 'bull' && !s.starterVillage)).toBe(true);
   });
 
   it('局部栖息地固定在初始区域，候选点不会跨河、跨桥或越过隔离墙', () => {
@@ -111,10 +125,18 @@ describe('双村低等级怪物规划', () => {
     expect(habitat.points.every(p => p.x < 60 && Math.hypot(p.x - origin.x, p.z - origin.z) <= MONSTER_HABITAT_RADIUS)).toBe(true);
   });
 
-  it('指定旧数量仍只生成原有野外配额，不把小地图的缺额补到其他区域', () => {
-    const base = planMonsterSpawns(generateMap(20261127), WILD_MONSTER_COUNT);
-    expect(base).toHaveLength(120);
-    expect(base.every(s => !s.starterVillage)).toBe(true);
+  it('限量生成时按野外、新手、精锐的顺序分配，超额请求不增加怪物', () => {
+    const planner = new MonsterHabitatPlanner(generateMap(20261127));
+    expect(WILD_MONSTER_COUNT).toBe(306);
+    for (const count of [0, 58, 120, 121, 305, 306, 307, 366, 367, 446, 500]) {
+      const { spawns } = planner.plan(count);
+      expect(spawns).toHaveLength(Math.min(count, MONSTER_COUNT));
+      expect(spawns.filter(s => s.starterVillage)).toHaveLength(Math.max(0, Math.min(count - 306, 60)));
+      expect(spawns.filter(s => s.elite)).toHaveLength(Math.max(0, Math.min(count - 366, 80)));
+    }
+  });
+
+  it('不把小地图的缺额补到其他区域', () => {
     const small = planMonsterSpawns(emptyMap(128), MONSTER_COUNT);
     expect(small.length).toBeLessThanOrEqual(monsterPopulation(1));
     expect(small.filter(s => s.starterVillage === 'tidebound')).toHaveLength(0);

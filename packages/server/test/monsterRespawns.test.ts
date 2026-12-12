@@ -100,14 +100,16 @@ describe('普通怪物重生调度', () => {
     }
   });
 
-  it('180 只同时到期时受每只及每 tick 预算约束，轮转覆盖队尾', () => {
+  it('全图怪物同时到期时受每只及每 tick 预算约束，轮转覆盖队尾', () => {
     const scheduler = new MonsterRespawns(7);
     const points = Array.from({ length: 100 }, (_, i) => ({ x: 80.5 + i, z: 40.5 }));
-    const monsters = Array.from({ length: 180 }, (_, i) => monster(i + 1, points));
+    const monsters = Array.from({ length: MONSTER_COUNT }, (_, i) => monster(i + 1, points));
     const visited = new Set<number>();
     for (const m of monsters) scheduler.onDeath(m, 0);
     const spawn = vi.fn();
-    for (let now = MONSTER_RESPAWN_MAX_MS; now < MONSTER_RESPAWN_MAX_MS + 3000; now += TICK_MS) {
+    const perTick = Math.floor(MAX_MONSTER_RESPAWN_CHECKS_PER_TICK / MONSTER_RESPAWN_CANDIDATES);
+    for (let tick = 0; tick < Math.ceil(MONSTER_COUNT / perTick); tick++) {
+      const now = MONSTER_RESPAWN_MAX_MS + tick * TICK_MS;
       const checks = new Map<number, number>();
       scheduler.update(monsters, now, m => {
         visited.add(m.id); checks.set(m.id, (checks.get(m.id) ?? 0) + 1); return false;
@@ -115,7 +117,7 @@ describe('普通怪物重生调度', () => {
       expect([...checks.values()].reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(MAX_MONSTER_RESPAWN_CHECKS_PER_TICK);
       expect([...checks.values()].every(n => n <= MONSTER_RESPAWN_CANDIDATES)).toBe(true);
     }
-    expect(visited.size).toBe(180);
+    expect(visited.size).toBe(MONSTER_COUNT);
     expect(spawn).not.toHaveBeenCalled();
   });
 
@@ -147,12 +149,13 @@ describe('普通怪物重生调度', () => {
 });
 
 describe('重生与世界状态', () => {
-  it.each([20261127, 42, 20261203])('种子 %i 连续三十轮分批击杀后，无人区都能恢复 180 只', seed => {
+  it.each([20261127, 42, 20261203])('种子 %i 连续三十轮分批击杀后，无人区都能恢复满额', seed => {
     // 固定词条与暴击：随机击杀时刻会改变后续巡逻轨迹，干扰重生调度的回归检查。
     const world = new World(generateMap(seed), () => .9, undefined, undefined, () => .9, () => .9, () => .9);
     world.spawnMonsters(MONSTER_COUNT);
     world.spawnWorldBoss();
     const monsters = world['monsters'].filter(m => m.monsterKind !== 'ancientDragon');
+    expect(monsters).toHaveLength(MONSTER_COUNT);
     const candidates = monsters.filter(m => m.habitat!.starterVillage ||
       (m.monsterKind === 'ghost' && m.level <= 20));
     const random = mulberry32(seed ^ 31);
@@ -178,7 +181,7 @@ describe('重生与世界状态', () => {
     }
   }, 30_000);
 
-  it.each([20261127, 20261201, 1, 42, 20261203])('种子 %i 连续六轮全灭后都能恢复 180 只，不抢占等待者的驻点', seed => {
+  it.each([20261127, 20261201, 1, 42, 20261203])('种子 %i 连续六轮全灭后都能恢复满额，不抢占等待者的驻点', seed => {
     const world = new World(generateMap(seed), () => .9);
     world.spawnMonsters(MONSTER_COUNT);
     const monsters = world['monsters'];

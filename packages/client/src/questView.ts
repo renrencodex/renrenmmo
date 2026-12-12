@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import {
   ANCIENT_DRAGON, BOUNTY_OFFICER_NAME, bountyOfficerPosition, CLIENT_QUEST_INTERACTION_RANGE, CLIENT_WEEKLY_RANGE,
-  contractBoardPosition, ITEMS, MAX_ACTIVE_CONTRACTS, mentorPosition, MONSTERS, patrolSites, SITE_NAMES,
+  contractBoardPosition, ELITE_MONSTER_COUNT, ITEMS, MAX_ACTIVE_CONTRACTS, mentorPosition, MONSTERS, patrolSites, SITE_NAMES,
   STORY_CHAPTERS, STORY_CONTENT, storyClue, storyReady, placeStorySites,
   WEEKLY_CLEAR_EMBER, WEEKLY_CLEAR_MERIT, WEEKLY_DRAGON_STORY, WEEKLY_ERRORS, WEEKLY_FREE_REFRESHES,
   WEEKLY_REFRESH_COSTS, WEEKLY_SLOTS, WEEKLY_UNLOCK_LEVEL, WEEKLY_UNLOCK_STORY,
@@ -76,7 +76,7 @@ function weeklyTitle(offer: WeeklyOffer): string {
 function weeklyDetail(offer: WeeklyOffer): string {
   if (offer.kind === 'dragon') return '团队悬赏，耗时取决于队伍；贡献奖励确认后计入进度。';
   if (offer.kind === 'supply') return '按背包里的数量判定，交付时扣除。';
-  if (offer.kind === 'elite') return `需要 ${offer.minLevel} 级；全图共 20 只精锐。`;
+  if (offer.kind === 'elite') return `需要 ${offer.minLevel} 级。全图共 ${ELITE_MONSTER_COUNT} 只精锐。`;
   if (offer.kind === 'expedition') return `需要 ${offer.minLevel} 级；在导师处交付封印物资。`;
   if (offer.kind === 'contract') return '在告示牌完成并交付任意委托。';
   if (offer.kind === 'chest') return '补给箱、铁锁箱、珍藏箱都算，钥匙自备。';

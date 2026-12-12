@@ -3,7 +3,7 @@ import {
   contractBoardPosition, defaultAppearance, DROP_PICKUP_DELAY_MS, dragonStats, emptyMap, generateMap, ITEMS, levelDamage,
   mentorPosition, monsterDamage, monsterXp, MONSTERS, PLAYER_ATTACK_DAMAGE, PLAYER_ATTACK_INTERVAL_MS,
   playerMaxHp, questSnapshot, readQuestState, REGULAR_MONSTER_KINDS, STORY_CHAPTERS, TICK_MS,
-  totalXpForLevel,
+  totalXpForLevel, WILD_MONSTER_COUNT,
 } from '@mmo/shared';
 import type { BagSlots, ServerMsg } from '@mmo/shared';
 import { World } from '../src/world';
@@ -179,11 +179,11 @@ describe('成长、主线和委托', () => {
 });
 
 describe('生态、贡献和世界首领', () => {
-  it('原有野外配额严格生成 120 只，并覆盖七种约定数量和等级区间', () => {
+  it('完整野外配额覆盖七种约定数量和等级区间', () => {
     const world = new World(generateMap(20261201), undefined, undefined, undefined, Math.random, () => 0, () => 1);
-    expect(world.spawnMonsters(120, 20261201)).toBe(120);
+    expect(world.spawnMonsters(WILD_MONSTER_COUNT, 20261201)).toBe(WILD_MONSTER_COUNT);
     const counts = Object.fromEntries(REGULAR_MONSTER_KINDS.map((kind) => [kind, 0])) as Record<string, number>;
-    for (let id = 1; id <= 120; id++) {
+    for (let id = 1; id <= WILD_MONSTER_COUNT; id++) {
       const monster = world.getMonster(id)!;
       counts[monster.monsterKind]++;
       const definition = MONSTERS[monster.monsterKind as keyof typeof MONSTERS];

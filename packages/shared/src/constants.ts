@@ -213,7 +213,7 @@ export const SAFE_ZONE_RADIUS = SPAWN_CLEAR_RADIUS;
 
 // ---- 怪物 ----
 
-/** 标准地图包含两个新手村，普通怪总数由野外与每村配额计算。 */
+/** 标准地图的野外普通怪、双村新手怪与精锐总数。首领、活动守卫与试炼单独生成。 */
 export const MONSTER_COUNT = monsterPopulation(2);
 /** 默认 1 级怪物的兼容常量；多生态的完整定义在 monsters.ts。 */
 export const MONSTER_NAME = '灰脊狼';

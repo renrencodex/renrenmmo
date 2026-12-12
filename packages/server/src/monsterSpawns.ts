@@ -1,10 +1,12 @@
 import {
-  ELITE_MONSTER_COUNT, generateMap, inStarterRegion, isWalkable, LEGACY_MAP_SIZE, patrolSites, QUEST_INTERACTION_RANGE, MONSTER_AGGRO_RADIUS, MONSTER_AMBIENT, MONSTERS, MONSTER_HABITAT_RADIUS, MONSTER_SPAWN_OBJECT_MARGIN, MONSTER_SPAWN_SAFE_MARGIN, MONSTER_SPAWN_SPACING,
+  generateMap, HIGH_LEVEL_MONSTER_MULTIPLIER, inStarterRegion, isWalkable, LEGACY_MAP_SIZE, patrolSites, QUEST_INTERACTION_RANGE,
+  MONSTER_AGGRO_RADIUS, MONSTER_AMBIENT, MONSTERS, MONSTER_HABITAT_RADIUS, MONSTER_SPAWN_OBJECT_MARGIN, MONSTER_SPAWN_SAFE_MARGIN, MONSTER_SPAWN_SPACING,
   mulberry32, REGULAR_MONSTER_KINDS, SAFE_ZONE_RADIUS, STARTER_DISTANCE_BAND, STARTER_HIGH_LEVEL_MARGIN,
-  STARTER_MONSTERS, STARTER_SECTOR_OFFSET, Terrain, villageAt, villagePositions, riverBank,
+  STARTER_MONSTERS, STARTER_SECTOR_OFFSET, Terrain, villageAt, villagePositions, riverBank, WILD_MONSTER_COUNT,
 } from '@mmo/shared';
 import type { Faction, GameMap, HouseObstacle, Point, RegularMonsterKind, Village } from '@mmo/shared';
 
+const baseRoster = REGULAR_MONSTER_KINDS.flatMap(kind => Array.from({ length: MONSTERS[kind].baseCount }, () => kind));
 const housesByMap = new WeakMap<GameMap, readonly HouseObstacle[]>();
 function houseFootprints(map: GameMap): readonly HouseObstacle[] {
   let houses = housesByMap.get(map);
@@ -210,10 +212,10 @@ export class MonsterHabitatPlanner {
   }
 
   plan(count: number, seed = this.map.seed): MonsterSpawnPlan {
+    if (!Number.isSafeInteger(count) || count <= 0) return { spawns: [], habitats: new Map() };
     if (this.map.expansion) return this.planExpanded(count, seed);
     const habitats = new Map<string, MonsterHabitat>();
-    if (!Number.isSafeInteger(count) || count <= 0) return { spawns: [], habitats };
-    const roster = REGULAR_MONSTER_KINDS.flatMap(kind => Array.from({ length: MONSTERS[kind].count }, () => kind)).slice(0, count);
+    const roster = baseRoster.slice(0, count);
     const starters = starterSpawns(this.map, this.villages, count - roster.length, seed);
     const placed: Point[] = [...starters], wild: MonsterSpawn[] = [];
     const anchors = monsterAnchors(this.map), random = mulberry32(seed ^ 0x9e3779b9);
@@ -266,7 +268,7 @@ export class MonsterHabitatPlanner {
       }
     }
     const elites: MonsterSpawn[] = [];
-    const eliteLimit = Math.min(ELITE_MONSTER_COUNT, count - wild.length - starters.length);
+    const eliteLimit = count - wild.length - starters.length;
     const bridge = this.map.bridges[1];
     if (this.villages.length === 2 && bridge && eliteLimit > 0) {
       const groups = [
@@ -301,7 +303,9 @@ export class MonsterHabitatPlanner {
   }
 
   private planExpanded(count: number, seed: number): MonsterSpawnPlan {
-    const old = this.legacy!.plan(count, seed);
+    // 旧图仅安排原始名额。新手怪和精锐仍排在完整野外配额之后，避免小图先挤满导致外围缺怪。
+    const legacyLimit = Math.min(count, baseRoster.length) + Math.max(0, count - WILD_MONSTER_COUNT);
+    const old = this.legacy!.plan(legacyLimit, seed);
     const origin = this.map.expansion!.core.x;
     const shift = (p: Point): Point => ({ x: p.x + origin, z: p.z + origin });
     const habitats = new Map<string, MonsterHabitat>();
@@ -321,22 +325,43 @@ export class MonsterHabitatPlanner {
       [{ x: 100, z: 140 }, { x: 920, z: 140 }],
       [{ x: 100, z: 900 }, { x: 920, z: 900 }],
     ];
-    const candidates = new Map<string, Point[]>();
-    const turns = new Map<string, number>();
+    // 按原有的逐级分布扩充，保留首批 10 级驻点。新增 10 级仍在原栖息地内独立选点。
+    const extra = old.spawns.filter(s => s.level >= 10 && !s.elite);
+    const elites = old.spawns.filter(s => s.elite);
+    const roster = old.spawns.filter(s => s.level > 10 && !s.elite);
+    for (let i = 1; i < HIGH_LEVEL_MONSTER_MULTIPLIER; i++) roster.push(...extra);
+    for (let i = 0; i < HIGH_LEVEL_MONSTER_MULTIPLIER; i++) roster.push(...elites);
+
+    const turns = new Map<number, number>();
+    const cursors = new Map<string, number>();
+    const place = (spawn: MonsterSpawn, habitat: MonsterHabitat) => {
+      // 已经排除的候选不会重新空出。只推进初始选点游标，重生仍使用完整的候选表。
+      for (let i = cursors.get(habitat.id) ?? 0; i < habitat.points.length; i++) {
+        const point = habitat.points[i];
+        if (spawns.some(other => distance(point, other) < (other.starterVillage ? STARTER_HIGH_LEVEL_MARGIN : MONSTER_SPAWN_SPACING))) continue;
+        cursors.set(habitat.id, i + 1);
+        spawns.push({ ...spawn, ...point, habitatId: habitat.id });
+        return;
+      }
+      throw new Error(`无法安置怪物：${habitat.id}`);
+    };
     const bridgeCenters = this.map.bridges.slice(3).map(b => ({ x: b.x + b.w / 2, z: b.z + b.d / 2 }));
-    for (const spawn of old.spawns) {
-      if (spawn.level <= 10 && !spawn.elite) continue;
-      const key = spawn.elite ? `elite:${spawn.level}` : spawn.kind;
-      const turn = turns.get(key) ?? 0;
-      turns.set(key, turn + 1);
+    for (const spawn of roster) {
+      if (spawns.length >= count) break;
+      if (spawn.level === 10) {
+        place(spawn, habitats.get(spawn.habitatId!)!);
+        continue;
+      }
+      const turn = turns.get(spawn.level) ?? 0;
+      turns.set(spawn.level, turn + 1);
       const side: 'west' | 'east' = turn % 2 ? 'east' : 'west';
       const anchor = spawn.elite
         ? eliteAnchors[spawn.level <= 25 ? 0 : 1][turn % 2]
         : anchors[spawn.kind as keyof typeof anchors][turn % 2];
       const id = `frontier:${spawn.elite ? `elite:${spawn.level <= 25 ? 25 : 30}` : spawn.kind}:${side}`;
-      let points = candidates.get(id);
-      if (!points) {
-        points = [];
+      let habitat = habitats.get(id);
+      if (!habitat) {
+        const points: Point[] = [];
         const random = mulberry32(seed ^ hashId(id));
         const seen = new Set<number>();
         for (let i = 0; i < 2_500; i++) {
@@ -353,12 +378,10 @@ export class MonsterHabitatPlanner {
           seen.add(cell);
           points.push(point);
         }
-        candidates.set(id, points);
-        habitats.set(id, { id, points });
+        habitat = { id, points };
+        habitats.set(id, habitat);
       }
-      const point = points.find(p => spawns.every(other => distance(p, other) >= MONSTER_SPAWN_SPACING));
-      if (!point) throw new Error(`扩建区无法安置怪物：${id}`);
-      spawns.push({ ...spawn, ...point, habitatId: id });
+      place(spawn, habitat);
     }
     return { spawns, habitats };
   }
