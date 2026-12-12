@@ -12,7 +12,7 @@
 import { parseArgs } from 'node:util';
 import { WebSocket } from 'ws';
 import {
-  SKILLS, canEquipClass, API_PATH, bagTotals, CHAT_VERSION, CHAT_WINDOW_MS, GAME_PROTOCOL_VERSION, attackProfile, villageAt, villagePositions,
+  SKILLS, canEquipClass, API_PATH, bagTotals, CHAT_VERSION, CHAT_WINDOW_MS, GAME_PROTOCOL_VERSION, attackProfile, isPistol, villageAt, villagePositions,
   CLIENT_MOVE_DISTANCE,
   CLIENT_SHOP_RANGE,
   CLOSE_MAP_MISMATCH,
@@ -208,6 +208,7 @@ class Bot {
   private lastFrame = 0;
   private faction: Faction;
   private mana = 0;
+  fractionalManaUpdates = 0;
   private casting = false;
   private nextSpellAt = 0;
   private spellIndex = 0;
@@ -390,7 +391,10 @@ class Bot {
         this.slots = msg.slots;
         this.onInventory(bagTotals(msg), msg.equipment.mainHand ?? null);
         break;
-      case 'manaState': this.mana = msg.mana; break;
+      case 'manaState':
+        this.mana = msg.mana;
+        if (!Number.isInteger(msg.mana)) this.fractionalManaUpdates++;
+        break;
       case 'castState': if (msg.id === this.selfId) this.casting = !!msg.cast; break;
       case 'equipment':
       case 'creationError':
@@ -626,14 +630,15 @@ class Bot {
     }
 
     if (now < this.nextChaseAt) return true;
-    const pistol = this.weapon === 'pistol_1';
-    if (pistol && villageAt(villagePositions(map.size), this.x, this.z)) {
+    const gear = this.weapon ? { mainHand: this.weapon } : {};
+    const pistol = isPistol(gear);
+    if ((pistol || this.mage) && villageAt(villagePositions(map.size), this.x, this.z)) {
       this.targetId = 0;
       this.send({ t: 'target', id: 0 });
       return false;
     }
     if (!this.mage && pistol && this.reloading && !this.moving) return true;
-    const profile = attackProfile(this.weapon ? { mainHand: this.weapon } : {});
+    const profile = attackProfile(gear);
     if (finder?.lineOfSight(this.x, this.z, target.x, target.z) &&
       Math.hypot(target.x - this.x, target.z - this.z) <= (this.moving ? profile.stopRange : profile.holdRange)) {
       // 够近了：还在走就停下，服务端只在站定时结算攻击。
@@ -838,6 +843,7 @@ async function finish(failed = false): Promise<void> {
   const final = totals();
   const result = {
     online: bots.filter(b => b.ready && !b.closed).length, seconds: steadyAt ? Math.round((Date.now() - steadyAt) / 1000) : 0,
+    fractionalManaUpdates: bots.reduce((n, b) => n + b.fractionalManaUpdates, 0),
     unknown: bots.reduce((n, b) => n + b.unknownInSnap, 0), brokenFrames: bots.reduce((n, b) => n + b.brokenFrames, 0),
     hits: final.hits - initial.hits, pvpHits: final.pvpHits - initial.pvpHits,
     pistolShots: final.pistolShots - initial.pistolShots, reloadsCompleted: final.reloadsCompleted - initial.reloadsCompleted,

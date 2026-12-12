@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { combatStats, defaultAppearance, emptyMap, levelDamage, maxMana, mentorPosition, totalXpForLevel } from '@mmo/shared';
 import type { BagSlots, ServerMsg } from '@mmo/shared';
 import { World } from '../src/world';
@@ -17,6 +17,29 @@ function setup(level = 15, persistence?: WorldPersistence) {
 const hit = (messages: ServerMsg[], skill: string) => messages.find(m => m.t === 'hit' && m.skillFx?.spell === skill);
 
 describe('法师的权威战斗与资源', () => {
+  it('提示区分施法、位移、物品与交互，保留跳跃取消读条和正常冷却', () => {
+    const s = setup();
+    expect(s.world.useSkill(s.id, 'arcaneBurst', 0)).toBe(true);
+    expect(s.world.useSkill(s.id, 'fireBolt', 1)).toBe(false);
+    expect(s.messages.at(-1)).toMatchObject({ reason: 'busy', busyReason: 'casting' });
+    expect(s.world.useSkill(s.id, 'jump', 10, { x: 1, z: 0 })).toBe(true);
+    expect(s.p.mageCast).toBeUndefined();
+    expect(s.world.useSkill(s.id, 'fireBolt', 20)).toBe(false);
+    expect(s.messages.at(-1)).toMatchObject({ reason: 'busy', busyReason: 'motion' });
+
+    const a = setup();
+    a.p.mana = 80;
+    expect(a.world.useItem(a.id, 'mana_potion', 5100)).toBe(true);
+    expect(a.world.useSkill(a.id, 'fireBolt', 5101)).toBe(false);
+    expect(a.messages.at(-1)).toMatchObject({ reason: 'busy', busyReason: 'item' });
+    vi.spyOn(a.world.interactions, 'busy').mockReturnValueOnce(true);
+    expect(a.world.useSkill(a.id, 'fireBolt', 7200)).toBe(false);
+    expect(a.messages.at(-1)).toMatchObject({ reason: 'busy', busyReason: 'interaction' });
+    expect(a.world.useSkill(a.id, 'fireBolt', 7201)).toBe(true);
+    expect(a.world.useSkill(a.id, 'frostBolt', 7202)).toBe(false);
+    expect(a.messages.at(-1)).toMatchObject({ reason: 'cooldown' });
+  });
+
   it('魔铳装填保留星火，重连与切换主手清空星火', () => {
     const s = setup();
     s.p.firearm.rounds = 0;

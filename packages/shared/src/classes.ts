@@ -23,7 +23,7 @@ export function maxMana(classId: CharacterClass, level: number): number {
 }
 export function readMana(value: unknown, classId: CharacterClass, level: number): number {
   return typeof value === 'number' && Number.isFinite(value)
-    ? Math.max(0, Math.min(maxMana(classId, level), Math.floor(value))) : 0;
+    ? Math.max(0, Math.min(maxMana(classId, level), value)) : 0;
 }
 export function frostSpeedFactor(player: boolean, until: number | undefined, now: number): number {
   return (until ?? 0) > now ? 1 - (player ? MAGE.frostPlayer : MAGE.frostMonster) : 1;

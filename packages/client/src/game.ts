@@ -41,7 +41,7 @@ import {
   villagePositions,
 } from '@mmo/shared';
 import type {
-  ActiveEffect, AffixMap, Appearance, Bag, BossStatus, CombatMotion, EnhanceMap, Equipment, CharacterKind, FirearmState, SkillId, SkillErrorReason,
+  ActiveEffect, AffixMap, Appearance, Bag, BossStatus, CombatMotion, EnhanceMap, Equipment, CharacterKind, FirearmState, SkillId, SkillErrorReason, SkillBusyReason,
   DropInfo,
   EntityInfo,
   EntityState,
@@ -288,6 +288,7 @@ export class Game {
   private frostUntil = 0;
   private mageCast: MageCast | null = null;
   private castRequestedUntil = 0;
+  private lastSkillError?: { text: string; until: number };
   private readonly castVersions = new Map<number, number>();
   /** 再过多久响下一声脚步。 */
   private stepIn = FIRST_STEP_SECONDS;
@@ -757,7 +758,7 @@ export class Game {
           this.local.display.reject(performance.now(), 'dodge');
           this.selfView?.cancelDodgePrediction();
         }
-        this.showSkillError(msg.reason);
+        this.showSkillError(msg.reason, msg.busyReason);
         break;
       case 'level': {
         const view = this.viewOf(msg.id);
@@ -1218,12 +1219,19 @@ export class Game {
     if (id !== this.selfId) this.playAt('drink', x, z, false);
   }
 
-  private showSkillError(reason: SkillErrorReason): void {
+  private showSkillError(reason: SkillErrorReason, busyReason?: SkillBusyReason): void {
     if (!this.selfView) return;
+    const busy = busyReason && {
+      saving: '正在同步物品，请稍候', delayed: '数据同步异常，正在重试',
+      motion: '位移中无法释放', casting: '正在施法中', item: '正在使用物品', interaction: '请先完成当前交互',
+    }[busyReason];
     const text = {
-      class: '当前职业无法使用', mana: '法力不足', moving: '请站定后施放奥术爆破', busy: '请先结束当前动作', target: '需要近处可攻击的目标', weapon: '需要装备适合此技能的武器', blocked: '前方空间不足',
+      class: '当前职业无法使用', mana: '法力不足', moving: '请站定后施放奥术爆破', busy: busy ?? '请先结束当前动作', target: '需要近处可攻击的目标', weapon: '需要装备适合此技能的武器', blocked: '前方空间不足',
       locked: '技能尚未解锁', cooldown: '技能还在冷却', missingItem: '战斗徽记不足', dead: '倒地时无法施放',
     }[reason];
+    const now = performance.now();
+    if (this.lastSkillError?.text === text && now < this.lastSkillError.until) return;
+    this.lastSkillError = { text, until: now + 800 };
     const { x, z } = this.selfView.root.position;
     this.floating.spawn(x, this.selfView.headY + 1.8, z, text, 'skill-error-text');
   }

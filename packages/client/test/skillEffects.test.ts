@@ -200,6 +200,25 @@ describe('技能贴图容错', () => {
 });
 
 describe('真实消息与攻击接触时机', () => {
+  it('同一技能提示限频，原因变化立即显示，并兼容旧服', () => {
+    const game = Object.create(Game.prototype) as Game;
+    const spawn = vi.fn();
+    Object.assign(game, { selfView: { root: { position: { x: 1, z: 2 } }, headY: 2 }, floating: { spawn } });
+    const msg = { t: 'skillError', skill: 'fireBolt', reason: 'busy' } as const;
+    const time = vi.spyOn(performance, 'now').mockReturnValue(100);
+    try {
+      game.handleMessage({ ...msg, busyReason: 'saving' });
+      game.handleMessage({ ...msg, busyReason: 'saving' });
+      time.mockReturnValue(900);
+      game.handleMessage({ ...msg, busyReason: 'saving' });
+      game.handleMessage({ ...msg, busyReason: 'delayed' });
+      game.handleMessage(msg);
+      expect(spawn.mock.calls.map(args => args[3])).toEqual([
+        '正在同步物品，请稍候', '正在同步物品，请稍候', '数据同步异常，正在重试', '请先结束当前动作',
+      ]);
+    } finally { time.mockRestore(); }
+  });
+
   it.each([false, true])('消耗通知先到仍只在 %s 手枪/近战接触帧触发；失败不播放', pistol => {
     const s = setup(), target = actor(s.scene, 2), sparks = new HitSparks(s.scene);
     const selfView = Object.assign(s.view, { inForeground: true, setCombatPose: vi.fn(), setMageCast: vi.fn(), attack: vi.fn(() => true), shoot: vi.fn(),

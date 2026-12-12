@@ -200,15 +200,24 @@ async function main(): Promise<void> {
 
   let saveTimer: NodeJS.Timeout | undefined;
   let saveScheduledAt = Infinity;
+  let nextSaveWarningAt = 0;
 
   function flushCharacters(): Promise<void> {
-    return characters.flush().catch((err: unknown) => {
+    return characters.flush().then(() => {
+      if (nextSaveWarningAt) console.log('[db] 存档写入已恢复');
+      nextSaveWarningAt = 0;
+    }).catch((err: unknown) => {
       if (err instanceof DragonConflictError || isRelicConflict(err)) {
         // 其他写入者已经提交不同的结果，继续保存本进程的背包会覆盖真实奖励。
         console.error(`[db] ${errorText(err)}，停止写入并由服务重启恢复`);
         process.exit(1);
       }
-      console.error(`[db] 写入失败，${characters.pendingCount} 项存档等待重试：${errorText(err)}`);
+      const now = performance.now();
+      if (now >= nextSaveWarningAt) {
+        nextSaveWarningAt = now + 10_000;
+        const { failedFlushes, failingForMs } = characters.saveStats;
+        console.error(`[db] 写入失败，${characters.pendingCount} 项存档等待重试，已持续 ${failingForMs} 毫秒，累计失败 ${failedFlushes} 次：${errorText(err)}`);
+      }
     });
   }
 
@@ -429,6 +438,7 @@ async function main(): Promise<void> {
       network: { ...wire, bytesPerSecond, bufferedBytes: [...wss.clients].reduce((n, ws) => n + ws.bufferedAmount, 0) },
       unsavedCharacters: characters.pendingCount,
       pendingPvpTransfers: characters.pendingLootCount,
+      saves: characters.saveStats,
       ...world.stats,
       chat: world.chat.stats,
       monsterPathfinds: world.monsterPathfinds,

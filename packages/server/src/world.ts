@@ -9,7 +9,7 @@ import type { VillageAssets, VillageMessage } from '@mmo/shared';
 import { RelicTransport } from './relicTransport';
 import type { RelicChange } from './relicStore';
 import { ARMOR_BREAK_MS, ARMOR_BREAK_MULTIPLIER, ARMOR_BREAK_MONSTER_MULTIPLIER, DODGE_DISTANCE, DODGE_IMMUNITY_MS, JUMP_DISTANCE, RUNNING_JUMP_DISTANCE, JUMP_AIRBORNE_FROM_MS, JUMP_AIRBORNE_UNTIL_MS, REPEL_RANGE, REPEL_DISTANCE, REPEL_DAMAGE_MULTIPLIER, sampleCombatMotion, straightMotionDestination } from '@mmo/shared';
-import type { CombatMotion, SkillErrorReason } from '@mmo/shared';
+import type { CombatMotion, SkillBusyReason, SkillErrorReason } from '@mmo/shared';
 import { WorldInteractions } from './worldInteractions';
 import { DragonChallenge, dragonWorldKey } from './dragonChallenge';
 import { dragonDropKey, dragonMageDropKey } from './dragonChallenge';
@@ -1398,6 +1398,11 @@ export class World {
     return changed;
   }
 
+  private skillBusy(p: Player, skill: SkillId, busyReason: SkillBusyReason): false {
+    p.conn.send({ t: 'skillError', skill, reason: 'busy', busyReason });
+    return false;
+  }
+
   useSkill(id: number, skill: SkillId, now: number, direction?: Point): boolean {
     const p = this.players.get(id);
     const definition = SKILLS[skill];
@@ -1405,9 +1410,10 @@ export class World {
     if (!p || p.dead || p.disconnectedUntil !== null) return reject('dead');
     if (!skillForClass(p.classId, skill)) return reject('class');
     if (!definition || p.level < definition.level) return reject('locked');
-    if (p.lootWrites || p.motion) return reject('busy');
+    if (p.lootWrites) return this.skillBusy(p, skill, now - (p.lootPendingSince ?? now) >= 5000 ? 'delayed' : 'saving');
+    if (p.motion) return this.skillBusy(p, skill, 'motion');
     if (skill === 'dodge' || skill === 'jump') this.cancelCast(p.id, now);
-    if (p.mageCast) return reject('busy');
+    if (p.mageCast) return this.skillBusy(p, skill, 'casting');
     if ((p.skillCooldowns[skill] ?? 0) > now) return reject('cooldown');
     if (isMageSpell(skill)) return this.useMageSpell(p, skill, now);
     if ((skill === 'armorBreak' || skill === 'repel') && isPistol(p.publishedEquipment)) return reject('weapon');
@@ -1515,7 +1521,8 @@ export class World {
     const reject = (reason: SkillErrorReason) => { p.conn.send({ t: 'skillError', skill, reason }); return false; };
     const def = SKILLS[skill];
     if (now < p.spellReadyAt) return reject('cooldown');
-    if (now < p.firearmBlockedUntil || this.interactions.busy(p.id)) return reject('busy');
+    if (now < p.firearmBlockedUntil) return this.skillBusy(p, skill, 'item');
+    if (this.interactions.busy(p.id)) return this.skillBusy(p, skill, 'interaction');
     let target: Character | undefined;
     const staffBonusRange = staffSpec(p.publishedEquipment)?.spellRange ?? 0;
     if (skill !== 'arcaneShield') {
@@ -3838,11 +3845,13 @@ export class World {
     // 补给进度只由服务器背包推导。先刷新再截取事务快照，确保物品与任务进度同一次落库；
     // 多笔事务并行确认时把通知合并到最后一笔，客户端不会先看到过时的完成状态。
     if (this.refreshSupplyProgress(p)) p.questUpdatePending = true;
+    if (!p.lootWrites) p.lootPendingSince = now;
     p.lootWrites++;
     const confirm = (id: string, settledAt: number): void => {
       onCommit(id, settledAt);
       p.lootWrites--;
       if (p.lootWrites > 0) return;
+      p.lootPendingSince = undefined;
       this.sendInventory(p);
       if (p.awaitingWarehouse) {
         p.awaitingWarehouse = undefined;

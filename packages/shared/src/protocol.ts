@@ -18,7 +18,7 @@ import { ENHANCE_ERRORS } from './enhance';
 import type { EnhanceProblem } from './enhance';
 import type { Affix } from './affixes';
 import { isSkillId, MAX_LEVEL } from './progression';
-import type { ActiveEffect, SkillId, SkillState, CombatMotion, SkillErrorReason } from './progression';
+import type { ActiveEffect, SkillId, SkillState, CombatMotion, SkillErrorReason, SkillBusyReason } from './progression';
 import type { BossCast, BossStatus, MonsterKind } from './monsters';
 import { MAX_CONTRACT_OFFER_ID, STORY_CHAPTERS } from './quests';
 import type { QuestSnapshot } from './quests';
@@ -320,7 +320,7 @@ export type ServerMsg =
   | { t: 'storyError'; chapter: number; reason: StoryErrorReason }
   | { t: 'weeklyError'; reason: WeeklyErrorReason; offerId?: number }
   | ({ t: 'skillState' } & SkillState)
-  | { t: 'skillError'; skill: SkillId; reason: SkillErrorReason }
+  | { t: 'skillError'; skill: SkillId; reason: SkillErrorReason; busyReason?: SkillBusyReason }
   | { t: 'combatMotion'; id: number; motion: CombatMotion }
   | { t: 'level'; id: number; level: number; maxHp: number }
   | { t: 'effects'; id: number; effects: ActiveEffect[] }

@@ -114,7 +114,7 @@ export class Hud {
   setMana(mana: number, max: number): void {
     this.mana = mana; this.maxMana = max; this.manaBar.hidden = max <= 0; this.player.element.classList.toggle('mage-unit', max > 0);
     this.manaFill.style.width = `${max ? mana / max * 100 : 0}%`;
-    this.manaText.textContent = `法力 ${mana} / ${max}`;
+    this.manaText.textContent = `法力 ${Number(mana.toFixed(2))} / ${max}`;
     this.manaBar.setAttribute('aria-label', this.manaText.textContent);
     this.updateCooldown(performance.now());
   }

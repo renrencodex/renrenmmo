@@ -74,7 +74,7 @@ esac
 `);
   command('curl', `if [ "\${FAIL_HEALTH:-0}" = 1 ] && [ -f "$DEPLOY_TEST_STATE/active-renrenmmo" ]; then exit 1; fi
 test -f "$DEPLOY_TEST_STATE/active-renrengame" || test -f "$DEPLOY_TEST_STATE/active-renrenmmo"
-echo '{"players":0}'
+printenv TEST_STATS || echo '{"players":0}'
 `);
   command('pnpm', `echo "pnpm $1" >> "$DEPLOY_TEST_STATE/events"
 test -z "\${DATABASE_URL:-}"; test -z "\${REDIS_URL:-}"
@@ -95,7 +95,17 @@ fi
   const active = (service: string) => existsSync(join(state, 'active-' + service));
   const enabled = (service: string) => existsSync(join(state, 'enabled-' + service));
   const events = () => readFileSync(join(state, 'events'), 'utf8');
-  return { run, active, enabled, events, app, oldApp, envDir, oldEnvDir, units, config, oldRelease };
+  const addManaMigration = () => {
+    const dir = join(repo, 'packages/server/migrations');
+    mkdirSync(dir);
+    for (const name of ['019_mage_class.sql', '023_expand_world.sql', '025_fractional_mana.sql']) writeFileSync(join(dir, name), '');
+    git('add', '.'); git('commit', '-qm', '模拟小数法力升级');
+    const previous = join(app, 'current/packages/server/migrations');
+    mkdirSync(previous, { recursive: true });
+    writeFileSync(join(previous, '019_mage_class.sql'), '');
+    writeFileSync(join(previous, '023_expand_world.sql'), '');
+  };
+  return { run, active, enabled, events, app, oldApp, envDir, oldEnvDir, units, config, oldRelease, addManaMigration };
 }
 
 it('更名复用线上配置，验证构建后交接端口，并保留跨目录的旧资源', () => {
@@ -172,4 +182,24 @@ it('完成更名后的普通部署启动失败仍回到上一个新名称版本'
   expect(f.active('renrenmmo')).toBe(true);
   expect(f.active('renrengame')).toBe(false);
   expect(result.stdout).toContain('上一个版本已经恢复运行');
+});
+
+it('小数法力首次升级遇到积压时保留旧进程，切换后失败不启动旧写入器', () => {
+  const f = installation();
+  expect(f.run().status).toBe(0);
+  const previous = realpathSync(join(f.app, 'current'));
+  f.addManaMigration();
+  for (const [unsavedCharacters, pendingPvpTransfers] of [[4, 0], [0, 1]]) {
+    const result = f.run({ TEST_STATS: JSON.stringify({ unsavedCharacters, pendingPvpTransfers }) });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('未确认的存档');
+    expect(realpathSync(join(f.app, 'current'))).toBe(previous);
+    expect(f.active('renrenmmo')).toBe(true);
+    expect(f.events().match(/restart renrenmmo/g)).toHaveLength(1);
+  }
+  const result = f.run({ TEST_STATS: '{"unsavedCharacters":0,"pendingPvpTransfers":0}', FAIL_START_ONCE: '1' });
+  expect(result.status).not.toBe(0);
+  expect(result.stdout).toContain('小数法力迁移，不能自动回退');
+  expect(realpathSync(join(f.app, 'current'))).not.toBe(previous);
+  expect(f.events().match(/restart renrenmmo/g)).toHaveLength(2);
 });

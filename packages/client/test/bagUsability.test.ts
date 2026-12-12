@@ -41,10 +41,19 @@ function setup() {
     Reflect.set(hud, 'potionReadyAt', cooling ? performance.now() + 5000 : 0);
     hud.setMana(mana, 100);
   };
-  return { update, button, closeMenu };
+  return { update, button, closeMenu, hud };
 }
 
 describe('已打开的法力药水详情', () => {
+  it('法力仅在展示时保留最多两位小数', () => {
+    const { hud, update } = setup();
+    for (const [mana, label] of [[94.5, '94.5'], [94.749999999, '94.75'], [100, '100']] as const) {
+      update(mana);
+      expect(hud['manaText'].textContent).toBe(`法力 ${label} / 100`);
+      expect(hud['mana']).toBe(mana);
+    }
+  });
+
   it('仅法力改变也刷新按钮，满法力与缺法力可来回切换且清理旧菜单', () => {
     const s = setup();
     s.update(100);

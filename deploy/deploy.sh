@@ -9,7 +9,7 @@
 #   1. 把指定的提交导出到 /opt/renrenmmo/releases/<时间>-<提交>，和开发目录完全分开；
 #   2. 在里面安装依赖、跑类型检查和单测、构建客户端，任何一步失败都不会影响正在运行的版本；
 #   3. 把 /opt/renrenmmo/current 指向新版本，重启服务；
-#   4. 检查服务是否正常；普通更新失败时切回上一个版本。世界坐标迁移不能自动回退旧地图。
+#   4. 检查服务是否正常；普通更新失败时切回上一个版本。世界坐标或法力格式变化时保留兼容版本。
 #
 # 第一次运行时会创建 /etc/renrenmmo/env（数据库和 Redis 的连接信息、端口），
 # 内容取自仓库里的 packages/server/.env。之后要改配置就直接改这个文件，再重启服务。
@@ -125,10 +125,10 @@ fi
 release="$APP_DIR/releases/$(date -u +%Y%m%d-%H%M%S)-$short"
 say "部署 $short 到 $release"
 install -d -m 755 "$APP_DIR" "$APP_DIR/releases" "$release"
-# 构建失败清理新目录；普通更新切换失败时恢复原服务，坐标迁移按下方保护逻辑处理。
+# 构建失败清理新目录。切换失败时检查旧服是否兼容新存档。
 discard_release=1
 switched=0
-one_way_map_migration=0
+incompatible_migration=""
 previous="$(readlink -f "$APP_DIR/current" 2>/dev/null || true)"
 switch_to() {
   ln -sfn "$1" "$APP_DIR/current.new"
@@ -148,11 +148,10 @@ cleanup() {
   trap - EXIT
   if [ "$status" -ne 0 ] && [ "$switched" = 1 ]; then
     set +e
-    if [ "$one_way_map_migration" = 1 ]; then
-      # 新服启动时已可能迁移持久化坐标；旧地图无法安全读取迁移后的角色位置。
-      # 保留新版本供 systemd 重试和人工排查，不能把旧服重新接到这份数据库。
+    if [ -n "$incompatible_migration" ]; then
+      # 新格式可能已由运维提前迁移或随新服启动生效。旧服不能安全读写这些存档。
       discard_release=0
-      say "本次包含世界坐标迁移，不能自动回退旧地图版本；已保留新版本，请检查服务日志。"
+      say "本次包含${incompatible_migration}迁移，不能自动回退；已保留新版本，请检查服务日志。"
       exit "$status"
     fi
     say "切换失败，恢复原服务…"
@@ -192,10 +191,14 @@ git -C "$REPO_DIR" archive --format=tar "$commit" | tar -x -C "$release"
 echo "$commit" > "$release/REVISION"
 rollback_target="$previous"
 if [ "$migrating" = 1 ]; then rollback_target="$legacy_current"; fi
-if [ -f "$release/packages/server/migrations/023_expand_world.sql" ] &&
-   [ -n "$rollback_target" ] && [ -d "$rollback_target" ] &&
-   [ ! -f "$rollback_target/packages/server/migrations/023_expand_world.sql" ]; then
-  one_way_map_migration=1
+if [ -f "$release/packages/server/migrations/025_fractional_mana.sql" ] &&
+   [ -n "$rollback_target" ] && [ -f "$rollback_target/packages/server/migrations/019_mage_class.sql" ] &&
+   [ ! -f "$rollback_target/packages/server/migrations/025_fractional_mana.sql" ]; then
+  incompatible_migration="小数法力"
+elif [ -f "$release/packages/server/migrations/023_expand_world.sql" ] &&
+     [ -n "$rollback_target" ] && [ -d "$rollback_target" ] &&
+     [ ! -f "$rollback_target/packages/server/migrations/023_expand_world.sql" ]; then
+  incompatible_migration="世界坐标"
 fi
 
 say "安装依赖、检查、构建…"
@@ -258,6 +261,19 @@ fi
 rm -f "$unit_tmp"
 
 # ---- 切换并重启 ----
+
+# 旧服关停时写库失败仍会退出。首次切换前跨两个自动存档周期检查，不能靠重启清除积压。
+if [ "$incompatible_migration" = "小数法力" ] &&
+   { systemctl is-active --quiet "$SERVICE" || [ "$legacy_active" = 1 ]; }; then
+  say "检查旧服存档是否已经写入…"
+  for round in 1 2 3; do
+    if [ "$round" -gt 1 ]; then sleep 5; fi
+    curl -fsS -m 2 "$health_url" | node -e '
+      const stats = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+      if (stats.unsavedCharacters !== 0 || stats.pendingPvpTransfers !== 0) process.exit(1);
+    ' || die "旧服仍有未确认的存档或无法获取统计，已中止切换。请保留当前进程并检查写库日志。"
+  done
+fi
 
 switch_to "$release"
 switched=1

@@ -41,6 +41,7 @@ if (values['local-cleanup']) {
 }
 
 interface Stats {
+  saves: { failedFlushes: number };
   spellsStarted: number; spellsCompleted: number; spellsCancelled: number; spellHits: number; shieldAbsorbed: number; manaPotionsUsed: number;
   players: number; drops: number; skippedTicks: number; unsavedCharacters: number;
   histograms: Record<'tick' | 'lag' | 'move', [number, number][]>;
@@ -87,7 +88,7 @@ async function cleanAccounts(pool: Pool, redisUrl: string): Promise<void> {
   await pool.query('DELETE FROM dev.pvp_drops WHERE owner_id=ANY($1::int[])', [rows.rows.map(a => a.character_id)]);
   await pool.query('DELETE FROM dev.accounts WHERE id=ANY($1::int[]) AND username=ANY($2::text[])', [[...owners], names]);
 }
-type Result = { online: number; seconds: number; unknown: number; brokenFrames: number; hits: number; pvpHits: number;
+type Result = { online: number; seconds: number; unknown: number; brokenFrames: number; hits: number; pvpHits: number; fractionalManaUpdates: number;
   pickups: number; snapshots: number; chat: number; atRally: number; maxOtherPlayers: number; pistolShots: number; reloadsCompleted: number };
 async function drain(waitForDrops = false): Promise<void> {
   const deadline = Date.now() + 40_000 + (waitForDrops ? DROP_LIFETIME_MS : 0);
@@ -106,6 +107,8 @@ async function stage(count: number, seconds: number, scenario: string): Promise<
   let baseline: Stats | undefined, finish: Stats | undefined, sampleTimer: NodeJS.Timeout | undefined;
   let ready = 0, peakBytes = 0, peakRss = 0, backlogWindows = 0, congested = false, sampling = false;
   const results: Result[] = [];
+  const mageWeapons = ['apprentice_pistol', 'mage_staff_2', 'mage_staff_4'] as const;
+  let mageIndex = 0;
   for (let offset = 0; offset < count; offset += 125) {
     children.push(fork(new URL('./bots.ts', import.meta.url), [
       '--url', values.url, '--prefix', prefix, '--offset', String(offset), '--count', String(Math.min(125, count - offset)),
@@ -125,14 +128,16 @@ async function stage(count: number, seconds: number, scenario: string): Promise<
         created.add(m.registered);
         if (values.pistols || values.mages) {
           try {
-            if (m.pistol) await db!.query(
+            if (m.mage) {
+              const mainHand = mageWeapons[mageIndex++ % mageWeapons.length];
+              await db!.query(
+                `UPDATE dev.characters c SET xp=$2,items=$3::jsonb,equipment=$4::jsonb,weapon=$5 FROM dev.accounts a
+                 WHERE c.account_id=a.id AND a.username=$1 AND c.faction IS NULL AND c.x IS NULL`,
+                [m.registered, totalXpForLevel(15), JSON.stringify({ mana_potion: 10 }), JSON.stringify({ mainHand }), mainHand]);
+            } else if (m.pistol) await db!.query(
               `UPDATE dev.characters c SET equipment=$2::jsonb, weapon=$3
                FROM dev.accounts a WHERE c.account_id=a.id AND a.username=$1 AND c.faction IS NULL AND c.x IS NULL`,
               [m.registered, JSON.stringify({ mainHand: 'pistol_1' }), 'pistol_1']);
-            if (m.mage) await db!.query(
-              `UPDATE dev.characters c SET xp=$2,items=$3::jsonb FROM dev.accounts a
-               WHERE c.account_id=a.id AND a.username=$1 AND c.faction IS NULL AND c.x IS NULL`,
-              [m.registered, totalXpForLevel(15), JSON.stringify({ mana_potion: 10 })]);
             if (child.connected) child.send({ fixtureReady: m.registered });
           } catch (err) { startupError = err; stop(); }
         }
@@ -179,6 +184,7 @@ async function stage(count: number, seconds: number, scenario: string): Promise<
     }
     const end = finish;
     await drain();
+    const failedFlushes = (await stats()).saves.failedFlushes - baseline.saves.failedFlushes;
     const sum = (k: keyof Result) => results.reduce((n, r) => n + r[k], 0);
     const startHist = baseline.histograms;
     const pct = (k: 'tick' | 'move' | 'lag', p: number) => percentile(startHist[k], end.histograms[k], p);
@@ -196,12 +202,14 @@ async function stage(count: number, seconds: number, scenario: string): Promise<
       coalescedFrames: end.sync.coalescedFrames - baseline.sync.coalescedFrames,
       ...(values.mages ? { spellsStarted: end.spellsStarted - baseline.spellsStarted, spellsCompleted: end.spellsCompleted - baseline.spellsCompleted, spellsCancelled: end.spellsCancelled - baseline.spellsCancelled, spellHits: end.spellHits - baseline.spellHits, shieldAbsorbed: end.shieldAbsorbed - baseline.shieldAbsorbed, manaPotionsUsed: end.manaPotionsUsed - baseline.manaPotionsUsed } : {}),
       hits: sum('hits'), pvpHits: sum('pvpHits'), pickups: sum('pickups'), atRally: sum('atRally'),
+      failedFlushes, fractionalManaUpdates: sum('fractionalManaUpdates'),
       pistolShots: sum('pistolShots'), reloadsCompleted: sum('reloadsCompleted'),
       peakOthers: Math.max(...results.map(r => r.maxOtherPlayers)) };
     const ok = result.seconds >= seconds && result.online === count && result.tickP95 <= 25 && result.tickP99 <= 40 &&
       result.moveP95 <= 150 && result.skipped === 0 && result.unknown === 0 && result.brokenFrames === 0 &&
       !result.slowDisconnects && !congested && result.peakOthers <= 96 && (!bandwidth || result.peakMbps < bandwidth * .7) &&
-      (!values.mages || scenario === 'village' || (result.spellsCompleted ?? 0) > 0 && (result.spellHits ?? 0) > 0) &&
+      !failedFlushes && (!values.mages || scenario === 'village' ||
+        result.fractionalManaUpdates > 0 && (result.spellsCompleted ?? 0) > 0 && (result.spellHits ?? 0) > 0) &&
       (!values.pistols || scenario === 'village' || result.pistolShots > 0 && result.reloadsCompleted > 0) &&
       (scenario === 'mixed' ? result.hits > 0 && result.pickups > 0 :
         result.atRally >= count * .7 && (scenario !== 'battle' || result.pvpHits > 0));

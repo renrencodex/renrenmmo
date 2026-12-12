@@ -125,6 +125,8 @@ export interface Player extends EntityBase {
   /** 跨天刷新若发生在背包写入期间，确认后还需补存任务状态。 */
   questCheckpointPending: boolean;
   lootWrites: number;
+  /** 连续等待物品确认的起点，后续入队不重置。 */
+  lootPendingSince?: number;
   /** 当前队伍编号；无队伍时省略。 */
   partyId?: number;
   /** 当前试炼会话编号；开放世界时省略。 */

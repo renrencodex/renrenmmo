@@ -13,7 +13,8 @@ describe('职业、法力与快捷栏规则', () => {
   });
   it('法力随等级成长并严格清洗，旧职业没有法力', () => {
     expect(maxMana('mage', 1)).toBe(100); expect(maxMana('mage', 30)).toBe(187);
-    expect(readMana(10000, 'mage', 5)).toBe(112); expect(readMana(2.9, 'mage', 1)).toBe(2);
+    expect(readMana(10000, 'mage', 5)).toBe(112);
+    for (const value of [2.9, 94.25, 94.5, 94.75]) expect(readMana(value, 'mage', 1)).toBe(value);
     for (const value of [-2, null, {}, '100', NaN, Infinity]) expect(readMana(value, 'mage', 1)).toBe(0);
     expect(readMana(100, 'adventurer', 30)).toBe(0);
   });

@@ -127,6 +127,7 @@ export const REPEL_DISTANCE = 3;
 export const REPEL_DAMAGE_MULTIPLIER = 0.6;
 export type SkillEffectId = SkillId | 'armorBroken' | 'frostSlow';
 export type SkillErrorReason = 'locked' | 'cooldown' | 'missingItem' | 'dead' | 'busy' | 'target' | 'weapon' | 'blocked' | 'class' | 'mana' | 'moving';
+export type SkillBusyReason = 'saving' | 'delayed' | 'motion' | 'casting' | 'item' | 'interaction';
 
 export interface CombatMotion {
   skill: 'dodge' | 'repel' | 'jump';

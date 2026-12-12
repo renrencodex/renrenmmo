@@ -214,7 +214,7 @@ pnpm capacity --count 1000 --suite   # 单世界容量测试，使用独立测�
 **游戏循环里不能等待 I/O**
 
 - `World.tick` 及它调用的代码必须是同步的，不能访问数据库或 Redis。
-- 位置和血量通过 `CharacterStore.markVitals` 分批落库，退出时通过 `markDirty` 保存完整角色。拾取、交易、用药与换装通过 `queueLoot` 在确认写库后发布背包和装备。后台寻路和视野线程只计算数据，由主线程校验结果的命令序号和视野版本，再应用到世界。
+- 位置、血量和法力通过 `CharacterStore.markVitals` 分批落库，退出时通过 `markDirty` 保存完整角色。拾取、交易、用药与换装通过 `queueLoot` 在确认写库后发布背包和装备。后台寻路和视野线程只计算数据，由主线程校验结果的命令序号和视野版本，再应用到世界。
 - 可靠控制消息由 `connection.ts` 有界分批发送，避免千人团战的 socket 写入长期占满微任务队列。每条二进制快照之前仍须同步提交该连接已排队的控制消息，保证先进入视野再引用实体编号。
 - `World` 不依赖 `ws`、`pg`、`redis`，只通过 `Connection` 接口发消息；`CharacterStore` 只依赖 `Queryable` 接口。保持这一点，它们才能脱离外部服务做单测。
 
@@ -226,6 +226,7 @@ pnpm capacity --count 1000 --suite   # 单世界容量测试，使用独立测�
 
 - 改表结构时在 `packages/server/migrations/` 新增一个编号更大的 `.sql` 文件。已有的迁移文件不要改，它们在别的环境里已经执行过了。
 - 查询一律用参数占位符（`$1`），不要拼接 SQL。
+- 存档只对 PostgreSQL 明确拒绝的数据错误（SQLSTATE 22 类和 23514）隔离重试。同角色、同掉落堆、同宝箱、同一巨龙或遗迹的关联操作须保持顺序，新增共享事务时同步检查 `sharedResource`。普通存档不能越过未确认的背包事务。连接异常、提交结果未知、世界轮次冲突沿用原恢复逻辑。
 
 **账号和安全**
 
@@ -271,6 +272,7 @@ pnpm capacity --count 1000 --suite   # 单世界容量测试，使用独立测�
 
 - 线上版本是 systemd 服务 `renrenmmo`，代码在 `/opt/renrenmmo/current`（某个提交的副本），配置在 `/etc/renrenmmo/env`，监听 `[::1]:5173`，玩家通过预览域名访问。工作区里的改动不会影响它，直到执行 `deploy/deploy.sh`。发布命令和文件权限见 [README 的部署说明](README.md#部署)。
 - 旧的 `renrengame` 服务和 `/opt/renrengame`、`/etc/renrengame` 只保留作更名迁移的回退备份，不能同时启动新旧服务。新版部署脚本会迁移旧线上配置；普通更新切换失败时回退。首次部署迁移 023 后若健康检查失败，不能自动启动旧地图版本，须保留新发布目录并向前修复。不要从开发 `.env` 覆盖线上配置，也不要手工启动旧发布目录中的旧部署脚本。
+- 迁移 025 将法力改为双精度。首次切换前跨两个存档周期确认 `unsavedCharacters`、`pendingPvpTransfers` 均归零，积压时保留当前进程。切换后不能自动回退到使用整数数组保存法力的旧服。
 - **只有用户明确要求时才部署或重启线上服务。** 部署会让在线的玩家断线。
 - 线上占用了 5173 端口，`pnpm dev` 的客户端会自动换到下一个端口；游戏服务器的开发端口还是 8080。
 - 线上用的是 `mmo` 数据库的 `public` schema 和 Redis 的 0 号库，里面有真实玩家的账号。这台机器上的 `packages/server/.env` 已经改成开发专用：同一个库的 `dev` schema（连接串末尾的 `options=-c%20search_path%3Ddev`）和 Redis 的 1 号库。启动开发服务器、跑压测或测试脚本之前确认 `.env` 仍然是这样；用 `psql` 手工查数据时注意自己连的是哪个 schema。
@@ -299,11 +301,11 @@ pnpm capacity --count 1000 --suite   # 单世界容量测试，使用独立测�
 ## 法师职业（v0.19.0）
 
 - 职业定义和法力规则在 `shared/src/classes.ts`。019 迁移新增 `class_id`、`mana`，旧角色的内部 ID 默认 `adventurer`，界面显示为战士；建角协议必须显式选择职业，一经创建不支持切换。战士不能释放法术，法师只可用四个法术和跳跃／翻滚；穿戴与试穿统一检查 `canEquipClass`。
-- 法力是私有权威状态，`manaState` 可靠同步，同时进入 vitals、完整存档和背包事务。法力药水未确认时不能发背包／法力，不允许借重连或切磋回满。导师首次发练习枪与 `mageInitiationClaimed`、接令状态同一笔背包事务确认，满包整笔拒绝。
+- 法力是私有权威状态，`manaState` 可靠同步，同时进入 vitals、完整存档和背包事务。定期存档与完整存档的法力参数均用 `float8[]`，读档只校验有限值和上下限，不能截去小数。技能被阻止时保留 `skillError.reason=busy`，用可选的 `busyReason` 区分具体原因，不得绕过事务确认。法力药水未确认时不能发背包／法力，不允许借重连或切磋回满。导师首次发练习枪与 `mageInitiationClaimed`、接令状态同一笔背包事务确认，满包整笔拒绝。
 - 读条 `castState` 带递增场次号，入场 `mageCast` 恢复表现；`cancelCast` 必须匹配当前编号，旧取消不能影响新读条。普通受击不中断，主动移动／攻击／选敌／交互等中断；完成才扣法力和完整冷却。爆破开始后与原目标生命周期分离，死亡、离场和脱战返家不能经自动清理选敌取消读条；普通攻击须先检查施法状态，客户端离场时立即隐藏头像菜单，读条结束后再同步清理选敌。法术伤害仍走 `dealDamage`，不能让粒子或命中消息决定血量。
 - 寒霜仅影响两端共享的普通移动速度因子，不能改变跳跃、翻滚和震退路线。护盾在护甲后吸收，吸血只算实际生命伤害，范围法术合计上限 4%。AOE 逐个复查敌对与安全区，切磋结束不再伤害原对手。
 - 施法动画用 `build.mjs --complete --mage-only` 从 UAL Pro 原素材重定向，输出六份动画包到 `models/mage/`；保持原身体包不变，按职业延迟加载，并检查异步结果的模型身份。法力药水用 `build-advanced-items.mjs ... --mage-only` 导出，不使用程序化替代模型。
-- 专项压测 `pnpm capacity --count 50 --duration 60 --mages --local-cleanup`，只对开发服本次新建账号准备法师装备，结束自动清理。必须检查法术完成／命中大于 0、未知实体和 skippedTicks 为 0。
+- 专项压测 `pnpm capacity --count 50 --duration 60 --mages --local-cleanup`，只对开发服本次新建账号准备法师装备，结束自动清理。必须检查法术完成、法术命中和 fractionalManaUpdates 大于 0，未知实体、failedFlushes 和 skippedTicks 为 0。
 
 ## 每周悬赏（v0.21.0）
 
