@@ -1841,15 +1841,19 @@ export class Game {
     return true;
   }
 
-  /** 左键选敌并出手；没有目标时也提交一次空挥意图。模式二由 onMouseSkill 先处理场景对象，这里只负责战斗。 */
-  private onAttackPick(px: number, py: number, allowScene = true): boolean {
+  /** 点中的对象和已有锁定优先。跑动中左键普攻落空时，先尝试锁定射程内的怪物。 */
+  private onAttackPick(px: number, py: number, slot: MouseSlot = 0): boolean {
     if (!this.selfView || this.selfDead) return false;
     const picked = this.pickAt(px, py);
     if (picked !== 0 && !this.remotes.has(picked)) {
-      if (!allowScene) return false;
-      if (this.handleScenePick(picked)) return false;
+      this.handleScenePick(picked);
+      return false;
     }
-    const id = picked || this.selectedId;
+    const profile = attackProfile(this.equipment);
+    const assist = slot === 0 && !picked && !this.selectedId && !this.targeting.targetId &&
+      (this.movementActive || this.local.hasMovement) && !this.local.inCombatMotion && !this.local.display.awaitingMotion;
+    const id = assist ? this.autoAttack.nearestMonster(performance.now(), this.local, this.remotes, profile)
+      : picked || this.selectedId;
     const remote = this.remotes.get(id);
     if (!remote) {
       this.attackDirection = this.attackAim(px, py);
@@ -1858,17 +1862,16 @@ export class Game {
     if (picked && !this.canAttack(remote)) { this.showVillageAttackProblem(remote); return false; }
     // 右键已锁定的目标保持自动攻击；左键可以额外尝试出手，不把它改回手动模式。
     if (this.targeting.targetId !== id || (picked !== 0 && this.selectedId !== id))
-      this.selectTarget(id, remote, false, true, false);
+      this.selectTarget(id, remote, false, assist ? 'movingAttack' : 'manual');
     if (!this.canAttack(remote)) { this.showVillageAttackProblem(remote); return false; }
-    const distance = Math.hypot(remote.x - this.local.x, remote.z - this.local.z);
-    if (distance > attackProfile(this.equipment).range + remote.combatRadius) return false;
+    const dx = remote.x - this.local.x, dz = remote.z - this.local.z;
+    const distance = Math.hypot(dx, dz);
+    if (distance > profile.range + remote.combatRadius) return false;
     if (!this.pathfinder.lineOfSight(this.local.x, this.local.z, remote.x, remote.z)) {
       this.floating.spawn(this.local.x, 2.3, this.local.z, '目标被障碍阻挡', 'loot-text');
       return false;
     }
-    const dx = remote.x - this.local.x, dz = remote.z - this.local.z;
-    const distanceToTarget = Math.hypot(dx, dz);
-    this.attackDirection = distanceToTarget > 1e-6 ? { x: dx / distanceToTarget, z: dz / distanceToTarget } : this.attackAim(px, py);
+    this.attackDirection = distance > 1e-6 ? { x: dx / distance, z: dz / distance } : this.attackAim(px, py);
     return true;
   }
 
@@ -1898,22 +1901,22 @@ export class Game {
   private onMouseSkill(slot: MouseSlot, px: number, py: number): void {
     if (!this.selfView || this.selfDead || this.hud.panelOpen) return;
     if (this.mouseAttackSlot !== null && this.mouseAttackSlot !== slot) this.onMouseRelease(this.mouseAttackSlot);
-    const picked = this.pickAt(px, py);
-    if (picked !== 0 && !this.remotes.has(picked) && this.handleScenePick(picked)) return;
     const action = this.hud.mouseAction(slot);
     if (action.kind === 'attack') {
-      if (!this.onAttackPick(px, py, false)) return;
+      if (!this.onAttackPick(px, py, slot)) return;
       this.mouseAttackSlot = slot;
       this.sendAttack(true);
       return;
     }
+    const picked = this.pickAt(px, py);
+    if (picked !== 0 && !this.remotes.has(picked) && this.handleScenePick(picked)) return;
     const remote = this.remotes.get(picked);
     if (remote) {
       if (!this.canAttack(remote)) {
         this.showVillageAttackProblem(remote);
         return;
       }
-      this.selectTarget(picked, remote, false, true, false);
+      this.selectTarget(picked, remote, false, 'manual');
     }
     this.useSkill(action.id);
   }
@@ -1936,16 +1939,17 @@ export class Game {
   }
 
   /** 自动与手动选敌共用目标栏；手动再次点中同一只怪也必须接管并更新指令序号。 */
-  private selectTarget(id: number, remote: Remote, automatic: boolean, manual = false, chase = true): void {
+  private selectTarget(id: number, remote: Remote, automatic: boolean, mode: 'chase' | 'manual' | 'movingAttack' = 'chase'): void {
     this.tabClearedTarget = false;
     this.input?.cancelAttack();
-    this.chaseSuspended = !chase;
-    // 已在追这只目标时，左键接上攻击不截断当前路线；换目标才停掉旧路线。
-    const continuingSameMove = !chase && this.targeting.targetId === id && this.local.hasMovement;
-    const stopMove = this.local.cancelJumpRun() || (!chase && !this.movementActive && this.local.hasMovement && !continuingSameMove);
+    const manual = mode !== 'chase';
+    this.chaseSuspended = manual;
+    // 跑动普攻只补选目标，保留玩家的点地路线、键盘方向和落地续跑。
+    const stopMove = mode !== 'movingAttack' && (this.local.cancelJumpRun() ||
+      (manual && !this.movementActive && this.local.hasMovement && this.targeting.targetId !== id));
     if (stopMove && !this.movementActive) this.local.stopMovement();
     const attackId = this.canAttack(remote) ? id : 0;
-    if (stopMove || attackId || this.targeting.targetId) {
+    if (mode !== 'movingAttack' && (stopMove || attackId || this.targeting.targetId)) {
       this.moveGoal = null; this.jumpInput = 'none';
     }
     if (!automatic) {

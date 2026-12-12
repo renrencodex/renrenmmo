@@ -306,7 +306,7 @@ describe('基础技能按键', () => {
   it('左键手动选敌后闪避被拒，仍保留目标和原地出手方式', () => {
     const s = gameSetup(), targeting = Reflect.get(s.game, 'targeting') as Targeting;
     Reflect.set(s.game, 'showSkillError', vi.fn());
-    s.call('selectTarget', 7, s.remote, false, true, false);
+    s.call('selectTarget', 7, s.remote, false, 'manual');
     s.call('useSkill', 'dodge');
     s.game.handleMessage({ t: 'skillError', skill: 'dodge', reason: 'blocked' });
     expect(targeting.targetId).toBe(7);
@@ -452,7 +452,7 @@ describe('Esc 取消目标', () => {
 
   it('解除手动选中的目标时保留独立移动', () => {
     const s = gameSetup();
-    s.call('selectTarget', 7, s.remote, false, true, false);
+    s.call('selectTarget', 7, s.remote, false, 'manual');
     expect(s.local.requestMove(105.5, self.z)).toBe(true);
     escape(s);
     expect(s.messages.filter(message => message.t === 'target').at(-1)).toEqual({ t: 'target', id: 0, seq: 2, stopMove: undefined });
@@ -534,6 +534,105 @@ describe('Tab 交替锁定和取消目标', () => {
 });
 
 describe('桌面鼠标战斗指令', () => {
+  it('WASD 跑动中左键点空地先锁定近怪再出手，首击由服务器扣血，松开仍能跑动', () => {
+    const s = gameSetup({}), world = new World(s.map, () => .99);
+    const player = world.join('跑动普攻', { send() {} }, 0, self);
+    const monster = world.spawnMonster(self.x, self.z - 1.5);
+    Object.assign(s.remote, { x: self.x, z: self.z - 1.5 });
+    Object.assign(s.game, { remotes: new Map([[monster, s.remote]]), pickAt: () => 0,
+      attackAim: () => ({ x: 1, z: 0 }), mouseAttackSlot: null });
+    Object.assign(s.hud, { mouseAction: () => ({ kind: 'attack' }) });
+    s.game.setAutoAttack(false);
+    const dispatch = (now: number) => {
+      for (const intent of s.messages.splice(0)) {
+        const msg = decodeClientMsg(encode(intent))!;
+        if (msg.t === 'moveTo') world.moveTo(player, msg.x, msg.z, now);
+        if (msg.t === 'target') world.setTarget(player, msg.id, msg.seq, msg.stopMove, msg.manual);
+        if (msg.t === 'attack') world.attackInput(player, msg.pressed, now, msg.direction);
+      }
+    };
+    const keyboard = Reflect.get(s.game, 'keyboard') as KeyboardMovement;
+    keyboard.press('KeyW'); s.call('beginKeyboard'); s.call('updateKeyboard', 0, true);
+    dispatch(0);
+    world.tick(TICK_MS); s.local.update(TICK_MS / 1000, TICK_MS);
+    const before = world.getMonster(monster)!.hp, z = world.getPlayer(player)!.z;
+    expect(z).toBeLessThan(self.z);
+    s.call('onMouseSkill', 0, 20, 30);
+    s.call('onMouseRelease', 0);
+    expect(s.messages).toEqual([
+      { t: 'target', id: monster, seq: 2, manual: true, stopMove: undefined },
+      { t: 'attack', pressed: true, direction: { x: 0, z: -1 } },
+      { t: 'attack', pressed: false },
+    ]);
+    dispatch(TICK_MS);
+    expect(world.getMonster(monster)!.hp).toBeLessThan(before);
+    expect(Reflect.get(s.game, 'selectedId')).toBe(monster);
+    expect(s.auto.active).toBe(false);
+    expect(s.local.hasMovement).toBe(true);
+    world.tick(TICK_MS * 2);
+    expect(world.getPlayer(player)!.z).toBeLessThan(z);
+  });
+
+  it('鼠标走位中左键补选保留路线，跳过玩家、被拒绝的怪和隔墙目标，按战斗半径与编号选最近怪', () => {
+    const s = gameSetup(), auto = setup([[102, 100]]);
+    auto.reject(3, performance.now());
+    const remotes = new Map<number, AutoAttackTarget & { faction?: string }>([
+      [1, { ...s.remote, kind: 'player', faction: 'tidebound', x: 101 }],
+      [2, { ...s.remote, x: 101, dead: true }], [3, { ...s.remote, x: 101 }],
+      [4, { ...s.remote, x: 103.5 }], [5, { ...s.remote, x: self.x, z: 105 }],
+      [7, { ...s.remote, x: self.x, z: 106.5, combatRadius: 2 }],
+      [6, { ...s.remote, x: self.x, z: 106.5, combatRadius: 2 }],
+    ]);
+    Object.assign(s.game, { pickAt: () => 0, attackAim: () => ({ x: 1, z: 0 }), autoAttack: auto, remotes });
+    s.call('onMoveInput', self.x, self.z - 5);
+    const path = s.local.path;
+    s.messages.length = 0;
+    expect(s.call('onAttackPick', 20, 30)).toBe(true);
+    s.call('chaseTarget', 1500);
+    expect(s.messages).toEqual([{ t: 'target', id: 6, seq: 2, manual: true, stopMove: undefined }]);
+    expect(s.local.path).toBe(path);
+    expect(s.local.hasMovement).toBe(true);
+  });
+
+  it('跑动中优先攻击点中的敌人，再点空地和按住续报都不会改选更近的怪', () => {
+    const s = gameSetup({ mainHand: 'mage_staff_1' });
+    const pickAt = vi.fn().mockReturnValueOnce(7).mockReturnValue(0);
+    s.remote.x = self.x + 11;
+    Reflect.get(s.game, 'remotes').set(8, { ...s.remote, x: self.x + 1 });
+    Object.assign(s.game, { pickAt, mouseAttackSlot: null });
+    Object.assign(s.hud, { mouseAction: () => ({ kind: 'attack' }) });
+    (Reflect.get(s.game, 'keyboard') as KeyboardMovement).press('KeyW');
+    s.call('onMouseSkill', 0, 20, 30);
+    s.call('onMouseRelease', 0);
+    s.call('onMouseSkill', 0, 20, 30);
+    s.call('onMouseHold', 0);
+    expect(pickAt).toHaveBeenCalledTimes(2);
+    expect(s.messages.filter(m => m.t === 'target')).toEqual([{ t: 'target', id: 7, seq: 1, manual: true }]);
+    expect(s.messages.filter(m => m.t === 'attack' && m.pressed)).toHaveLength(3);
+  });
+
+  it.each(['站定', '射程外', '安全区', '右键普攻', '只有敌方玩家'])('%s时点空地保留原空挥方向，不提交目标', reason => {
+    const s = gameSetup({});
+    Object.assign(s.game, { pickAt: () => 0, attackAim: () => ({ x: 0, z: 1 }) });
+    if (reason !== '站定') s.local.requestMove(self.x, self.z - 5);
+    if (reason !== '射程外') s.remote.x = self.x + 1;
+    if (reason === '安全区') Reflect.set(s.game, 'autoAttack', setup([], () => true));
+    if (reason === '只有敌方玩家') Object.assign(s.remote, { kind: 'player', faction: 'tidebound' });
+    expect(s.call('onAttackPick', 20, 30, reason === '右键普攻' ? 1 : 0)).toBe(true);
+    s.call('sendAttack', true);
+    expect(s.messages).toEqual([{ t: 'attack', pressed: true, direction: { x: 0, z: 1 } }]);
+  });
+
+  it('左键已绑定技能时，跑动点空地只释放原技能', () => {
+    const s = gameSetup(), useSkill = vi.fn();
+    Object.assign(s.game, { pickAt: () => 0, mouseAttackSlot: null, useSkill });
+    Object.assign(s.hud, { mouseAction: () => ({ kind: 'skill', id: 'dodge' }) });
+    s.local.requestMove(self.x, self.z - 5);
+    s.call('onMouseSkill', 0, 20, 30);
+    expect(useSkill).toHaveBeenCalledWith('dodge');
+    expect(s.messages).toEqual([]);
+  });
+
   it('选敌入口跳过友方、尸体并选择最近的可攻击目标，随后自动追击', () => {
     const s = gameSetup();
     s.auto.enabled = false;
@@ -595,7 +694,7 @@ describe('桌面鼠标战斗指令', () => {
 
   it('左键选中的手动目标在 WASD 接管和停步后仍保持手动模式', () => {
     const s = gameSetup(), keyboard = Reflect.get(s.game, 'keyboard') as KeyboardMovement;
-    s.call('selectTarget', 7, s.remote, false, true);
+    s.call('selectTarget', 7, s.remote, false, 'manual');
     keyboard.press('KeyW'); s.call('beginKeyboard'); s.call('updateKeyboard', 1000, true);
     keyboard.release('KeyW'); s.call('stopKeyboardOrder');
     const targets = s.messages.filter(message => message.t === 'target');
@@ -607,7 +706,7 @@ describe('桌面鼠标战斗指令', () => {
   it('再次右键同一目标会从手动出手切回自动攻击', () => {
     const s = gameSetup();
     Object.assign(s.game, { pickAt: () => 7 });
-    s.call('selectTarget', 7, s.remote, false, true);
+    s.call('selectTarget', 7, s.remote, false, 'manual');
     expect(Reflect.get(s.game, 'manualTarget')).toBe(true);
     expect(s.call('onPick', 20, 30, 'mouse')).toBe(true);
     expect(s.messages.at(-1)).toMatchObject({ t: 'target', id: 7, manual: undefined });

@@ -60,6 +60,12 @@ export class AutoAttack {
     if (!this.enabled || this.active || !alive || busy || !foreground || selectedId ||
       now < this.manualUntil || now < this.nextScanAt || !this.canStand(self.x, self.z)) return 0;
     this.nextScanAt = now + AUTO_ATTACK_SCAN_MS;
+    this.automaticTarget = this.nearestMonster(now, self, candidates, profile);
+    return this.automaticTarget;
+  }
+
+  /** 主动普攻和空闲索敌共用候选规则。查询本身不启动自动攻击，也不占用扫描间隔。 */
+  nearestMonster(now: number, self: Point, candidates: Iterable<readonly [number, AutoAttackTarget]>, profile: Profile): number {
     let chosen = 0, closest = Infinity;
     for (const [id, target] of candidates) {
       if ((this.rejectedUntil.get(id) ?? 0) > now) continue;
@@ -69,7 +75,6 @@ export class AutoAttack {
       // 同距离按编号固定选择，快照顺序改变时也不会来回切换。
       if (distance < closest || (distance === closest && id < chosen)) { chosen = id; closest = distance; }
     }
-    this.automaticTarget = chosen;
     return chosen;
   }
 
