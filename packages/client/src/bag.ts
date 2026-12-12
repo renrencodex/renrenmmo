@@ -5,6 +5,7 @@ import {
   BAG_SIZE,
   bagRoom,
   combatStats,
+  enhanceName,
   equipmentWithItem,
   prepareEquipFromBag,
   EQUIPMENT_SETS,
@@ -27,7 +28,7 @@ import {
   socketProblem,
   VILLAGE_NAMES,
 } from '@mmo/shared';
-import type { Affix, AffixMap, Appearance, Bag, CharacterProfile, Equipment, EquipSlot, ItemId, DiscardRequest, DiscardReceipt, DiscardErrorReason, RuneErrorReason, RunePouch, RuneTarget } from '@mmo/shared';
+import type { Affix, AffixMap, Appearance, Bag, CharacterProfile, EnhanceMap, Equipment, EquipSlot, ItemId, DiscardRequest, DiscardReceipt, DiscardErrorReason, RuneErrorReason, RunePouch, RuneTarget } from '@mmo/shared';
 import { CharacterPreview } from './characterPreview';
 import { DiscardDialog } from './discardDialog';
 import type { CharacterAssets } from './entities';
@@ -40,7 +41,7 @@ import { factionCrest, itemIcon, itemNote, uiIcon, uiText } from './ui';
 
 const FILTERS = { all: '全部', weapon: '武器', armor: '护甲', supply: '补给', loot: '战利品' } as const;
 type Filter = keyof typeof FILTERS;
-type Choice = { item: ItemId; index: number; affixes?: readonly Affix[] };
+type Choice = { item: ItemId; index: number; affixes?: readonly Affix[]; enhance?: number };
 type Portrait = { name: string; appearance: Appearance; assets: CharacterAssets; items: ItemAssets };
 
 function block(className: string): HTMLDivElement {
@@ -98,6 +99,7 @@ export class BagPanel {
   private bag: Bag = { gold: 0, slots: [] };
   private gear: Equipment = {};
   private affixes: AffixMap = {};
+  private enhances: EnhanceMap = {};
   private runes: RunePouch = {};
   private runePending = false;
   private filter: Filter = 'all';
@@ -155,7 +157,7 @@ export class BagPanel {
       socket.addEventListener('contextmenu', ev => this.openEquipmentMenu(ev, slot, socket));
       this.tooltip.bind(socket, () => {
         const candidate = this.choice && canEquipClass(this.classId, this.choice.item) ? this.choice : undefined;
-        return equipmentSlotTooltipRequest(slot, this.gear, candidate?.item, this.affixes, candidate?.affixes);
+        return equipmentSlotTooltipRequest(slot, this.gear, candidate?.item, this.affixes, candidate?.affixes, this.enhances, candidate?.enhance ?? 0);
       });
       this.sockets.set(slot, socket);
       stage.append(socket);
@@ -264,12 +266,14 @@ export class BagPanel {
       this.preview.show(name, appearance, assets, items);
     }
   }
-  setInventory(bag: Bag, gear: Equipment, discarded?: DiscardReceipt, affixes: AffixMap = {}, runes: RunePouch = {}): void {
+  setInventory(bag: Bag, gear: Equipment, discarded?: DiscardReceipt, affixes: AffixMap = {}, runes: RunePouch = {}, enhances: EnhanceMap = {}): void {
     this.closeContextMenu();
     this.bag = bag;
     this.gear = gear;
     this.affixes = affixes;
     this.runes = runes;
+    this.enhances = enhances;
+    this.tooltip.setEquipment(gear, affixes, enhances);
     // 已确认的背包到了，镶嵌或拆卸的等待结束。
     this.runePending = false;
     this.discardDialog.inventory(bag, discarded);
@@ -314,12 +318,12 @@ export class BagPanel {
     this.tab('pack');
     this.render();
   }
-  private selectItem(item: ItemId, index: number, affixes?: readonly Affix[]): void {
+  private selectItem(item: ItemId, index: number, affixes?: readonly Affix[], enhance = 0): void {
     if (this.moveMode) {
       this.selectMoveTarget(index, true);
       return;
     }
-    this.choice = { item, index, ...(affixes?.length ? { affixes } : {}) };
+    this.choice = { item, index, ...(affixes?.length ? { affixes } : {}), ...(enhance ? { enhance } : {}) };
     if (ITEMS[item].slot) this.tab('character');
     this.render();
   }
@@ -345,6 +349,8 @@ export class BagPanel {
       socket.ariaLabel = `${SLOT_NAMES[slot]}，${id ? ITEMS[id].name : '未装备'}`;
       socket.title = id ? '' : socket.ariaLabel;
       socket.replaceChildren(id ? itemIcon(id) : uiIcon(slot), uiText('socket-label', SLOT_NAMES[slot]));
+      const level = this.enhances[slot] ?? 0;
+      if (id && level) socket.append(uiText('enhance-badge', `+${level}`));
     }
     for (const el of this.filters.querySelectorAll('button')) {
       el.ariaPressed = String(!this.slot && el.dataset.filter === this.filter);
@@ -478,9 +484,9 @@ export class BagPanel {
         cells.push(empty);
         continue;
       }
-      const { item, count } = stack;
+      const { item, count, enhance = 0 } = stack;
       const def = ITEMS[item];
-      const cell = button('pack-cell', '', () => this.selectItem(item, index, stack.affixes));
+      const cell = button('pack-cell', '', () => this.selectItem(item, index, stack.affixes, enhance));
       cell.dataset.index = String(index);
       cell.dataset.quality = def.quality;
       const setId = setForItem(item);
@@ -490,13 +496,14 @@ export class BagPanel {
       }
       cell.ariaPressed = String(index === this.choice?.index);
       const setLabel = setId ? `，${EQUIPMENT_SETS[setId].name} ${setCounts(this.gear)[setId]}/5` : '';
-      cell.ariaLabel = `${def.name}，${QUALITY_NAMES[def.quality]}${setLabel}，${count} 件`;
+      cell.ariaLabel = `${enhanceName(def.name, enhance)}，${QUALITY_NAMES[def.quality]}${setLabel}，${count} 件`;
       cell.classList.toggle('move-source', index === this.moveFrom);
       cell.addEventListener('contextmenu', ev => this.openItemMenu(ev, item, index, cell));
-      this.tooltip.bind(cell, () => ({ item, count, ...(stack.affixes?.length ? { affixes: stack.affixes } : {}) }));
+      this.tooltip.bind(cell, () => ({ item, count, ...(stack.affixes?.length ? { affixes: stack.affixes } : {}), ...(enhance ? { enhance } : {}) }));
       this.addDragSource(cell, index, !filtered && this.alive && !this.busy);
       if (!filtered) this.addDropTarget(cell, index);
       cell.append(itemIcon(item));
+      if (enhance) cell.append(uiText('enhance-badge', `+${enhance}`));
       if (setId) cell.append(uiText('set-badge', setId === 'scavenger' ? '拾荒' : `套装 ${EQUIPMENT_SETS[setId].tier}`));
       if (def.stackSize > 1) cell.append(uiText('stack-count', String(count)));
       cells.push(cell);
@@ -525,7 +532,7 @@ export class BagPanel {
     });
     this.openContextMenu(ev, source, actions, id => {
       switch (id) {
-        case 'detail': this.selectItem(item, index, this.bag.slots[index]?.affixes); break;
+        case 'detail': this.selectItem(item, index, this.bag.slots[index]?.affixes, this.bag.slots[index]?.enhance ?? 0); break;
         case 'equip': this.onEquip?.(item, index); break;
         case 'use': this.onUse?.(item, index); break;
         case 'shortcut': this.onShortcut?.(item); break;
@@ -646,8 +653,11 @@ export class BagPanel {
   }
 
   private renderStats(preview: Equipment): void {
-    const before = combatStats(this.gear),
-      after = combatStats(preview);
+    const chosen = this.choice;
+    const slot = chosen ? ITEMS[chosen.item].slot : undefined;
+    const previewEnhance = slot ? { ...this.enhances, [slot]: chosen?.enhance ?? 0 } : this.enhances;
+    const before = combatStats(this.gear, this.affixes, this.enhances),
+      after = combatStats(preview, this.affixes, previewEnhance);
     const cells = [
       ['攻击', after.damage, before.damage, '', 1],
       ['间隔', after.interval / 1000, before.interval / 1000, '秒', -1],
@@ -714,7 +724,7 @@ export class BagPanel {
     const trying = !!choice && canEquipClass(this.classId, id) && !!def.slot && this.gear[def.slot] !== id;
     title.dataset.quality = def.quality;
     title.append(
-      uiText('detail-title', (trying ? '试穿 · ' : '') + def.name),
+        uiText('detail-title', (trying ? '试穿 · ' : '') + enhanceName(def.name, choice?.enhance ?? 0)),
       uiText(
         'detail-note',
         [QUALITY_NAMES[def.quality], def.slot ? SLOT_NAMES[def.slot] : def.usable ? '补给' : '战利品', itemNote(id)].join(' · '),
@@ -740,7 +750,7 @@ export class BagPanel {
           else this.onUse?.(id, choice.index);
         },
       );
-      const canEquip = !!prepareEquipFromBag(this.bag, this.gear, this.affixes, id, choice.index);
+      const canEquip = !!prepareEquipFromBag(this.bag, this.gear, this.affixes, id, choice.index, this.enhances);
       action.disabled = !this.alive || (def.slot ? !trying || !canEquip : def.heal || def.useEffect === 'rations' ? !this.canHeal : !this.canUseOther);
       if (def.slot && !canEquipClass(this.classId, id)) { action.disabled = true; action.textContent = '当前职业不可穿戴'; }
       else if (def.slot && trying && !canEquip) action.textContent = '背包空间不足';

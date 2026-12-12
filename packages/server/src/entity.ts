@@ -166,9 +166,14 @@ export interface Player extends EntityBase {
   equipment: Equipment;
   /** 装备位的随机词条，与 equipment 平行保存。 */
   equipmentAffixes: AffixMap;
+  /** 装备位的铁匠强化等级，与 equipment 平行保存。 */
+  equipmentEnhance: import('@mmo/shared').EnhanceMap;
   publishedEquipment: Equipment;
   /** 已对外发布的词条快照，用来判断是否需要重算战斗属性。 */
   publishedAffixes: AffixMap;
+  publishedEnhance: import('@mmo/shared').EnhanceMap;
+  /** 站定起点；移动、寻路、翻滚、震退和换武器时重置。 */
+  staffStillSince: number;
   stats: ReturnType<typeof combatStats>;
   /** 下一次能喝药水的时间。 */
   nextPotionAt: number;
@@ -244,6 +249,8 @@ export interface Drop {
   count: number;
   /** 装备掉落携带的随机词条。 */
   affixes?: readonly Affix[];
+  /** 装备掉落的铁匠强化等级。 */
+  enhance?: number;
   persistent?: { key: string; ownerId: number; publicAt: number; reserved: boolean; ownerOnly: boolean };
   /** 旧进程升级期间的兼容别名；新代码统一写 persistent。 */
   pvp?: { key: string; ownerId: number; publicAt: number; reserved: boolean; ownerOnly?: boolean };

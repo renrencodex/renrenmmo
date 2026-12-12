@@ -1,15 +1,14 @@
 import { CampEffects } from './campEffects';
-import { chestOpened, forgedItem } from './interactionFeedback';
-import type { ForgeAttempt } from './interactionFeedback';
+import { chestOpened } from './interactionFeedback';
 import type { SoundId } from './synth';
-import { ForgePanel } from './forgePanel';
-import type { ForgePhase } from './forgePanel';
+import { EnhancePanel } from './enhancePanel';
+import type { ForgePhase } from './enhancePanel';
 import * as THREE from 'three';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { CLIENT_INTERACTION_RANGE, INTERACTION_RANGE, CHESTS, ITEMS, RUNE_ERRORS, prepareForge } from '@mmo/shared';
+import { CLIENT_INTERACTION_RANGE, INTERACTION_RANGE, CHESTS, ENHANCE_ERRORS, ITEMS, RUNE_ERRORS, enhanceCost, prepareEnhance } from '@mmo/shared';
 import type {
   Affix,
   Bag,
@@ -17,16 +16,17 @@ import type {
   ClientMsg,
   Faction,
   Equipment,
-  ForgeRecipe,
+  EnhanceMap,
   GameMap,
   InteractionError,
   InteractionState,
+  ItemId,
   RuneErrorReason,
   RunePouch,
   WorldObject,
 } from '@mmo/shared';
 import type { Hud } from './hud';
-import type { RuneOffer } from './forgePanel';
+import type { RuneOffer } from './enhancePanel';
 import type { WorldReflections } from './daylight';
 import { itemIcon } from './ui';
 
@@ -63,7 +63,7 @@ interface Decoration {
 /** 场景交互层只显示权威状态；客户端走到操作点之后仍需要显式确认。 */
 export class InteractionView {
   readonly targets: Target[] = [];
-  private readonly forgePanel: ForgePanel;
+  private readonly forgePanel: EnhancePanel;
   get panel(): HTMLElement { return this.forgePanel.element; }
   get busy(): boolean {
     return this.pending || this.state !== null || this.attempt !== null || this.forgePanel.open || this.returningFromBag;
@@ -82,7 +82,6 @@ export class InteractionView {
   private selected: WorldObject | null = null;
   private arrived = false;
   private bag: Bag = { gold: 0, slots: [] };
-  private level = 1;
   private state: InteractionState | null = null;
   private pending = false;
   private pendingAt = 0;
@@ -102,9 +101,8 @@ export class InteractionView {
   private readonly bulletin = document.createElement('aside');
   private readonly bulletinTimers = new Set<number>();
   private nextFireSound = 0;
-  private attempt: (ForgeAttempt & { object: WorldObject }) | null = null;
+  private attempt: { index: number; item: ItemId; target: number; object: WorldObject } | null = null;
   private forgePhase: ForgePhase = 'idle';
-  private forgeAwaitingInventory = false;
   private forgeEligible = false;
   private returningFromBag = false;
   private pouch: RunePouch = {};
@@ -121,17 +119,17 @@ export class InteractionView {
     private readonly cue: (sound: SoundId, object: WorldObject) => void = () => {},
   ) {
     this.effects = new CampEffects(scene, map.sites?.objects ?? []);
-    this.forgePanel = new ForgePanel(hud.itemTooltip);
+    this.forgePanel = new EnhancePanel(hud.itemTooltip);
     this.forgePanel.onClose = () => this.close();
-    this.forgePanel.onForge = (recipe, index) => this.forge(recipe, index);
+    this.forgePanel.onEnhance = (index, item, target) => this.enhance(index, item, target);
     this.forgePanel.onRollRunes = recipe => this.rollRunes(recipe);
     this.forgePanel.onChooseRune = (offerId, pick) => this.chooseRune(offerId, pick);
-    this.forgePanel.onBag = item => {
+    this.forgePanel.onBag = () => {
       if (!this.forgeEligible || this.attempt) return;
       this.returningFromBag = true;
       this.forgePanel.hide();
       this.hud.setExternalPanel(false);
-      this.hud.openForgeBag(item, () => {
+      this.hud.openForgeBag(undefined, () => {
         if (!this.forgeEligible || this.selected?.kind !== 'forge') return;
         this.showForge();
       });
@@ -461,19 +459,47 @@ export class InteractionView {
     this.forgePanel.activity(this.forgePhase, !!this.state || !this.forgeEligible);
     this.forgePanel.runes(this.pouch, this.offer, this.runePending);
   }
-  private forge(recipe: ForgeRecipe, index: number): void {
+  private enhance(index: number, item: ItemId, target: number): void {
     if (!this.selected || this.selected.kind !== 'forge' || !this.forgeEligible || this.pending || this.attempt || this.state) return;
-    if (prepareForge(this.bag, this.level, recipe.id, index, recipe.input).problem) return;
-    this.attempt = {
-      before: { gold: this.bag.gold, slots: this.bag.slots.map(slot => slot ? { ...slot } : null) },
-      recipe: recipe.id, index, item: recipe.input, object: this.selected,
-    };
-    this.forgeAwaitingInventory = false;
+    const result = prepareEnhance(this.bag, index, item, target, () => .5);
+    if (typeof result === 'string') {
+      this.forgePanel.feedback(ENHANCE_ERRORS[result], false);
+      return;
+    }
+    if (!enhanceCost(item, target)) return;
+    this.attempt = { index, item, target, object: this.selected };
     this.forgePhase = 'confirming';
     this.pending = true;
     this.pendingAt = performance.now();
     this.syncForge();
-    this.send({ t: 'forge', id: this.selected.id, recipe: recipe.id, index, item: recipe.input });
+    this.send({ t: 'enhance', id: this.selected.id, index, item, target });
+  }
+  /** 已确认的强化结果；金币与背包由同一笔事务提交后发布。 */
+  enhanceResult(result: { from: number; to: number; success: boolean; downgraded: boolean }): void {
+    const object = this.attempt?.object ?? (this.selected?.kind === 'forge' ? this.selected : undefined);
+    const item = this.attempt?.item;
+    this.attempt = null;
+    this.forgePhase = 'idle';
+    this.pending = false;
+    const name = item ? ITEMS[item].name : '装备';
+    if (result.success) {
+      if (object) { this.cue('forge', object); this.effects.forge(object); }
+      this.forgePanel.feedback(`强化成功：${name} 提升到 +${result.to}。`, true);
+      if (!this.forgePanel.open) this.notify(`强化成功：${name} +${result.to}`, item);
+    } else if (result.downgraded) {
+      if (object) this.cue('forge', object);
+      this.forgePanel.feedback(`强化失败：${name} 降到 +${result.to}，装备没有破碎。`, false);
+    } else {
+      this.forgePanel.feedback(`强化失败：${name} 保持 +${result.to}，装备没有破碎。`, false);
+    }
+    this.syncForge();
+  }
+  enhanceError(reason: keyof typeof ENHANCE_ERRORS): void {
+    this.attempt = null;
+    this.forgePhase = 'idle';
+    this.pending = false;
+    this.forgePanel.feedback(ENHANCE_ERRORS[reason], false);
+    this.syncForge();
   }
   /** 刻符文：服务器决定扣费与候选，材料落库确认后才把候选发过来。 */
   private rollRunes(recipe: string): void {
@@ -531,31 +557,19 @@ export class InteractionView {
     this.notice.hidden = false;
     this.noticeUntil = performance.now() + 5000;
   }
-  inventory(bag: Bag, lostInPvp = false, equipment: Equipment = {}): boolean {
-    const wasForging = !!this.attempt;
-    const output = this.attempt && forgedItem(this.attempt, bag, lostInPvp);
-    if (output && this.attempt) {
-      this.cue('forge', this.attempt.object);
-      this.effects.forge(this.attempt.object);
-      if (!this.forgePanel.open) this.notify(`打造完成：${ITEMS[output].name}，已放回背包原格`, output);
-      this.forgePanel.feedback(`打造完成：${ITEMS[output].name}，已放回背包原格。`, true);
+  inventory(bag: Bag, lostInPvp = false, equipment: Equipment = {}, enhances: EnhanceMap = {}): boolean {
+    if (lostInPvp && this.attempt) {
       this.attempt = null;
-    } else if (lostInPvp || (this.attempt && this.forgeAwaitingInventory)) {
-      this.attempt = null;
-      this.forgePanel.feedback(lostInPvp ? 'PvP 战败，装备已保留；请核对背包中的金币与补给。' : '背包已更新，请核对装备与材料。', false);
-    }
-    if (wasForging && !this.attempt) {
       this.forgePhase = 'idle';
-      this.forgeAwaitingInventory = false;
       this.pending = false;
+      this.forgePanel.feedback('PvP 战败，装备与强化等级已保留；请核对金币与补给。', false);
     }
     this.bag = bag;
-    this.forgePanel.inventory(bag, equipment);
+    this.forgePanel.inventory(bag, equipment, enhances);
     this.syncForge();
-    return !!output;
+    return false;
   }
   progression(level: number): void {
-    this.level = level;
     this.forgePanel.progression(level);
   }
   receive(state: InteractionState | null): void {
@@ -566,15 +580,12 @@ export class InteractionView {
     this.state = state;
     if (this.attempt) {
       if (state?.phase === 'settling' && state.objectId === this.attempt.object.id) this.forgePhase = 'settling';
-      // 服务端先结束交互，再发布已落库的背包；这段间隙也不能重复提交。
-      if (!state && this.forgePhase === 'settling') this.forgeAwaitingInventory = true;
     } else this.pending = false;
     this.syncForge();
   }
   error(reason: InteractionError): void {
     this.attempt = null;
     this.forgePhase = 'idle';
-    this.forgeAwaitingInventory = false;
     this.pending = false;
     this.hint.textContent = ERRORS[reason];
     this.lastUi = performance.now() + 2500;
@@ -685,7 +696,7 @@ export class InteractionView {
       (o.kind === 'forge' ? faction !== o.faction :
         this.pending || !!this.state || (o.kind === 'chest' && (!chest || chest.phase !== 'ready')));
     this.action.textContent =
-      o.kind === 'forge' ? '查看配方' : o.kind === 'campfire' ? '休息' : '开启（3 秒）';
+      o.kind === 'forge' ? '强化装备' : o.kind === 'campfire' ? '休息' : '开启（3 秒）';
     this.progress.hidden = !working || this.state?.phase !== 'opening';
     if (!this.progress.hidden) this.progress.value = 1 - Math.max(0, this.state!.until - now) / 3000;
     if (performance.now() < this.lastUi) return;

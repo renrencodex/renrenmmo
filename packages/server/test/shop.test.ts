@@ -144,7 +144,7 @@ describe('把东西卖给商人', () => {
 
   it('一次卖掉全部：背包里不再有这种东西', () => {
     const { world, id } = shopper({ sword: 3 });
-    expect(world.sell(id, 'sword', 3)).toBe(true);
+    for (let index = 0; index < 3; index++) expect(world.sell(id, 'sword', 1, index)).toBe(true);
     expect(world.getPlayer(id)?.items).toEqual({ gold: SWORD_SELL * 3 });
     expect(world.stats.sold).toBe(3);
   });
@@ -162,15 +162,28 @@ describe('把东西卖给商人', () => {
     expect(world.sell(id, 'sword', 1)).toBe(false);
     expect(world.getPlayer(id)).toMatchObject({ items: {}, weapon: 'sword' });
     expect(world.unequip(id)).toBe(true);
-    expect(world.sell(id, 'sword', 1)).toBe(true);
+    expect(world.sell(id, 'sword', 1, 0)).toBe(true);
     expect(world.getPlayer(id)).toMatchObject({ items: { gold: SWORD_SELL }, weapon: null });
   });
 
   it('背包里还有一把、手里也有一把时，只卖得掉背包里的那把', () => {
     const { world, id } = shopper({ sword: 1 }, 1.5, 'sword');
     expect(world.sell(id, 'sword', 2)).toBe(false);
-    expect(world.sell(id, 'sword', 1)).toBe(true);
+    expect(world.sell(id, 'sword', 1, 0)).toBe(true);
     expect(world.getPlayer(id)).toMatchObject({ items: { gold: SWORD_SELL }, weapon: 'sword' });
+  });
+
+  it('同名装备按真实格子和强化等级出售，过时的确认不会误卖另一件', () => {
+    const { world, id } = shopper({ sword: 2 });
+    const player = world['players'].get(id)!;
+    player.bag.slots[0]!.enhance = 5;
+    expect(world.sell(id, 'sword', 1)).toBe(false);
+    expect(world.sell(id, 'sword', 2, 0, 5)).toBe(false);
+    expect(world.sell(id, 'sword', 1, 0, 0)).toBe(false);
+    expect(world.sell(id, 'sword', 1, 1, 5)).toBe(false);
+    expect(world.sell(id, 'sword', 1, 0, 5)).toBe(true);
+    expect(player.bag.slots[0]).toBeNull();
+    expect(player.bag.slots[1]).toEqual({ item: 'sword', count: 1 });
   });
 
   it('金币不能卖；金币到上限时别的东西也卖不了', () => {
@@ -184,7 +197,7 @@ describe('把东西卖给商人', () => {
     const { world, id } = shopper({ gold: SWORD_BUY + POTION_BUY });
     expect(world.buy(id, 'sword', 1)).toBe(true);
     expect(world.buy(id, 'potion', 1)).toBe(true);
-    expect(world.sell(id, 'sword', 1)).toBe(true);
+    expect(world.sell(id, 'sword', 1, world.getPlayer(id)!.slots.findIndex(s => s?.item === 'sword'))).toBe(true);
     expect(world.sell(id, 'potion', 1)).toBe(true);
     const gold = world.getPlayer(id)?.items.gold ?? 0;
     expect(gold).toBe(SWORD_SELL + POTION_SELL);

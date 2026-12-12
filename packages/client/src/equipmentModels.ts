@@ -29,6 +29,8 @@ const DRAGON_ART: Partial<Record<ItemId, ItemId>> = {
 
 /** 套装专属染色：仍复用同一套 GLB，只覆盖材质颜色，不新增美术资源。 */
 const ITEM_TINT: Partial<Record<ItemId, [number, number, number]>> = {
+  mage_staff_1: [1, 1, 1], mage_staff_2: [1, 1, 1], mage_staff_3: [1, 1, 1], mage_staff_4: [1, 1, 1],
+  mage_staff_5: [1, 1, 1], mage_staff_6: [1, 1, 1], mage_staff_7: [1, 1, 1],
   scavenger_head: [0.64, 0.76, 1.14],
   scavenger_chest: [1.16, 0.94, 0.64],
   scavenger_hands: [0.64, 0.76, 1.14],
@@ -37,7 +39,12 @@ const ITEM_TINT: Partial<Record<ItemId, [number, number, number]>> = {
 };
 
 /** 同一件战利品的背包照片、握点、衣甲分区与地面造型都来自同一套真实素材。 */
-export function equipmentArt(id: ItemId): ItemId { return id === 'apprentice_pistol' ? 'pistol_1' : DRAGON_ART[id] ?? id; }
+export function equipmentArt(id: ItemId): ItemId {
+  if (id === 'apprentice_pistol') return 'pistol_1';
+  const magePistol = /^mage_pistol_([2-7])$/.exec(id);
+  if (magePistol) return `pistol_${magePistol[1]}` as ItemId;
+  return DRAGON_ART[id] ?? id;
+}
 
 /** NPC 的农夫服仅用于外观，不对应玩家的物品或装备格。 */
 export function npcOutfitRef(model: AvatarModel): WornModelRef {
@@ -103,8 +110,7 @@ export function equipmentTint(id: ItemId): [number, number, number] {
     const tint = catalog.armor[def.material].tints[def.tier >= 2 ? 1 : 0]!;
     return [tint[0]!, tint[1]!, tint[2]!];
   }
-  if (def.weapon) return WEAPON_TINT[Math.min(WEAPON_TINT.length, def.tier) - 1]!;
-  if (def.slot === 'offHand') return def.tier >= 5 ? [0.72, 1.02, 1.16] : def.tier >= 3 ? [1.08, 0.96, 0.70] : def.tier === 2 ? [0.91, 1.02, 1.08] : [1, 1, 1];
+  if (def.weapon) return WEAPON_TINT[Math.min(WEAPON_TINT.length, def.tier) - 1]!;  if (def.slot === 'offHand') return def.tier >= 5 ? [0.72, 1.02, 1.16] : def.tier >= 3 ? [1.08, 0.96, 0.70] : def.tier === 2 ? [0.91, 1.02, 1.08] : [1, 1, 1];
   return [1, 1, 1];
 }
 

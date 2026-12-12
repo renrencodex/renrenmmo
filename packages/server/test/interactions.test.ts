@@ -188,23 +188,26 @@ describe('世界交互', () => {
     const after = join(w, 63, 52).messages.flatMap(m => m.t === 'enter' ? m.entities : []);
     expect(after.find(e => e.id === a.id)).not.toHaveProperty('restAt');
   });
-  it('打造产物原格替换，旧请求、远处请求与材料不足均不扣费', () => {
+  it('强化只作用于背包原格，重复目标、远处请求与非法目标均不扣金币', () => {
     const w = setup(),
       a = join(w, 70, 52, { blade_1: 1, whetstone: 2, gold: 100 });
     const index = w.getPlayer(a.id)!.slots.findIndex((s) => s?.item === 'blade_1');
-    expect(w.forge(a.id, 'forge_test', 'blade_2', index, 'blade_1', 0)).toBe(true);
-    expect(w.getPlayer(a.id)!.slots[index]?.item).toBe('blade_2');
-    expect(w.getPlayer(a.id)!.items.gold ?? 0).toBe(0);
-    expect(w.forge(a.id, 'forge_test', 'blade_2', index, 'blade_1', 1)).toBe(false);
+    expect(w.enhance(a.id, 'forge_test', index, 'blade_1', 1, 6000)).toBe(true);
+    expect(w.getPlayer(a.id)!.slots[index]).toMatchObject({ item: 'blade_1', enhance: 1 });
+    expect(w.getPlayer(a.id)!.items.gold).toBe(97);
+    expect(a.messages).toContainEqual({
+      t: 'enhanceResult', index, item: 'blade_1', from: 0, to: 1, success: true, downgraded: false, gold: 3,
+    });
+    expect(w.enhance(a.id, 'forge_test', index, 'blade_1', 1, 6001)).toBe(false);
     const b = join(w, 90, 52, { blade_1: 1, whetstone: 2, gold: 100 });
-    expect(w.forge(b.id, 'forge_test', 'blade_2', 0, 'blade_1', 0)).toBe(false);
+    expect(w.enhance(b.id, 'forge_test', 0, 'blade_1', 1, 0)).toBe(false);
   });
-  it('交互协议拒绝任意对象类型、越界格子与伪造配方', () => {
+  it('交互协议拒绝任意对象类型、越界格子与非法强化目标', () => {
     for (const m of [
       { t: 'interact', id: 1 },
       { t: 'interact', id: 'x'.repeat(100) },
-      { t: 'forge', id: 'forge_test', recipe: 'blade_99', index: 0, item: 'blade_1' },
-      { t: 'forge', id: 'forge_test', recipe: 'blade_2', index: 40, item: 'blade_1' },
+      { t: 'enhance', id: 'forge_test', index: 0, item: 'blade_1', target: 0 },
+      { t: 'enhance', id: 'forge_test', index: 40, item: 'blade_1', target: 1 },
     ])
       expect(decodeClientMsg(JSON.stringify(m))).toBeNull();
   });

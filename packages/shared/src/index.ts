@@ -4,6 +4,7 @@ export * from './affixes';
 export * from './bag';
 export * from './discard';
 export * from './duel';
+export * from './enhance';
 export * from './appearance';
 export * from './constants';
 export * from './expedition';

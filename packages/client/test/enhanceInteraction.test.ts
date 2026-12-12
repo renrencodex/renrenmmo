@@ -1,0 +1,56 @@
+import { describe, expect, it, vi } from 'vitest';
+import { readBag } from '@mmo/shared';
+import type { Bag, ItemId } from '@mmo/shared';
+import { InteractionView } from '../src/interactionView';
+import { chestOpened } from '../src/interactionFeedback';
+
+function setup() {
+  const bag = readBag({ gold: 100, blade_1: 1 });
+  const object = { id: 'forge_test', kind: 'forge', faction: 'stonewatch', at: { x: 0, z: 0 } };
+  const panel = { open: true, activity: vi.fn(), inventory: vi.fn(), feedback: vi.fn(), runes: vi.fn() };
+  const send = vi.fn(), cue = vi.fn(), forgeFx = vi.fn();
+  const view: InteractionView = Object.create(InteractionView.prototype);
+  Object.assign(view, { selected: object, bag, forgeEligible: true, state: null, attempt: null,
+    forgePhase: 'idle', pending: false, forgePanel: panel, send, cue, effects: { forge: forgeFx },
+    pouch: {}, offer: null, runePending: false, notify: vi.fn() });
+  const enhance = (index = 0, item: ItemId = 'blade_1', target = 1) =>
+    Reflect.apply(Reflect.get(view, 'enhance'), view, [index, item, target]);
+  return { view, bag, panel, send, cue, forgeFx, enhance };
+}
+
+describe('强化请求的客户端确认顺序', () => {
+  it('连点只发一次，普通背包更新不解除等待，确认后才播成功反馈', () => {
+    const { view, bag, panel, send, cue, forgeFx, enhance } = setup();
+    enhance(); enhance();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith({ t: 'enhance', id: 'forge_test', index: 0, item: 'blade_1', target: 1 });
+    expect(cue).not.toHaveBeenCalled();
+    view.inventory({ ...bag, gold: 97, slots: [{ item: 'blade_1', count: 1, enhance: 1 }] } as Bag);
+    enhance();
+    expect(send).toHaveBeenCalledTimes(1);
+    view.enhanceResult({ from: 0, to: 1, success: true, downgraded: false });
+    expect(panel.feedback).toHaveBeenLastCalledWith(expect.stringContaining('强化成功'), true);
+    expect(cue).toHaveBeenCalledTimes(1);
+    expect(forgeFx).toHaveBeenCalledTimes(1);
+  });
+
+  it('拒绝回执解锁请求，旧格子目标不会再次送出', () => {
+    const { view, panel, send, enhance } = setup();
+    enhance();
+    view.enhanceError('busy');
+    expect(panel.feedback).toHaveBeenCalledWith(expect.stringContaining('上一笔'), false);
+    enhance();
+    expect(send).toHaveBeenCalledTimes(2);
+    view.inventory({ gold: 100, slots: [{ item: 'blade_1', count: 1, enhance: 1 }] });
+    view.enhanceError('target');
+    enhance();
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+});
+
+it('宝箱成功特效仍只随新轮次冷却状态播放', () => {
+  const state = { id: 'chest_a', phase: 'cooldown' as const, generation: 2, until: 1000 };
+  expect(chestOpened(undefined, state)).toBe(false);
+  expect(chestOpened(state, state)).toBe(false);
+  expect(chestOpened({ ...state, phase: 'settling', generation: 1 }, state)).toBe(true);
+});

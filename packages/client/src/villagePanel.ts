@@ -1,4 +1,4 @@
-import { ITEMS, MERIT_OFFERS, WAREHOUSE_BASE_SIZE, WAREHOUSE_CATEGORIES, WAREHOUSE_CATEGORY_NAMES, WAREHOUSE_MAX_SIZE, bagCapacity, honorTitle, warehouseCategory, warehouseSlotPrice, warehouseTransfer, exchangeMerit, warehouseUpgradeProblem } from '@mmo/shared';
+import { ITEMS, MERIT_OFFERS, WAREHOUSE_BASE_SIZE, WAREHOUSE_CATEGORIES, WAREHOUSE_CATEGORY_NAMES, WAREHOUSE_MAX_SIZE, bagCapacity, enhanceName, honorTitle, warehouseCategory, warehouseSlotPrice, warehouseTransfer, exchangeMerit, warehouseUpgradeProblem } from '@mmo/shared';
 import type { Bag, ItemId, VillageMessage, WarehouseCategory, WarehouseRequest } from '@mmo/shared';
 import type { Hud } from './hud';
 import { itemIcon, uiIcon, uiText } from './ui';
@@ -21,6 +21,7 @@ interface Selected {
   item: ItemId;
   side: StorageSide;
   index?: number;
+  expectedEnhance?: number;
 }
 interface Dragging extends Selected {
   count: number;
@@ -177,6 +178,7 @@ export class VillagePanel {
     const request: WarehouseRequest = {
       t: 'warehouse', direction: side, item, count: this.amount.valueAsNumber,
       ...(index === undefined ? {} : { index }),
+      ...(item === 'gold' ? {} : { expectedEnhance: this.selected.expectedEnhance }),
     };
     if (warehouseTransfer(this.bag, this.bank, request)) return request;
   }
@@ -225,9 +227,9 @@ export class VillagePanel {
     if (this.waiting) return;
     const stack = this.bagFor(side)?.slots[index];
     if (!stack || stack.item !== item) return;
-    this.selected = { item, side, index };
+    this.selected = { item, side, index, expectedEnhance: stack.enhance ?? 0 };
     this.amount.value = '1';
-    this.status.textContent = `已选择 ${ITEMS[item].name} ×${stack.count}。`;
+    this.status.textContent = `已选择 ${enhanceName(ITEMS[item].name, stack.enhance ?? 0)} ×${stack.count}。`;
     this.render();
   }
   private clearSelection(): void {
@@ -244,7 +246,7 @@ export class VillagePanel {
       return;
     }
     const stack = this.selected.index === undefined ? undefined : from.slots[this.selected.index];
-    if (!stack || stack.item !== this.selected.item ||
+    if (!stack || stack.item !== this.selected.item || (stack.enhance ?? 0) !== this.selected.expectedEnhance ||
       (this.category !== 'all' && warehouseCategory(this.selected.item) !== this.category)) {
       this.clearSelection();
       return;
@@ -285,14 +287,15 @@ export class VillagePanel {
       element.classList.remove('drag-source', 'drag-target');
     }
   }
-  private addDragSource(cell: HTMLButtonElement, side: StorageSide, item: ItemId, index: number, count: number): void {
+  private addDragSource(cell: HTMLButtonElement, side: StorageSide, item: ItemId, index: number, count: number, expectedEnhance: number): void {
     cell.draggable = !this.waiting;
     if (this.waiting) return;
-    cell.addEventListener('dragstart', ev => this.beginDrag(ev, cell, { item, side, index, count }));
+    cell.addEventListener('dragstart', ev => this.beginDrag(ev, cell, { item, side, index, count, expectedEnhance }));
     cell.addEventListener('dragend', () => this.endDrag());
   }
   private transferDragged(drag: Dragging): void {
-    this.selected = { item: drag.item, side: drag.side, ...(drag.index === undefined ? {} : { index: drag.index }) };
+    this.selected = { item: drag.item, side: drag.side,
+      ...(drag.index === undefined ? {} : { index: drag.index, expectedEnhance: drag.expectedEnhance }) };
     this.amount.value = String(drag.count);
     const request = this.request();
     if (!request) {
@@ -338,14 +341,16 @@ export class VillagePanel {
         continue;
       }
       const item = stack.item;
+      const name = enhanceName(ITEMS[item].name, stack.enhance ?? 0);
       const cell = document.createElement('button');
       cell.type = 'button'; cell.className = 'pack-cell';
       cell.dataset.quality = ITEMS[item].quality;
       cell.dataset.index = String(index); cell.dataset.side = side;
-      cell.setAttribute('aria-label', `${index + 1}，${ITEMS[item].name} ×${stack.count}`);
-      cell.title = `${ITEMS[item].name} ×${stack.count}`;
+      cell.setAttribute('aria-label', `${index + 1}，${name} ×${stack.count}`);
+      cell.title = `${name} ×${stack.count}`;
       cell.ariaPressed = String(this.selected?.side === side && this.selected.index === index);
       cell.append(itemIcon(item));
+      if (stack.enhance) cell.append(uiText('enhance-badge', `+${stack.enhance}`));
       if (stack.count > 1) cell.append(uiText('stack-count', String(stack.count)));
       cell.onclick = () => this.selectItem(side, item, index);
       cell.oncontextmenu = ev => {
@@ -356,8 +361,9 @@ export class VillagePanel {
       };
       this.hud.itemTooltip?.bind(cell, () => ({
         item, count: stack.count, ...(stack.affixes?.length ? { affixes: stack.affixes } : {}),
+        ...(stack.enhance ? { enhance: stack.enhance } : {}),
       }));
-      this.addDragSource(cell, side, item, index, stack.count);
+      this.addDragSource(cell, side, item, index, stack.count, stack.enhance ?? 0);
       store.grid.append(cell);
       shown++;
     }

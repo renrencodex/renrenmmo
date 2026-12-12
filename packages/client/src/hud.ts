@@ -8,7 +8,7 @@ import {
   totalXpForLevel, xpForNextLevel,
 } from '@mmo/shared';
 import type {
-  AffixMap, AvatarModel, Bag, CharacterProfile, Equipment, EquipSlot, Faction, FirearmState, GameMap, Inventory, ItemId, MonsterKind, SkillId, SkillState,
+  AffixMap, AvatarModel, Bag, CharacterProfile, EnhanceMap, Equipment, EquipSlot, Faction, FirearmState, GameMap, Inventory, ItemId, MonsterKind, SkillId, SkillState,
   PartyRecruitApplicant, PartyRecruitPost, PartyState,
 } from '@mmo/shared';
 import type { CharacterAssets } from './entities';
@@ -146,7 +146,7 @@ export class Hud {
   onRuneSocket: ((target: RuneTarget, rune: Affix) => void) | null = null;
   onRuneUnsocket: ((target: RuneTarget, rune: Affix) => void) | null = null;
   onBuy: ((item: ItemId, count: number) => void) | null = null;
-  onSell: ((item: ItemId, count: number, index?: number) => void) | null = null;
+  onSell: ((item: ItemId, count: number, index?: number, expectedEnhance?: number) => void) | null = null;
   onToggleSound: (() => void) | null = null;
   onPanelSound: (() => void) | null = null;
   onPanelVisibility: ((open: boolean) => void) | null = null;
@@ -182,6 +182,8 @@ export class Hud {
   private readonly weaponIcon = document.createElement('span');
   private readonly weaponName = uiText('hud-weapon-name', '');
   private readonly weaponPower = uiText('hud-weapon-power', '');
+  private readonly weaponState = uiText('hud-weapon-state', '');
+  private readonly chargePips = document.createElement('span');
   private readonly firearmPanel = document.createElement('div');
   private readonly ammo = uiText('hud-ammo', '');
   private readonly reloadHint = uiText('hud-reload-hint', '');
@@ -210,6 +212,7 @@ export class Hud {
   private goldCount = 0;
   private level = 1;
   private currentWeapon: ItemId | null = null;
+  private currentEnhances: EnhanceMap = {};
   private skillCooldowns: Partial<Record<SkillId, number>> = {};
   private hasIdleWeapon = false;
   private potionReadyAt = 0;
@@ -278,10 +281,13 @@ export class Hud {
     this.weaponIcon.className = 'hud-weapon-icon';
     const weaponInfo = document.createElement('div');
     weaponInfo.className = 'hud-weapon-info';
-    weaponInfo.append(this.weaponName, this.weaponPower);
+    this.chargePips.className = 'hud-charge-pips';
+    this.chargePips.setAttribute('aria-hidden', 'true');
+    for (let i = 0; i < 3; i++) this.chargePips.append(document.createElement('span'));
+    weaponInfo.append(this.weaponName, this.weaponPower, this.weaponState, this.chargePips);
     weapon.append(this.weaponIcon, weaponInfo);
     this.itemTooltip.bind(weapon, () => this.currentWeapon
-      ? { item: this.currentWeapon, equipped: true }
+      ? { item: this.currentWeapon, equipped: true, ...(this.currentEnhances.mainHand ? { enhance: this.currentEnhances.mainHand } : {}) }
       : null);
 
     const actions = document.createElement('div');
@@ -376,13 +382,13 @@ export class Hud {
     this.bag.onUnequip = (slot, item) => this.onUnequip?.(slot, item);
     this.bag.onSocket = (target, rune) => this.onRuneSocket?.(target, rune);
     this.bag.onUnsocket = (target, rune) => this.onRuneUnsocket?.(target, rune);
-    this.bag.onSell = (item, index) => this.onSell?.(item, 1, index);
+    this.bag.onSell = (item, index) => this.shop.requestSale(item, 1, index);
     this.bag.onSwap = (from, to) => this.onSwap?.(from, to);
     this.bag.onDiscard = request => this.onDiscard?.(request) ?? false;
     this.bag.onSort = () => this.onSort?.();
     this.bag.onClose = () => this.closeBag();
     this.shop.onBuy = (item, count) => this.onBuy?.(item, count);
-    this.shop.onSell = (item, count) => this.onSell?.(item, count);
+    this.shop.onSell = (item, count, index, expectedEnhance) => this.onSell?.(item, count, index, expectedEnhance);
     this.shop.onClose = () => this.closeShop();
 
     const panelLayer = document.createElement('div');
@@ -531,7 +537,7 @@ export class Hud {
     const current = Math.max(0, xp - base);
     this.xpFill.style.width = `${needed ? Math.min(100, Math.round(current / needed * 100)) : 100}%`;
     this.xpText.textContent = needed ? `Lv.${level} · ${current}/${needed}` : `Lv.${level} · 满级`;
-    this.weaponPower.textContent = `攻击力 ${levelDamage(attackDamage(this.equipmentWeapon()), level)}`;
+    this.weaponPower.textContent = `攻击力 ${levelDamage(attackDamage(this.equipmentWeapon(), this.currentEnhances.mainHand ?? 0), level)}`;
     this.updateCooldown(performance.now());
   }
 
@@ -611,17 +617,19 @@ export class Hud {
 
   resetDiscard(): void { this.bag.resetDiscard(); }
 
-  setInventory(bag: Bag, gear: Equipment, discarded?: DiscardReceipt, affixes: AffixMap = {}, runes: RunePouch = {}): void {
+  setInventory(bag: Bag, gear: Equipment, discarded?: DiscardReceipt, affixes: AffixMap = {}, runes: RunePouch = {}, enhances: EnhanceMap = {}): void {
     const items = bagTotals(bag), weapon = gear.mainHand ?? null;
     this.currentWeapon = weapon;
+    this.currentEnhances = enhances;
     this.goldCount = items.gold ?? 0;
     this.gold.textContent = String(this.goldCount);
     this.currentItems = items;
     this.weaponIcon.replaceChildren(weapon ? itemIcon(weapon) : uiIcon('fist'));
-    this.weaponName.textContent = weapon ? ITEMS[weapon].name : '空手';
-    this.weaponPower.textContent = `攻击力 ${levelDamage(attackDamage(weapon), this.level)}`;
-    this.itemTooltip.setEquipment(gear, affixes);
-    this.bag.setInventory(bag, gear, discarded, affixes, runes);
+    this.weaponName.textContent = weapon ? `${ITEMS[weapon].name}${enhances.mainHand ? ` +${enhances.mainHand}` : ''}` : '空手';
+    this.weaponPower.textContent = `攻击力 ${levelDamage(attackDamage(weapon, enhances.mainHand ?? 0), this.level)}`;
+    this.setWeaponState(weapon, 0);
+    this.itemTooltip.setEquipment(gear, affixes, enhances);
+    this.bag.setInventory(bag, gear, discarded, affixes, runes, enhances);
     this.shop.setInventory(items, bag.slots);
     // 背包里有武器但还没装备时，给背包槽一个小金色标记。
     this.hasIdleWeapon = weapon === null && ITEM_IDS.some((id) => ITEMS[id].weapon && (items[id] ?? 0) > 0);
@@ -649,10 +657,11 @@ export class Hud {
     this.onPanelSound?.();
   }
 
-  openForgeBag(item: ItemId, onReturn: () => void): void {
+  openForgeBag(item: ItemId | undefined, onReturn: () => void): void {
     this.closePanels();
     this.bag.setForgeReturn(onReturn);
-    this.bag.showForgeEquipment(item);
+    if (item) this.bag.showForgeEquipment(item);
+    else this.bag.show();
     this.syncPanels();
     this.onPanelSound?.();
   }
@@ -771,8 +780,21 @@ export class Hud {
     this.updateCooldown(performance.now());
   }
 
-  setFirearm(state: FirearmState, now: number, _moving: boolean): void {
+  private setWeaponState(weapon: ItemId | null, charge: number, moving = false): void {
+    const def = weapon ? ITEMS[weapon] : undefined;
+    let text = '';
+    if (def?.staffWeapon) text = moving ? '星穹共鸣已中断' : `星穹共鸣 · 站定 ${(def.staffWeapon.stillMs / 1000).toFixed(1)} 秒`;
+    else if (def?.mageWeapon) text = `星火 ${Math.min(3, charge)} / 3${charge >= 3 ? ' · 下一发法术过载' : ''}`;
+    if (this.weaponState.textContent !== text) this.weaponState.textContent = text;
+    this.weaponState.hidden = !text;
+    this.chargePips.hidden = !def?.mageWeapon;
+    if (def?.mageWeapon) for (let index = 0; index < 3; index++)
+      this.chargePips.children[index]?.classList.toggle('active', index < charge);
+  }
+
+  setFirearm(state: FirearmState, now: number, moving: boolean): void {
     const pistol = this.currentWeapon !== null && ITEMS[this.currentWeapon].weapon?.kind === 'pistol';
+    this.setWeaponState(this.currentWeapon, state.charge ?? 0, moving);
     this.firearmPanel.hidden = !pistol;
     if (!pistol) return;
     const weapon = ITEMS[this.currentWeapon!].weapon!;

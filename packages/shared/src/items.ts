@@ -1,7 +1,8 @@
 import type { CharacterClass } from './classes';
 import { ATTACK_RANGE, CLIENT_ATTACK_RANGE, CLIENT_HOLD_RANGE, CLIENT_PISTOL_HOLD_RANGE, CLIENT_PISTOL_RANGE,
-  EQUIPMENT_DROP_TIERS, PISTOL_MAGAZINE_SIZE, PISTOL_RANGE, PISTOL_RELOAD_MS,
-  PLAYER_ATTACK_DAMAGE, PLAYER_ATTACK_INTERVAL_MS, POTION_HEAL, REGEN_PER_SECOND } from './constants';
+  CLIENT_STAFF_HOLD_RANGE, CLIENT_STAFF_RANGE, EQUIPMENT_DROP_TIERS, PISTOL_MAGAZINE_SIZE, PISTOL_RANGE, PISTOL_RELOAD_MS,
+  PLAYER_ATTACK_DAMAGE, PLAYER_ATTACK_INTERVAL_MS, POTION_HEAL, REGEN_PER_SECOND, SET_SPELL_POWER_CAP, STAFF_RANGE,
+  STAFF_STILL_MS } from './constants';
 import { AFFIX_CAPS, BASE_CRIT_DAMAGE, BASE_CRIT_RATE, affixValue, readAffixList } from './affixes';
 import type { Affix } from './affixes';
 import { EQUIPMENT_SETS, MAGE_TIER_SET_IDS, SET_PIECE_SLOTS, WARRIOR_TIER_SET_IDS, setStatBonuses } from './sets';
@@ -23,7 +24,7 @@ export const ARMOR_SLOTS = ['head', 'chest', 'hands', 'legs', 'feet'] as const;
 export type ArmorSlot = (typeof ARMOR_SLOTS)[number];
 export type ArmorMaterial = 'cloth' | 'leather' | 'plate';
 export type MeleeWeaponKind = 'blade' | 'axe' | 'hammer';
-export type WeaponKind = MeleeWeaponKind | 'pistol';
+export type WeaponKind = MeleeWeaponKind | 'pistol' | 'staff';
 export type Quality = 'common' | 'fine' | 'rare' | 'legendary';
 export const QUALITY_NAMES = { common: '普通', fine: '精良', rare: '稀有', legendary: '传奇' } as const;
 export const DRAGON_LEGENDARIES = ['dragon_blade', 'dragon_axe', 'dragon_hammer', 'dragon_pistol', 'dragon_shield', 'dragon_plate'] as const;
@@ -33,6 +34,8 @@ export type SetItemId = `${SetId}_${ArmorSlot}`;
 export type ItemId =
   | DragonLegendary
   | 'apprentice_pistol' | 'mana_potion' | 'greater_mana_potion'
+  | `mage_pistol_${2 | 3 | 4 | 5 | 6 | 7}`
+  | `mage_staff_${1 | 2 | 3 | 4 | 5 | 6 | 7}`
   | SetItemId
   | 'gold'
   | 'potion'
@@ -77,17 +80,45 @@ export type ItemId =
 /** PvP 战败时可能损失的普通补给；钥匙、材料和高级药剂不在其中。 */
 export const PVP_LOSS_SUPPLIES = ['potion', 'bandage', 'rations', 'carrot', 'battle_sigil', 'mana_potion'] as const satisfies readonly ItemId[];
 
+/** 法师魔铳的静态法伤、回蓝和过载参数；普通手枪没有这个字段。 */
+export interface MageWeaponSpec {
+  readonly spellPower: number;
+  readonly manaRegen: number;
+  readonly shieldSpellPower?: number;
+  readonly overcharge: {
+    readonly shots: number;
+    readonly damage: number;
+    readonly mana: number;
+    readonly frostMs?: number;
+    readonly critRate?: number;
+    readonly burstRadius?: number;
+    readonly lowHpDouble?: boolean;
+    readonly killMana?: number;
+  };
+}
+
+/** 法杖的静态法伤、回蓝、站定共鸣与法术射程加成。 */
+export interface StaffWeaponSpec {
+  readonly spellPower: number;
+  readonly manaRegen: number;
+  readonly stillSpellPower: number;
+  readonly stillMs: number;
+  readonly spellRange: number;
+}
+
 export interface ItemDef {
   readonly id: ItemId;
   readonly name: string;
   readonly quality: Quality;
   readonly tier: number;
-  /** 只限制铁匠打造，拾取与穿戴不检查此等级。 */
+  /** 旧打造等级；打造删除后只用于图鉴展示与历史说明。 */
   readonly craftLevel?: number;
   readonly stackSize: number;
   readonly maxCount: number;
   readonly usable: boolean;
   readonly slot?: EquipSlot;
+  /** 职业硬绑定；省略表示不限职业。 */
+  readonly classOnly?: CharacterClass;
   /** 套装归属；由 shared/sets.ts 的 EQUIPMENT_SETS 派生。 */
   readonly set?: SetId;
   /** 套装件最多保留一条随机词条。 */
@@ -96,6 +127,8 @@ export interface ItemDef {
   readonly weapon?: { readonly kind: WeaponKind; readonly damage: number; readonly interval: number;
     readonly range?: number; readonly magazineSize?: number; readonly reloadMs?: number;
     readonly brokenMonsterBonus?: number };
+  readonly mageWeapon?: MageWeaponSpec;
+  readonly staffWeapon?: StaffWeaponSpec;
   readonly armor?: number;
   readonly regen?: number;
   readonly heal?: number;
@@ -136,9 +169,59 @@ function defineItems(): Record<ItemId, ItemDef> {
     buyPrice: 100,
     sellPrice: 25,
   });
-  add('apprentice_pistol', '练习手枪', { slot: 'mainHand', discardable: false,
-    weapon: { kind: 'pistol', damage: 0, interval: 800, range: PISTOL_RANGE, magazineSize: PISTOL_MAGAZINE_SIZE, reloadMs: PISTOL_RELOAD_MS },
-    description: '导师授予的魔铳入门武器，仅法师可装备，不能出售、丢弃或打造。' });
+  add('apprentice_pistol', '初星魔铳', { slot: 'mainHand', classOnly: 'mage', discardable: false, tier: 1,
+    weapon: { kind: 'pistol', damage: 4, interval: 750, range: PISTOL_RANGE, magazineSize: PISTOL_MAGAZINE_SIZE, reloadMs: 1800 },
+    mageWeapon: { spellPower: .02, manaRegen: .5,
+      overcharge: { shots: 3, damage: .08, mana: 2 } },
+    description: '导师授予的初星魔铳，仅法师可装备。普通射击积攒星火，满 3 层后强化下一发伤害法术。不能出售或丢弃。' });
+  const magePistols = [
+    { name: '霜语魔铳', level: 5, damage: 8, reloadMs: 1750, quality: 'fine' as Quality,
+      spellPower: .03, manaRegen: .5, overcharge: { shots: 3, damage: .10, mana: 3, frostMs: 500 } },
+    { name: '流萤魔铳', level: 10, damage: 11, reloadMs: 1700, quality: 'fine' as Quality,
+      spellPower: .04, manaRegen: 1, overcharge: { shots: 3, damage: .12, mana: 4, critRate: .05 } },
+    { name: '裂界魔铳', level: 15, damage: 14, reloadMs: 1650, quality: 'rare' as Quality,
+      spellPower: .05, manaRegen: 1, overcharge: { shots: 3, damage: .14, mana: 5, burstRadius: .25 } },
+    { name: '月幕魔铳', level: 20, damage: 17, reloadMs: 1600, quality: 'rare' as Quality,
+      spellPower: .06, manaRegen: 1.5, shieldSpellPower: .04, overcharge: { shots: 3, damage: .16, mana: 6 } },
+    { name: '曜龙魔铳', level: 25, damage: 20, reloadMs: 1500, quality: 'rare' as Quality,
+      spellPower: .07, manaRegen: 1.5, overcharge: { shots: 3, damage: .18, mana: 8, lowHpDouble: true } },
+    { name: '终焰魔铳', level: 30, damage: 24, reloadMs: 1400, quality: 'rare' as Quality,
+      spellPower: .09, manaRegen: 2, overcharge: { shots: 3, damage: .22, mana: 10, critRate: .10, killMana: 5 } },
+  ] as const;
+  magePistols.forEach((spec, i) => add(`mage_pistol_${(i + 2) as 2 | 3 | 4 | 5 | 6 | 7}`, spec.name, {
+    tier: i + 2, craftLevel: spec.level, quality: spec.quality, slot: 'mainHand', classOnly: 'mage',
+    sellPrice: [30, 50, 80, 110, 150, 200][i], discardable: true,
+    weapon: { kind: 'pistol', damage: spec.damage, interval: spec.level >= 25 ? 700 : 750, range: PISTOL_RANGE,
+      magazineSize: PISTOL_MAGAZINE_SIZE, reloadMs: spec.reloadMs },
+    mageWeapon: { spellPower: spec.spellPower, manaRegen: spec.manaRegen,
+      ...('shieldSpellPower' in spec ? { shieldSpellPower: spec.shieldSpellPower } : {}),
+      overcharge: spec.overcharge },
+    description: '法师七阶魔铳之一。普通射击命中积攒星火，满 3 层后强化下一发伤害法术；不能同时装备盾牌。',
+  }));
+  const staffs = [
+    { name: '初星法杖', level: 1, damage: 8, interval: 1250, quality: 'common' as Quality, spellPower: .04, manaRegen: .5,
+      stillSpellPower: .03, spellRange: 1, sellPrice: 15 },
+    { name: '霜语法杖', level: 5, damage: 12, interval: 1200, quality: 'fine' as Quality, spellPower: .06, manaRegen: .75,
+      stillSpellPower: .04, spellRange: 1, sellPrice: 30 },
+    { name: '流萤法杖', level: 10, damage: 16, interval: 1150, quality: 'fine' as Quality, spellPower: .08, manaRegen: 1,
+      stillSpellPower: .05, spellRange: 1, sellPrice: 50 },
+    { name: '裂界法杖', level: 15, damage: 20, interval: 1150, quality: 'rare' as Quality, spellPower: .10, manaRegen: 1.25,
+      stillSpellPower: .06, spellRange: 2, sellPrice: 80 },
+    { name: '月幕法杖', level: 20, damage: 24, interval: 1100, quality: 'rare' as Quality, spellPower: .12, manaRegen: 1.5,
+      stillSpellPower: .07, spellRange: 2, sellPrice: 110 },
+    { name: '曜龙法杖', level: 25, damage: 28, interval: 1100, quality: 'rare' as Quality, spellPower: .15, manaRegen: 2,
+      stillSpellPower: .08, spellRange: 2, sellPrice: 150 },
+    { name: '星穹法杖', level: 30, damage: 30, interval: 1050, quality: 'rare' as Quality, spellPower: .18, manaRegen: 2.5,
+      stillSpellPower: .10, spellRange: 2, sellPrice: 200 },
+  ] as const;
+  staffs.forEach((spec, i) => add(`mage_staff_${(i + 1) as 1 | 2 | 3 | 4 | 5 | 6 | 7}`, spec.name, {
+    tier: i + 1, craftLevel: spec.level, quality: spec.quality, slot: 'mainHand', classOnly: 'mage',
+    sellPrice: spec.sellPrice, discardable: true,
+    weapon: { kind: 'staff', damage: spec.damage, interval: spec.interval, range: STAFF_RANGE },
+    staffWeapon: { spellPower: spec.spellPower, manaRegen: spec.manaRegen,
+      stillSpellPower: spec.stillSpellPower, stillMs: STAFF_STILL_MS, spellRange: spec.spellRange },
+    description: '法师双手法杖。普通攻击发射 12 米星辉弹，无需换弹；站定 1.5 秒获得星穹共鸣，提高法术伤害与射程。',
+  }));
   add('mana_potion', '法力药水', { manaRestore: 40, buyPrice: 20, sellPrice: 6, description: '恢复 40 点法力，仅法师可用；与生命补给共用 5 秒冷却。' });
   add('greater_mana_potion', '强效法力药水', { quality: 'fine', manaRestore: 80, buyPrice: 45, sellPrice: 14, description: '恢复 80 点法力，仅法师可用；与生命补给共用 5 秒冷却。' });
   add('pistol_1', '工坊手枪', {
@@ -449,6 +532,14 @@ export type Inventory = Partial<Record<ItemId, number>>;
 export type Equipment = Partial<Record<EquipSlot, ItemId>>;
 /** 装备位词条与装备位平行保存：Equipment 仍是物品 ID 映射，词条单独一份。 */
 export type AffixMap = Partial<Record<EquipSlot, readonly Affix[]>>;
+/** 已穿戴装备的强化等级，和 Equipment/AffixMap 分槽平行保存。 */
+export type EnhanceMap = Partial<Record<EquipSlot, number>>;
+
+export function sanitizeEnhance(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
+  const level = Math.trunc(value);
+  return level <= 0 ? 0 : Math.min(10, level);
+}
 
 /** 品质决定词条档位上限：普通 1 档、精良 2 档、稀有与传奇 3 档。 */
 export function affixMaxTier(item: ItemId): 1 | 2 | 3 {
@@ -477,10 +568,14 @@ export function equipmentWithItem(gear: Equipment, item: ItemId): Equipment {
   const result = { ...gear };
   const slot = ITEMS[item].slot;
   if (!slot) return result;
-  if (ITEMS[item].weapon?.kind === 'pistol') delete result.offHand;
-  if (slot === 'offHand' && result.mainHand && ITEMS[result.mainHand].weapon?.kind === 'pistol') delete result.mainHand;
+  const twoHanded = isTwoHanded(ITEMS[item]);
+  if (twoHanded) delete result.offHand;
+  if (slot === 'offHand' && result.mainHand && isTwoHanded(ITEMS[result.mainHand]!)) delete result.mainHand;
   result[slot] = item;
   return result;
+}
+function isTwoHanded(def: ItemDef): boolean {
+  return def.weapon?.kind === 'pistol' || def.weapon?.kind === 'staff';
 }
 
 /** 词条跟随装备位搬运：换上的格子词条进装备位，被互斥替下的装备位词条清掉。 */
@@ -499,9 +594,25 @@ export function equipmentAffixesWithItem(gear: Equipment, affixes: AffixMap, ite
 export function isPistol(gear: Equipment): boolean {
   return !!gear.mainHand && ITEMS[gear.mainHand].weapon?.kind === 'pistol';
 }
+export function isStaff(gear: Equipment): boolean {
+  return !!gear.mainHand && ITEMS[gear.mainHand].weapon?.kind === 'staff';
+}
+/** 法师能施法的焦点：普通手枪、魔铳与法杖；奥术护盾不需要焦点。 */
+export function isMageFocus(gear: Equipment): boolean {
+  return isPistol(gear) || isStaff(gear);
+}
+export function mageWeaponSpec(gear: Equipment): MageWeaponSpec | null {
+  const item = gear.mainHand;
+  return item ? ITEMS[item].mageWeapon ?? null : null;
+}
+export function staffSpec(gear: Equipment): StaffWeaponSpec | null {
+  const item = gear.mainHand;
+  return item ? ITEMS[item].staffWeapon ?? null : null;
+}
 
 /** 客户端必须提前停步；距离回差避免目标轻微移动时不断追停。 */
 export function attackProfile(gear: Equipment) {
+  if (isStaff(gear)) return { range: STAFF_RANGE, stopRange: CLIENT_STAFF_RANGE, holdRange: CLIENT_STAFF_HOLD_RANGE };
   return isPistol(gear)
     ? { range: PISTOL_RANGE, stopRange: CLIENT_PISTOL_RANGE, holdRange: CLIENT_PISTOL_HOLD_RANGE }
     : { range: ATTACK_RANGE, stopRange: CLIENT_ATTACK_RANGE, holdRange: CLIENT_HOLD_RANGE };
@@ -534,10 +645,12 @@ export function readEquipment(value: unknown, oldWeapon?: unknown): Equipment {
   }
   return gear;
 }
-export function attackDamage(weapon: ItemId | null): number {
-  return PLAYER_ATTACK_DAMAGE + (weapon ? (ITEMS[weapon].weapon?.damage ?? 0) : 0);
+export function attackDamage(weapon: ItemId | null, enhance = 0): number {
+  const base = weapon ? (ITEMS[weapon].weapon?.damage ?? 0) : 0;
+  const weaponDamage = Math.round(base * (1 + .03 * sanitizeEnhance(enhance)));
+  return PLAYER_ATTACK_DAMAGE + weaponDamage;
 }
-export function combatStats(gear: Equipment, affixes: AffixMap = {}) {
+export function combatStats(gear: Equipment, affixes: AffixMap = {}, enhance: EnhanceMap = {}) {
   const weapon = gear.mainHand ?? null;
   let armor = 0;
   let regen = REGEN_PER_SECOND;
@@ -546,11 +659,23 @@ export function combatStats(gear: Equipment, affixes: AffixMap = {}) {
   let lifesteal = 0;
   let thorns = 0;
   const setStats = setStatBonuses(gear);
+  const mage = { ...setStats.mage };
   for (const slot of EQUIP_SLOTS) {
     const id = gear[slot];
     if (!id) continue;
-    armor += ITEMS[id].armor ?? 0;
+    const level = sanitizeEnhance(enhance[slot]);
+    armor += (ITEMS[id].armor ?? 0) * (1 + .02 * level);
     regen += ITEMS[id].regen ?? 0;
+    const mageWeapon = ITEMS[id].mageWeapon;
+    const staffWeapon = ITEMS[id].staffWeapon;
+    if (mageWeapon) {
+      mage.spellPower += mageWeapon.spellPower + .01 * level;
+      mage.manaRegen += mageWeapon.manaRegen;
+    }
+    if (staffWeapon) {
+      mage.spellPower += staffWeapon.spellPower + .01 * level;
+      mage.manaRegen += staffWeapon.manaRegen;
+    }
     for (const affix of affixes[slot] ?? []) {
       const value = affixValue(affix);
       if (affix.kind === 'critRate') critRate += value;
@@ -565,8 +690,9 @@ export function combatStats(gear: Equipment, affixes: AffixMap = {}) {
   critRate += setStats.critRate;
   lifesteal += setStats.lifesteal;
   thorns *= setStats.thornsMultiplier;
+  mage.spellPower = Math.min(SET_SPELL_POWER_CAP, mage.spellPower);
   return {
-    damage: attackDamage(weapon),
+    damage: attackDamage(weapon, weapon ? enhance.mainHand ?? 0 : 0),
     interval: (weapon && ITEMS[weapon].weapon?.interval) || PLAYER_ATTACK_INTERVAL_MS,
     armor,
     regen,
@@ -574,7 +700,7 @@ export function combatStats(gear: Equipment, affixes: AffixMap = {}) {
     critDamage: Math.min(AFFIX_CAPS.critDamage, critDamage),
     lifesteal: Math.min(AFFIX_CAPS.lifesteal, lifesteal),
     thorns: Math.min(AFFIX_CAPS.thorns, thorns),
-    mage: setStats.mage,
+    mage,
   };
 }
 export function armoredDamage(raw: number, armor: number): number {
@@ -589,6 +715,34 @@ export function carriedItems(items: Inventory, gear: Equipment): Inventory {
 /** 拾取与交易不限制职业；所有穿戴和试穿入口共用此判定。 */
 export function canEquipClass(classId: CharacterClass, item: ItemId): boolean {
   const def = ITEMS[item];
-  if (!def.slot || (item === 'apprentice_pistol' && classId !== 'mage')) return false;
-  return classId !== 'mage' || def.weapon?.kind === 'pistol' || def.material === 'cloth';
+  if (!def.slot) return false;
+  if (def.classOnly) return def.classOnly === classId;
+  return classId !== 'mage' || def.weapon?.kind === 'pistol' || def.weapon?.kind === 'staff' || def.material === 'cloth';
+}
+
+// ---- 法师武器掉落 ----
+/** 以怪物等级决定阶位：1–4 Ⅰ、5–9 Ⅱ……30 以上 Ⅶ。 */
+export function mageWeaponTierForLevel(level: number): number {
+  return Math.max(1, Math.min(7, Math.floor(Math.max(1, level) / 5) + 1 || 1));
+}
+export const MAGE_WEAPON_DROP_CHANCES = [.01, .008, .006, .004, .0025, .0015, .0008] as const;
+export const ELITE_MAGE_WEAPON_DROP_MULTIPLIER = 5;
+export const ANCIENT_DRAGON_MAGE_WEAPON_CHANCE = .02;
+
+/**
+ * 一次法师武器掉落判定。Ⅰ 阶只出法杖；Ⅱ–Ⅶ 同阶五五开。
+ * 只由“击杀贡献里有在线法师”路径调用，和普通掉落随机序列彼此独立。
+ */
+export function rollMageWeaponDrop(level: number, random: () => number = Math.random,
+  elite = false, dragon = false): ItemId | null {
+  if (dragon) {
+    return random() < ANCIENT_DRAGON_MAGE_WEAPON_CHANCE ? 'mage_staff_7' : null;
+  }
+  const tier = mageWeaponTierForLevel(level);
+  const chance = MAGE_WEAPON_DROP_CHANCES[tier - 1]! * (elite ? ELITE_MAGE_WEAPON_DROP_MULTIPLIER : 1);
+  if (random() >= chance) return null;
+  if (tier === 1) return 'mage_staff_1';
+  return random() < .5
+    ? (`mage_pistol_${tier}` as ItemId)
+    : (`mage_staff_${tier}` as ItemId);
 }

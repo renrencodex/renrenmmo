@@ -5,12 +5,11 @@ import {
   CHEST_EXCLUSIVE_MS,
   CHEST_LOOT_LIFETIME_MS,
   INTERACTION_RANGE,
+  PVP_DISCONNECT_MS,
   REGEN_DELAY_MS,
   chestRewards,
   bagTotals,
   takeFromBag,
-  prepareForge,
-  addRune,
   payRuneRoll,
   rollRuneCandidates,
   runeRollProblem,
@@ -21,7 +20,7 @@ import type {
   InteractionState,
   InteractionError,
   WorldObject,
-  ItemId,
+  EnhanceProblem,
   ServerMsg,
 } from '@mmo/shared';
 import type { Player } from './entity';
@@ -178,30 +177,20 @@ export class WorldInteractions {
     return true;
   }
 
-  forge(p: Player, id: string, recipe: string, index: number, item: ItemId, now: number): boolean {
+  /** 强化只需要站在铁匠旁；打造已删除。返回 null 表示可以开始。 */
+  forgeProblem(p: Player, id: string, now: number): EnhanceProblem | null {
     const object = this.objects.get(id);
-    if (!object || object.kind !== 'forge') return this.error(p, 'invalid');
+    if (!object || object.kind !== 'forge' || object.faction !== p.faction) return 'invalid';
+    if (now - p.lastCombatAt < REGEN_DELAY_MS || now - p.lastPvpAt < PVP_DISCONNECT_MS) return 'combat';
+    if (p.motion || p.mageCast || p.firearm.reloadUntil !== null || p.queued || p.pathJobSeq !== null) return 'busy';
     const problem = this.valid(p, object);
-    if (problem) return this.error(p, problem);
-    if (object.faction !== p.faction) return this.error(p, 'faction');
-    if (this.actions.has(p.id)) return this.error(p, 'busy');
-    const result = prepareForge(p.bag, p.level, recipe, index, item);
-    if (result.problem) return this.error(p, result.problem);
-    p.bag = result.bag!;
-    // 新装备带不走的符文回到符文袋，不能凭空消失。
-    for (const rune of result.returnedRunes!) {
-      const pouch = addRune(p.runes, rune);
-      if (pouch) p.runes = pouch;
-    }
-    const state: InteractionState = { objectId: id, phase: 'settling', until: 0 };
-    this.actions.set(p.id, { p, object, state, nextHeal: 0 });
-    p.conn.send({ t: 'interaction', state });
-    this.host.transfer(p, { kind: 'inventory' }, now, () => {
-      this.actions.delete(p.id);
-      p.conn.send({ t: 'interaction', state: null });
-    });
-    return true;
+    if (problem === 'distance') return 'range';
+    if (problem === 'dead' || problem === 'busy') return 'combat';
+    if (problem) return 'invalid';
+    if (this.actions.has(p.id)) return 'busy';
+    return null;
   }
+
   tick(now: number): void {
     for (const chest of this.chests.values())
       if (chest.phase === 'cooldown' && now >= chest.until) {

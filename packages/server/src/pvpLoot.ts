@@ -1,7 +1,7 @@
 import { storedChange } from './relicStore';
 import type { RelicChange } from './relicStore';
 import type { VillageAssets } from '@mmo/shared';
-import { isItemId, readAffixMap, readAffixes, readBag, readEquipment, readRunePouch, sanitizeXp } from '@mmo/shared';
+import { isItemId, readAffixMap, readAffixes, readBag, readEnhanceMap, readEquipment, readRunePouch, sanitizeEnhance, sanitizeXp } from '@mmo/shared';
 import type { Affix, ChestState, ItemId } from '@mmo/shared';
 import type { CharacterState, Queryable } from './characters';
 import { DragonConflictError } from './dragonStore';
@@ -14,6 +14,8 @@ export interface LootStack {
   z: number;
   /** 装备掉落携带的随机词条。 */
   affixes?: readonly Affix[];
+  /** 装备掉落的铁匠强化等级。 */
+  enhance?: number;
   /** 省略时使用普通 PvP 掉落窗口；首领私有奖励用更长的存活时间。 */
   exclusiveMs?: number;
   lifetimeMs?: number;
@@ -75,7 +77,7 @@ export async function writeLootTransfer(
   const stacks = 'stacks' in transfer
     ? transfer.stacks.map((stack, index) => ({
         ...stack, id: lootKey(id, stack.item, index), owner_id: stack.ownerId,
-        affixes: stack.affixes ?? null,
+        affixes: stack.affixes ?? null, enhance: stack.enhance ?? 0,
         exclusive_ms: stack.exclusiveMs, lifetime_ms: stack.lifetimeMs,
         party: stack.party ?? null,
       }))
@@ -103,7 +105,7 @@ export async function writeLootTransfer(
      ), saved AS (
        UPDATE characters SET x = $3, z = $4, hp = $5, items = $6::jsonb, weapon = $7,
          expedition = $12::jsonb, bag_slots = $13::jsonb, equipment = $14::jsonb,
-         equipment_affixes = $28::jsonb, mana = $29, runes = $30::jsonb,
+         equipment_affixes = $28::jsonb, equipment_enhance = $32::jsonb, mana = $29, runes = $30::jsonb,
          xp = $15, quests = $16::jsonb, updated_at = now(),
          warehouse_slots = COALESCE($24::jsonb, warehouse_slots), warehouse_gold = COALESCE($25::int, warehouse_gold),
          warehouse_size = COALESCE($31::int, warehouse_size),
@@ -111,12 +113,12 @@ export async function writeLootTransfer(
        WHERE id = $2 AND EXISTS (SELECT 1 FROM applied)
        RETURNING id
      ), created AS (
-       INSERT INTO pvp_drops (id, owner_id, item, count, x, z, affixes, settled_at, public_at, expires_at, party)
-       SELECT d.id, d.owner_id, d.item, d.count, d.x, d.z, d.affixes, applied.settled_at,
+       INSERT INTO pvp_drops (id, owner_id, item, count, x, z, affixes, enhance, settled_at, public_at, expires_at, party)
+       SELECT d.id, d.owner_id, d.item, d.count, d.x, d.z, d.affixes, d.enhance, applied.settled_at,
          applied.settled_at + make_interval(secs => COALESCE(d.exclusive_ms, 30000) / 1000.0),
          applied.settled_at + make_interval(secs => COALESCE(d.lifetime_ms, 60000) / 1000.0),
          d.party
-       FROM jsonb_to_recordset($11::jsonb) AS d(id text, owner_id int, item text, count int, x real, z real, affixes jsonb, exclusive_ms float8, lifetime_ms float8, party jsonb)
+       FROM jsonb_to_recordset($11::jsonb) AS d(id text, owner_id int, item text, count int, x real, z real, affixes jsonb, enhance int, exclusive_ms float8, lifetime_ms float8, party jsonb)
        CROSS JOIN applied CROSS JOIN saved
      ), chest_saved AS (
        UPDATE world_chests SET generation = generation + 1,
@@ -144,6 +146,7 @@ export async function writeLootTransfer(
       JSON.stringify(readAffixMap(state.equipmentAffixes, readEquipment(state.equipment, state.weapon))), state.mana ?? 0,
       JSON.stringify(readRunePouch(state.runes)),
       assets?.bank.capacity ?? null,
+      JSON.stringify(readEnhanceMap(state.equipmentEnhance, readEquipment(state.equipment, state.weapon))),
     ],
   );
   const settledAt = result.rows[0]?.settled_at;
@@ -170,7 +173,7 @@ export async function writeLootTransfer(
 
 export async function loadLootStacks(db: Queryable, now: number): Promise<SavedLootStack[]> {
   const result = await db.query(
-    `SELECT id, owner_id, item, count, x, z, affixes, party,
+    `SELECT id, owner_id, item, count, x, z, affixes, enhance, party,
        extract(epoch FROM settled_at)::float8 * 1000 AS settled_at,
        extract(epoch FROM public_at)::float8 * 1000 AS public_at,
        extract(epoch FROM expires_at)::float8 * 1000 AS expires_at
@@ -179,14 +182,16 @@ export async function loadLootStacks(db: Queryable, now: number): Promise<SavedL
     [now],
   );
   const stacks: SavedLootStack[] = [];
-  for (const { id, owner_id, item, count, x, z, affixes, party: stored, settled_at, public_at, expires_at } of result.rows) {
+  for (const { id, owner_id, item, count, x, z, affixes, enhance, party: stored, settled_at, public_at, expires_at } of result.rows) {
     if (isItemId(item) && typeof id === 'string' && typeof owner_id === 'number' &&
       typeof count === 'number' && typeof x === 'number' && typeof z === 'number' && typeof settled_at === 'number' &&
       typeof public_at === 'number' && typeof expires_at === 'number') {
       const rolled = readAffixes(affixes, item);
+      const level = sanitizeEnhance(enhance);
       const party = readLootParty(stored);
       stacks.push({ key: id, ownerId: owner_id, item, count, x, z,
         ...(rolled.length ? { affixes: rolled } : {}),
+        ...(level ? { enhance: level } : {}),
         settledAt: settled_at, publicAt: public_at, expiresAt: expires_at,
         ...(party ? { partyEligibleIds: [...party.eligibleIds], partyPublicAt: settled_at + party.publicMs,
           ...(party.reserved ? { reservedFor: {

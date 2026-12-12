@@ -1,6 +1,6 @@
 import { isItemId, readAffixes } from '@mmo/shared';
 import type { Queryable } from './characters';
-import { dragonDropKey } from './dragonChallenge';
+import { dragonDropKey, dragonMageDropKey } from './dragonChallenge';
 import type { DragonBattle, DragonCycle, DragonReward } from './dragonChallenge';
 
 /** 世界已由其他写入者推进时，不能把依赖本地抽奖结果的角色快照写回去。 */
@@ -44,6 +44,8 @@ export async function loadDragonRewards(db: Queryable): Promise<DragonReward[]> 
 export async function writeDragonBattle(db: Queryable, id: string, battle: DragonBattle): Promise<number | null> {
   const drop = battle.drop;
   if (!drop) throw new Error('巨龙装备掉落尚未确定');
+  const drops = [{ stack: drop, key: dragonDropKey(battle) },
+    ...(battle.mageDrop ? [{ stack: battle.mageDrop, key: dragonMageDropKey(battle) }] : [])];
   const { rows } = await db.query(`WITH advanced AS (
       UPDATE world_dragons SET defeats = $2, last_battle_id = $3,
         defeated_at = to_timestamp($5::float8 / 1000)
@@ -58,24 +60,24 @@ export async function writeDragonBattle(db: Queryable, id: string, battle: Drago
         jsonb_to_recordset($4::jsonb) AS r("characterId" int, xp int, gold int, sigils int, embers int,
           items jsonb, story boolean, equipment text, "equipmentAffixes" jsonb)
     ), created AS (
-      INSERT INTO pvp_drops(id, owner_id, item, count, x, z, affixes, settled_at, public_at, expires_at, party)
-      SELECT d.id, d.owner_id, d.item, d.count, d.x, d.z, d.affixes, stamped.settled_at,
+      INSERT INTO pvp_drops(id, owner_id, item, count, x, z, affixes, enhance, settled_at, public_at, expires_at, party)
+      SELECT d.id, d.owner_id, d.item, d.count, d.x, d.z, d.affixes, d.enhance, stamped.settled_at,
         stamped.settled_at + make_interval(secs => d.exclusive_ms / 1000.0),
         stamped.settled_at + make_interval(secs => d.lifetime_ms / 1000.0), d.party
-      FROM stamped CROSS JOIN jsonb_to_record($6::jsonb) AS d(
-        id text, owner_id int, item text, count int, x real, z real, affixes jsonb,
+      FROM stamped CROSS JOIN jsonb_to_recordset($6::jsonb) AS d(
+        id text, owner_id int, item text, count int, x real, z real, affixes jsonb, enhance int,
         exclusive_ms float8, lifetime_ms float8, party jsonb)
       RETURNING settled_at
     )
-    SELECT extract(epoch FROM settled_at)::float8 * 1000 AS settled_at FROM created`,
+    SELECT extract(epoch FROM settled_at)::float8 * 1000 AS settled_at FROM stamped`,
     [battle.worldKey, battle.encounter, id,
       JSON.stringify(battle.rewards.map(reward => ({
         ...reward, equipment: reward.equipment ?? null, equipmentAffixes: reward.equipmentAffixes ?? [],
       }))),
       battle.defeatedAt,
-      JSON.stringify({ ...drop, id: dragonDropKey(battle), owner_id: drop.ownerId,
-        affixes: drop.affixes ?? null, exclusive_ms: drop.exclusiveMs ?? 0,
-        lifetime_ms: drop.lifetimeMs, party: drop.party ?? null })]);
+      JSON.stringify(drops.map(({ stack, key }) => ({ ...stack, id: key, owner_id: stack.ownerId,
+          affixes: stack.affixes ?? null, enhance: stack.enhance ?? 0, exclusive_ms: stack.exclusiveMs ?? 0,
+          lifetime_ms: stack.lifetimeMs, party: stack.party ?? null })))]);
   if (rows.length) {
     const settledAt = rows[0]?.settled_at;
     if (typeof settledAt !== 'number') throw new Error('巨龙装备落库时间无效');

@@ -1,7 +1,24 @@
-import { FORGE_RECIPES, ITEMS, QUALITY_NAMES, RUNE_IDS, RUNE_RECIPES, bagTotals, parseRuneId, runeCount, runeEffect, runeId, runeName, runeRollProblem } from '@mmo/shared';
-import type { Affix, Bag, Equipment, ForgeRecipe, ItemId, RunePouch } from '@mmo/shared';
-import { FORGE_FILTERS, ForgeSelection, forgeAvailability, forgeComparison, forgeStatDelta, recipeCategory } from './forgeModel';
-import type { ForgeFilter } from './forgeModel';
+import {
+  BAG_SIZE,
+  ENHANCE_MAX,
+  RUNE_IDS,
+  RUNE_RECIPES,
+  ITEMS,
+  QUALITY_NAMES,
+  SLOT_NAMES,
+  bagTotals,
+  combatStats,
+  enhanceChance,
+  enhanceCost,
+  enhanceName,
+  parseRuneId,
+  runeCount,
+  runeEffect,
+  runeId,
+  runeName,
+  runeRollProblem,
+} from '@mmo/shared';
+import type { Affix, Bag, EnhanceMap, Equipment, ItemId, RunePouch } from '@mmo/shared';
 import type { ItemTooltip } from './itemTooltip';
 import { itemIcon, uiIcon, uiText } from './ui';
 
@@ -22,27 +39,27 @@ function button(className: string, label: string, click: () => void): HTMLButton
   element.onclick = click;
   return element;
 }
+function percent(value: number): string {
+  return `${Number((value * 100).toFixed(1))}%`;
+}
 
-/** 配方节点只创建一次，库存变化不打断鼠标、滚动或键盘焦点。 */
-export class ForgePanel {
+/** 铁匠只保留强化和符文两页；强化列表直接对应真实背包格。 */
+export class EnhancePanel {
   readonly element = block('forge-panel game-panel', 'section');
-  readonly selection = new ForgeSelection();
   onClose: () => void = () => {};
-  onForge: (recipe: ForgeRecipe, index: number) => void = () => {};
-  /** 按配方刻一次符文：付材料换三个候选。 */
+  onEnhance: (index: number, item: ItemId, target: number) => void = () => {};
   onRollRunes: (recipe: string) => void = () => {};
-  /** 三选一：把选中的候选存进符文袋。 */
   onChooseRune: (offerId: number, pick: number) => void = () => {};
-  onBag: (item: ItemId) => void = () => {};
+  onBag: () => void = () => {};
   private readonly wallet = uiText('forge-wallet-value', '0');
   private readonly levelText = uiText('forge-player-level', '');
   private readonly list = block('forge-list');
   private readonly detail = block('forge-detail');
   private readonly status = block('forge-status');
   private readonly cost = uiText('forge-cost', '');
-  private readonly submit = button('forge-submit', '打造装备', () => this.forge());
-  private readonly back = button('forge-back', '‹ 配方列表', () => this.showList());
-  private readonly pageTabs = new Map<'recipes' | 'runes', HTMLButtonElement>();
+  private readonly submit = button('forge-submit', '强化装备', () => this.enhance());
+  private readonly back = button('forge-back', '‹ 装备列表', () => this.showList());
+  private readonly pageTabs = new Map<'enhance' | 'runes', HTMLButtonElement>();
   private readonly runePage = block('forge-runes');
   private readonly runeStatus = uiText('forge-status', '');
   private readonly runeOfferBox = block('forge-rune-offer');
@@ -58,23 +75,17 @@ export class ForgePanel {
   private renderedOfferId = -1;
   private renderedPouchKey = '';
   private readonly closeButton = button('panel-close', '', () => this.onClose());
-  private readonly rows = new Map<string, { button: HTMLButtonElement; state: HTMLElement }>();
-  private readonly tabs = new Map<ForgeFilter, HTMLButtonElement>();
-  private readonly candidates = new Map<number, HTMLButtonElement>();
-  private candidateList = block('forge-candidates');
-  private inputNote = uiText('forge-input-note', '');
-  private bagButton = button('forge-secondary', '前往背包卸下', () => { if (this.selection.recipe) this.onBag(this.selection.recipe.input); });
-  private levelNeed = uiText('forge-level-need', '');
-  private goldNeed = uiText('forge-gold-need', '');
-  private materialRows: { item: ItemId; count: number; element: HTMLElement; amount: HTMLElement; gap: HTMLElement }[] = [];
-  private renderedRecipe: string | undefined;
   private bag: Bag = { gold: 0, slots: [] };
   private gear: Equipment = {};
+  private enhances: EnhanceMap = {};
   private level = 1;
   private phase: ForgePhase = 'idle';
   private blocked = false;
   private result: { text: string; tone: string } | null = null;
+  private selectedIndex: number | undefined;
   private opener: HTMLElement | null = null;
+  private readonly rows = new Map<number, { button: HTMLButtonElement; name: HTMLElement; state: HTMLElement }>();
+  private renderedSelection: string | undefined;
 
   constructor(private readonly tooltip: ItemTooltip) {
     this.element.hidden = true;
@@ -89,7 +100,7 @@ export class ForgePanel {
     const title = block('forge-title', 'h2');
     title.id = 'forge-title';
     title.textContent = '铁匠工坊';
-    titles.append(uiText('forge-eyebrow', '淬火 · 锻造 · 精工'), title);
+    titles.append(uiText('forge-eyebrow', '强化 · 符文'), title);
     const account = block('forge-account');
     const coins = block('forge-wallet');
     coins.append(itemIcon('gold'), this.wallet);
@@ -100,51 +111,25 @@ export class ForgePanel {
 
     const workspace = block('forge-workspace');
     const sidebar = block('forge-sidebar');
-    const filters = block('forge-filters');
-    filters.setAttribute('aria-label', '配方分类');
-    for (const [key, label] of Object.entries(FORGE_FILTERS)) {
-      const filter = key as ForgeFilter;
-      const tab = button('forge-filter', label, () => {
-        this.selection.filter = filter;
-        this.selection.ensure(this.bag, this.level, this.gear);
-        this.result = null;
-        this.render();
-      });
-      tab.dataset.filter = filter;
-      filters.append(tab);
-      this.tabs.set(filter, tab);
-    }
-    this.list.setAttribute('aria-label', '打造配方');
-    for (const recipe of FORGE_RECIPES) {
-      const row = button('forge-recipe', '', () => this.select(recipe.id));
-      row.dataset.recipe = recipe.id;
-      const icon = block('forge-recipe-icon');
-      icon.dataset.quality = ITEMS[recipe.output].quality;
-      icon.append(itemIcon(recipe.output));
-      const content = block('forge-recipe-copy');
-      const name = uiText('forge-recipe-name', ITEMS[recipe.output].name);
-      const state = uiText('forge-recipe-state', '');
-      content.append(name, uiText('forge-recipe-level', `需要等级 ${recipe.level}`), state);
-      row.append(icon, content, uiText('forge-recipe-arrow', '›'));
-      this.list.append(row);
-      this.rows.set(recipe.id, { button: row, state });
-    }
-    sidebar.append(filters, this.list, uiText('forge-list-note', '精进手中的兵器，迎接下一场冒险。'));
+    this.list.setAttribute('aria-label', '可强化的装备');
+    sidebar.append(uiText('forge-section-title', '背包里的装备'), this.list,
+      uiText('forge-list-note', '强化只作用于背包中的装备。穿戴中的装备请先卸下放回背包；强化最高 +10，失败不破碎。'));
     const right = block('forge-right');
-    this.back.setAttribute('aria-label', '返回配方列表');
+    this.back.setAttribute('aria-label', '返回装备列表');
     const footer = block('forge-footer');
     this.status.setAttribute('role', 'status');
     this.status.setAttribute('aria-live', 'polite');
     const actions = block('forge-actions');
     const price = block('forge-price');
-    price.append(uiText('forge-caption', '打造费用'), this.cost);
+    price.append(uiText('forge-caption', '强化费用'), this.cost);
     actions.append(price, this.submit);
-    footer.append(this.status, actions, uiText('forge-guarantee', '100% 成功 · 一次一件 · 替换背包原格'));
+    footer.append(this.status, actions,
+      uiText('forge-guarantee', '失败 50% 降 1 级 · 50% 保持原级 · 不破碎 · 不消耗材料'));
     right.append(this.back, this.detail, footer);
 
     const pages = block('forge-pages');
     pages.setAttribute('aria-label', '铁匠工坊页面');
-    for (const [key, label] of [['recipes', '打造配方'], ['runes', '符文工坊']] as const) {
+    for (const [key, label] of [['enhance', '强化装备'], ['runes', '符文工坊']] as const) {
       const tab = button('forge-page-tab', label, () => this.showPage(key));
       pages.append(tab);
       this.pageTabs.set(key, tab);
@@ -155,7 +140,8 @@ export class ForgePanel {
     this.element.append(header, pages, workspace);
     this.element.addEventListener('keydown', event => this.keydown(event));
   }
-  /** 符文页的节点只创建一次，库存与候选变化只改文字和可用状态。 */
+
+  /** 符文页节点只创建一次，库存与候选变化只改文字和可用状态。 */
   private buildRunes(): void {
     const recipes = block('forge-rune-recipes');
     for (const recipe of RUNE_RECIPES) {
@@ -195,10 +181,8 @@ export class ForgePanel {
   show(): void {
     if (this.open) return;
     this.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    this.selection.ensure(this.bag, this.level, this.gear);
     this.element.hidden = false;
     this.render();
-    // 手机列表与桌面详情共用节点；聚焦不会滚动整个页面。
     this.closeButton.focus({ preventScroll: true });
   }
   hide(): void {
@@ -207,9 +191,14 @@ export class ForgePanel {
     this.element.hidden = true;
     if (this.opener?.isConnected) this.opener.focus({ preventScroll: true });
   }
-  inventory(bag: Bag, gear: Equipment): void {
+  inventory(bag: Bag, gear: Equipment, enhances: EnhanceMap = {}): void {
     this.bag = bag;
     this.gear = gear;
+    this.enhances = enhances;
+    if (this.selectedIndex !== undefined) {
+      const stack = bag.slots[this.selectedIndex];
+      if (!stack || !ITEMS[stack.item].slot) this.selectedIndex = undefined;
+    }
     if (this.open) this.render();
   }
   progression(level: number): void {
@@ -226,27 +215,28 @@ export class ForgePanel {
     this.result = { text, tone: success ? 'success' : 'error' };
     if (this.open) this.render();
   }
-  private select(id: string): void {
+  private showList(): void {
     this.tooltip.hide();
-    this.selection.choose(id);
+    this.element.dataset.page = 'list';
+    this.rows.get(this.selectedIndex ?? -1)?.button.focus({ preventScroll: true });
+  }
+  private select(index: number): void {
+    this.selectedIndex = index;
     this.result = null;
     this.element.dataset.page = 'detail';
     this.render();
     if (this.back.getClientRects().length) this.back.focus({ preventScroll: true });
   }
-  private showList(): void {
-    this.tooltip.hide();
-    this.element.dataset.page = 'list';
-    this.rows.get(this.selection.recipeId ?? '')?.button.focus({ preventScroll: true });
-  }
-  private forge(): void {
-    if (this.phase !== 'idle' || this.blocked || !this.selection.recipe) return;
-    const available = this.selection.availability(this.bag, this.level, this.gear);
-    if (!available.canForge) return;
+  private enhance(): void {
+    if (this.phase !== 'idle' || this.blocked || this.selectedIndex === undefined) return;
+    const stack = this.bag.slots[this.selectedIndex];
+    if (!stack || !ITEMS[stack.item].slot) return;
+    const target = (stack.enhance ?? 0) + 1;
+    if (target > ENHANCE_MAX || this.bag.gold < enhanceCost(stack.item, target)) return;
     this.result = null;
-    this.onForge(this.selection.recipe, available.index);
+    this.onEnhance(this.selectedIndex, stack.item, target);
   }
-  private showPage(page: 'recipes' | 'runes'): void {
+  private showPage(page: 'enhance' | 'runes'): void {
     this.tooltip.hide();
     this.element.dataset.page = page === 'runes' ? 'runes' : 'list';
     this.render();
@@ -262,7 +252,6 @@ export class ForgePanel {
     this.runeMessage = null;
     this.onChooseRune(this.offer.offerId, pick);
   }
-  /** 服务器确认过的符文袋、候选和等待状态。 */
   runes(pouch: RunePouch, offer: RuneOffer | null, pending: boolean): void {
     this.pouch = pouch;
     this.offer = offer;
@@ -293,7 +282,6 @@ export class ForgePanel {
         : problem === 'level' ? '等级不足' : problem === 'gold' ? '金币不足'
         : problem === 'materials' ? '材料不足' : '刻符文';
     }
-    // 候选只在编号变化时重建，忙碌时只改按钮可用状态，保住键盘焦点。
     const offerId = this.offer?.offerId ?? 0;
     if (offerId !== this.renderedOfferId) {
       this.renderedOfferId = offerId;
@@ -333,131 +321,149 @@ export class ForgePanel {
     if (this.runeStatus.textContent !== message) this.runeStatus.textContent = message;
     this.runeStatus.dataset.tone = this.runeMessage?.tone ?? (this.runePending ? 'pending' : 'muted');
   }
+
   private render(): void {
-    this.selection.ensure(this.bag, this.level, this.gear);
-    const recipe = this.selection.recipe;
     const onRunes = this.element.dataset.page === 'runes';
-    for (const [key, tab] of this.pageTabs) tab.setAttribute('aria-pressed', String(key === (onRunes ? 'runes' : 'recipes')));
+    for (const [key, tab] of this.pageTabs) tab.setAttribute('aria-pressed', String(key === (onRunes ? 'runes' : 'enhance')));
     this.renderRunes();
-    if (!recipe) return;
     this.wallet.textContent = this.bag.gold.toLocaleString('zh-CN');
     this.levelText.textContent = `角色等级 ${this.level}`;
-    for (const [filter, tab] of this.tabs) tab.setAttribute('aria-pressed', String(filter === this.selection.filter));
-    for (const r of FORGE_RECIPES) {
-      const row = this.rows.get(r.id)!;
-      const a = forgeAvailability(r, this.bag, this.level, this.gear);
-      row.button.hidden = this.selection.filter !== 'all' && recipeCategory(r) !== this.selection.filter;
-      row.button.setAttribute('aria-pressed', String(r.id === recipe.id));
-      row.button.dataset.ready = String(a.canForge);
-      row.state.textContent = a.reason;
+    this.renderList();
+    if (!onRunes) this.renderDetail();
+    else this.renderedSelection = undefined;
+  }
+
+  private renderList(): void {
+    const visible = new Map<number, { item: ItemId; count: number; enhance: number }>();
+    for (let index = 0; index < BAG_SIZE; index++) {
+      const stack = this.bag.slots[index];
+      if (!stack || !ITEMS[stack.item].slot) continue;
+      visible.set(index, { item: stack.item, count: stack.count, enhance: stack.enhance ?? 0 });
     }
-    if (this.renderedRecipe !== recipe.id) this.buildDetail(recipe);
-    const a = this.selection.availability(this.bag, this.level, this.gear);
-    for (const [index, candidate] of this.candidates) {
-      if (a.indices.includes(index)) continue;
-      if (candidate === document.activeElement) this.closeButton.focus({ preventScroll: true });
-      candidate.remove();
-      this.candidates.delete(index);
-    }
-    for (const index of a.indices) {
-      let candidate = this.candidates.get(index);
-      if (!candidate) {
-        candidate = button('forge-candidate', '', () => { this.selection.chooseSlot(index); this.render(); });
-        candidate.append(itemIcon(recipe.input), uiText('', `第 ${index + 1} 格`));
-        candidate.setAttribute('aria-label', `${ITEMS[recipe.input].name}，背包第 ${index + 1} 格`);
-        this.tooltip.bind(candidate, () => ({ item: recipe.input }));
-        candidate.dataset.index = String(index);
-        const next = [...this.candidates].filter(([i]) => i > index).sort(([i], [j]) => i - j)[0]?.[1];
-        this.candidateList.insertBefore(candidate, next ?? null);
-        this.candidates.set(index, candidate);
+    for (const [index, row] of this.rows) {
+      if (!visible.has(index)) {
+        row.button.remove();
+        this.rows.delete(index);
       }
-      candidate.setAttribute('aria-pressed', String(a.index === index));
-      candidate.disabled = this.phase !== 'idle';
     }
-    this.inputNote.textContent = a.index >= 0
-      ? `已选背包第 ${a.index + 1} 格${a.indices.length > 1 ? ' · 可切换下方装备' : ' · 自动匹配原装备'}`
-      : a.wearing ? '原装备正在穿戴，请先前往背包卸下。' : `背包中缺少${ITEMS[recipe.input].name}。`;
-    this.inputNote.dataset.missing = String(a.index < 0);
-    this.bagButton.hidden = a.index >= 0 || !a.wearing;
-    this.bagButton.disabled = this.phase !== 'idle' || this.blocked;
-    if (a.indices.length < 2 && this.candidateList.contains(document.activeElement)) this.submit.focus({ preventScroll: true });
-    this.candidateList.hidden = a.indices.length < 2;
-    this.levelNeed.textContent = `等级 ${this.level} / ${recipe.level}${this.level < recipe.level ? ' · 等级不足' : ' · 已满足'}`;
-    this.levelNeed.dataset.missing = String(this.level < recipe.level);
-    this.goldNeed.textContent = `${this.bag.gold} / ${recipe.gold} 金币${this.bag.gold < recipe.gold ? ` · 缺 ${recipe.gold - this.bag.gold}` : ' · 已备齐'}`;
-    this.goldNeed.dataset.missing = String(this.bag.gold < recipe.gold);
-    for (const row of this.materialRows) {
-      const owned = a.materials.find(m => m.item === row.item)!.owned;
-      row.amount.textContent = `${owned} / ${row.count}`;
-      row.gap.textContent = owned < row.count ? `缺 ${row.count - owned}` : '已备齐';
-      row.element.dataset.missing = String(owned < row.count);
+    let previous: HTMLElement | null = null;
+    for (const [index, stack] of visible) {
+      let row = this.rows.get(index);
+      if (!row) {
+        const node = button('forge-recipe', '', () => this.select(index));
+        const icon = block('forge-recipe-icon');
+        const content = block('forge-recipe-copy');
+        const name = uiText('forge-recipe-name', '');
+        const state = uiText('forge-recipe-state', '');
+        content.append(name, uiText('forge-recipe-level', SLOT_NAMES[ITEMS[stack.item].slot!]), state);
+        node.append(icon, content, uiText('forge-recipe-arrow', '›'));
+        this.list.append(node);
+        row = { button: node, name, state };
+        this.rows.set(index, row);
+      }
+      const icon = row.button.querySelector<HTMLElement>('.forge-recipe-icon');
+      if (icon) {
+        icon.dataset.quality = ITEMS[stack.item].quality;
+        icon.replaceChildren(itemIcon(stack.item));
+      }
+      row.name.textContent = enhanceName(ITEMS[stack.item].name, stack.enhance);
+      row.state.textContent = stack.enhance >= ENHANCE_MAX ? '已满 +10' : `下次成功率 ${percent(enhanceChance(stack.enhance + 1))}`;
+      row.button.dataset.recipe = String(index);
+      row.button.dataset.ready = String(stack.enhance < ENHANCE_MAX);
+      row.button.setAttribute('aria-pressed', String(index === this.selectedIndex));
+      if (previous) {
+        if (previous.nextElementSibling !== row.button) previous.after(row.button);
+      } else if (this.list.firstElementChild !== row.button) this.list.prepend(row.button);
+      previous = row.button;
     }
-    this.cost.textContent = `${recipe.gold} 金币`;
+    if (!visible.size) {
+      this.list.replaceChildren(uiText('forge-list-note', '背包里没有可强化的装备。'));
+      this.rows.clear();
+    } else if (this.list.querySelector('.forge-list-note')) {
+      this.list.querySelector('.forge-list-note')!.remove();
+    }
+  }
+
+  private renderDetail(): void {
+    const index = this.selectedIndex;
+    const stack = index === undefined ? undefined : this.bag.slots[index];
+    if (index === undefined || !stack || !ITEMS[stack.item].slot) {
+      this.renderedSelection = undefined;
+      this.detail.replaceChildren(uiText('detail-note', '从左侧选择一件背包里的装备开始强化。'));
+      this.submit.disabled = true;
+      return;
+    }
+    const item = stack.item;
+    const def = ITEMS[item];
+    const from = stack.enhance ?? 0;
+    const target = Math.min(ENHANCE_MAX, from + 1);
+    const atMax = from >= ENHANCE_MAX;
+    const gold = atMax ? 0 : enhanceCost(item, target);
+    const chance = atMax ? 0 : enhanceChance(target);
+    const key = `${index}:${item}:${from}:${this.bag.gold}:${this.phase}:${this.blocked}:${this.result?.text ?? ''}`;
+    if (this.renderedSelection !== key) {
+      this.renderedSelection = key;
+      this.tooltip.hide();
+      const hero = block('forge-hero');
+      const card = (level: number, label: string): HTMLElement => {
+        const node = block('forge-item-card');
+        node.dataset.quality = def.quality;
+        const art = block('forge-item-art');
+        art.append(itemIcon(item));
+        this.tooltip.bind(art, () => ({ item, enhance: level }));
+        art.setAttribute('aria-label', enhanceName(def.name, level));
+        node.append(uiText('forge-caption', label), art,
+          uiText('forge-item-name', enhanceName(def.name, level)), uiText('forge-quality', QUALITY_NAMES[def.quality]));
+        return node;
+      };
+      hero.append(card(from, '当前'), uiText('forge-upgrade-arrow', '›'), card(target, atMax ? '已满级' : '强化后'));
+      const previewGear = { ...this.gear, [def.slot!]: item };
+      const before = combatStats(previewGear, {}, { ...this.enhances, [def.slot!]: from });
+      const afterEnhance = { ...this.enhances, [def.slot!]: target };
+      const after = combatStats(previewGear, {}, afterEnhance);
+      const stats = block('forge-comparison');
+      for (const [label, a, b, unit, lower] of [
+        ['攻击', before.damage, after.damage, '', false],
+        ['攻击间隔', before.interval / 1000, after.interval / 1000, '秒', true],
+        ['护甲', before.armor, after.armor, '', false],
+        ['法术伤害', before.mage.spellPower * 100, after.mage.spellPower * 100, '%', false],
+        ['法力回复', before.mage.manaRegen, after.mage.manaRegen, '/秒', false],
+      ] as const) {
+        if (!a && !b) continue;
+        const delta = Number((b - a).toFixed(2));
+        const row = block('forge-stat');
+        row.append(uiText('', label), uiText('forge-stat-values', `${Number(a.toFixed(2))}${unit} → ${Number(b.toFixed(2))}${unit}`),
+          uiText('forge-stat-delta', delta === 0 ? '不变' : `${delta > 0 ? '+' : ''}${delta}${unit}`));
+        row.dataset.improved = String(lower ? delta < 0 : delta > 0);
+        stats.append(row);
+      }
+      const requirements = block('forge-requirements');
+      const levelNeed = uiText('forge-level-need', `目标强化 +${target} / +${ENHANCE_MAX}`);
+      const chanceNeed = uiText('forge-gold-need', atMax ? '已经强化到 +10。' : `成功率 ${percent(chance)}${target > 1 ? ` · 失败 50% 降 1 级、50% 保持` : ' · +0 失败保持'}`);
+      const goldNeed = uiText('forge-gold-need', atMax ? '' : `${this.bag.gold} / ${gold} 金币${this.bag.gold < gold ? ` · 缺 ${gold - this.bag.gold}` : ' · 已备齐'}`);
+      goldNeed.dataset.missing = String(!atMax && this.bag.gold < gold);
+      const bagButton = button('forge-secondary', '前往背包卸下其他装备', () => this.onBag());
+      requirements.append(uiText('forge-section-title', '强化信息'), levelNeed, chanceNeed, goldNeed, bagButton);
+      this.detail.replaceChildren(hero, stats, requirements);
+    }
+    this.cost.textContent = atMax ? '已满级' : `${gold} 金币`;
     const busy = this.phase !== 'idle' || this.blocked;
-    this.submit.setAttribute('aria-disabled', String(busy || !a.canForge));
-    // 保留按钮焦点，以免键盘用户在服务器更新后跳回页面根节点。
+    this.submit.disabled = busy || atMax || this.bag.gold < gold;
     this.submit.textContent = this.phase === 'confirming' ? '正在确认…'
-      : this.phase === 'settling' ? '正在打造…' : this.phase === 'uncertain' ? '等待确认…'
-      : this.blocked ? '请稍候…' : '打造装备';
+      : this.phase === 'settling' ? '正在强化…' : this.phase === 'uncertain' ? '等待确认…'
+      : this.blocked ? '请稍候…' : atMax ? '已强化到 +10' : '强化装备';
     const message = this.phase === 'confirming' ? '正在等待铁匠确认，请勿重复操作。'
-      : this.phase === 'settling' ? '正在结算材料与装备，请稍候。'
+      : this.phase === 'settling' ? '正在结算金币与强化结果，请稍候。'
       : this.phase === 'uncertain' ? '确认时间较长，请等待服务器结果；不会自动重复提交。'
-      : this.result?.text ?? (this.blocked ? '请先结束当前交互。' : a.canForge ? '材料已备齐，可以开始打造。' : `${a.reason}，请查看上方打造条件。`);
+      : this.result?.text ?? (this.blocked ? '请先结束当前交互。'
+        : atMax ? '已经强化到 +10，不需要继续消耗金币。'
+        : this.bag.gold < gold ? `金币不足，还差 ${gold - this.bag.gold}。`
+        : `本次成功率 ${percent(chance)}。失败会按概率降 1 级或保持，不会破碎。`);
     if (this.status.textContent !== message) this.status.textContent = message;
-    this.status.dataset.tone = busy ? 'pending' : this.result?.tone ?? (a.canForge ? 'ready' : 'muted');
+    this.status.dataset.tone = busy ? 'pending' : this.result?.tone ?? (atMax ? 'muted' : 'ready');
     this.element.setAttribute('aria-busy', String(busy));
   }
-  private buildDetail(recipe: ForgeRecipe): void {
-    this.tooltip.hide();
-    this.renderedRecipe = recipe.id;
-    this.candidates.clear();
-    this.materialRows = [];
-    const hero = block('forge-hero');
-    const item = (id: ItemId, label: string) => {
-      const card = block('forge-item-card');
-      card.dataset.quality = ITEMS[id].quality;
-      const art = block('forge-item-art');
-      art.append(itemIcon(id));
-      this.tooltip.bind(art, () => ({ item: id }));
-      art.setAttribute('aria-label', ITEMS[id].name);
-      card.append(uiText('forge-caption', label), art, uiText('forge-item-name', ITEMS[id].name), uiText('forge-quality', QUALITY_NAMES[ITEMS[id].quality]));
-      return card;
-    };
-    hero.append(item(recipe.input, '原装备'), uiText('forge-upgrade-arrow', '›'), item(recipe.output, '打造后'));
-    const stats = block('forge-comparison');
-    for (const stat of forgeComparison(recipe.input, recipe.output)) {
-      const row = block('forge-stat');
-      const delta = forgeStatDelta(stat.before, stat.after);
-      row.append(uiText('', stat.label), uiText('forge-stat-values', `${stat.before}${stat.unit} → ${stat.after}${stat.unit}`),
-        uiText('forge-stat-delta', delta === 0 ? '不变' : `${delta > 0 ? '+' : ''}${delta}${stat.unit}`));
-      row.dataset.improved = String(stat.label === '攻击间隔' ? delta < 0 : delta > 0);
-      stats.append(row);
-    }
-    const inputs = block('forge-inputs');
-    this.inputNote = uiText('forge-input-note', '');
-    this.candidateList = block('forge-candidates');
-    inputs.append(this.inputNote, this.candidateList, this.bagButton);
-    const requirements = block('forge-requirements');
-    requirements.append(uiText('forge-section-title', '打造所需'));
-    this.levelNeed = uiText('forge-level-need', '');
-    this.goldNeed = uiText('forge-gold-need', '');
-    requirements.append(this.levelNeed);
-    for (const material of recipe.materials) {
-      const row = block('forge-material');
-      const art = block('forge-material-icon');
-      art.append(itemIcon(material.item));
-      this.tooltip.bind(art, () => ({ item: material.item }));
-      art.setAttribute('aria-label', ITEMS[material.item].name);
-      const amount = uiText('forge-material-amount', '');
-      const gap = uiText('forge-material-gap', '');
-      row.append(art, uiText('forge-material-name', ITEMS[material.item].name), amount, gap);
-      requirements.append(row);
-      this.materialRows.push({ ...material, element: row, amount, gap });
-    }
-    requirements.append(this.goldNeed);
-    this.detail.replaceChildren(hero, stats, inputs, requirements);
-    this.detail.scrollTop = 0;
-  }
+
   private keydown(event: KeyboardEvent): void {
     if (event.key === 'Escape') {
       event.preventDefault(); event.stopPropagation(); this.onClose();
@@ -469,7 +475,6 @@ export class ForgePanel {
         event.preventDefault(); nodes[event.shiftKey ? nodes.length - 1 : 0]?.focus();
       }
     }
-    // 面板中的 B、数字键等不能穿透为背包、战技操作。
     event.stopPropagation();
   }
 }

@@ -58,10 +58,16 @@ export interface DragonBattle {
   ownerCharacterId: number | null;
   /** 世界在提交前冻结的落地装备；与场次和个人凭据一起原子落库。 */
   drop: LootStack | null;
+  /** 同一场次冻结的法师专属掉落；与普通装备一起原子落库。 */
+  mageDrop: LootStack | null;
 }
 
 export function dragonDropKey(battle: Pick<DragonBattle, 'worldKey' | 'encounter'>): string {
   return `dragon:${battle.worldKey}:${battle.encounter}`;
+}
+
+export function dragonMageDropKey(battle: Pick<DragonBattle, 'worldKey' | 'encounter'>): string {
+  return `${dragonDropKey(battle)}:mage`;
 }
 
 interface Contribution {
@@ -180,7 +186,7 @@ export class DragonChallenge {
     this.status = { level, defeats: this.defeats, phase: 'settling' };
     return { worldKey: this.worldKey, encounter, defeatedAt, rewards, equipment, equipmentAffixes,
       candidates: candidates.map(entry => ({ characterId: entry.characterId, damage: entry.damage, threat: threatOf(entry.characterId) })),
-      ownerCharacterId: null, drop: null };
+      ownerCharacterId: null, drop: null, mageDrop: null };
   }
 
   confirm(encounter: number, nextSpawnAt: number): void {

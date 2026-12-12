@@ -1,4 +1,4 @@
-import { DISCARD_ERRORS, DROP_LIFETIME_MS, ITEMS } from '@mmo/shared';
+import { DISCARD_ERRORS, DROP_LIFETIME_MS, ITEMS, enhanceName } from '@mmo/shared';
 import type { Bag, DiscardRequest, DiscardReceipt, DiscardErrorReason } from '@mmo/shared';
 import { DiscardFlow } from './discardFlow';
 import { itemIcon } from './ui';
@@ -86,8 +86,8 @@ export class DiscardDialog {
 
   show(index: number): void {
     if (!this.flow.select(this.bag, index)) return;
-    const { item, expectedCount } = this.flow.selection!;
-    this.item.replaceChildren(itemIcon(item), document.createTextNode(`${ITEMS[item].name} × ${expectedCount}`));
+    const { item, expectedCount, expectedEnhance } = this.flow.selection!;
+    this.item.replaceChildren(itemIcon(item), document.createTextNode(`${enhanceName(ITEMS[item].name, expectedEnhance ?? 0)} × ${expectedCount}`));
     this.item.dataset.quality = ITEMS[item].quality;
     this.quantity.max = String(expectedCount);
     this.quantity.value = '1';

@@ -1,5 +1,5 @@
-import { BAG_SIZE, EQUIP_SLOTS, ITEM_IDS, ITEMS, equipmentAffixesWithItem, equipmentWithItem, isItemId, readAffixes, sanitizeInventory } from './items';
-import type { AffixMap, Equipment, EquipSlot, Inventory, ItemId } from './items';
+import { BAG_SIZE, EQUIP_SLOTS, ITEM_IDS, ITEMS, equipmentAffixesWithItem, equipmentWithItem, isItemId, readAffixes, sanitizeEnhance, sanitizeInventory } from './items';
+import type { AffixMap, EnhanceMap, Equipment, EquipSlot, Inventory, ItemId } from './items';
 import type { Affix } from './affixes';
 
 export interface BagStack {
@@ -7,6 +7,8 @@ export interface BagStack {
   count: number;
   /** 装备的随机词条；只有装备会有，带词条的装备每格一件、不与同名装备合并。 */
   affixes?: readonly Affix[];
+  /** 铁匠强化等级 1–10；0 省略。强化件必须单独占一格。 */
+  enhance?: number;
 }
 export type BagSlots = (BagStack | null)[];
 export interface Bag {
@@ -25,26 +27,28 @@ export function bagTotals({ gold, slots }: Bag): Inventory {
   for (const stack of slots) if (stack) total[stack.item] = (total[stack.item] ?? 0) + stack.count;
   return total;
 }
-export function bagRoom(bag: Bag, item: ItemId): number {
+export function bagRoom(bag: Bag, item: ItemId, enhance = 0): number {
   if (item === 'gold') return ITEMS.gold.maxCount - bag.gold;
+  if (enhance > 0) return bagCapacity(bag) - bag.slots.slice(0, bagCapacity(bag)).filter(Boolean).length;
   const size = ITEMS[item].stackSize;
   let room = bagCapacity(bag) * size;
   for (const stack of bag.slots) if (stack) room -= stack.item === item ? stack.count : size;
   return room;
 }
-/** 先补已有堆栈，再占空格。返回实际放入的数量。带词条的装备只占一个空格，不与任何堆栈合并。 */
-export function putInBag(bag: Bag, item: ItemId, count: number, affixes?: readonly Affix[]): number {
+/** 先补已有堆栈，再占空格。带词条或强化等级的装备只占一个空格，不与任何堆栈合并。 */
+export function putInBag(bag: Bag, item: ItemId, count: number, affixes?: readonly Affix[], enhance = 0): number {
+  const level = sanitizeEnhance(enhance);
   if (!Number.isSafeInteger(count) || count < 1) return 0;
   if (item === 'gold') {
     const added = Math.min(count, bagRoom(bag, item));
     bag.gold += added;
     return added;
   }
-  if (affixes?.length) {
+  if (affixes?.length || level > 0) {
     if (count !== 1 || !ITEMS[item].slot) return 0;
     for (let i = 0; i < bagCapacity(bag); i++) {
       if (bag.slots[i]) continue;
-      bag.slots[i] = { item, count: 1, affixes: [...affixes] };
+      bag.slots[i] = { item, count: 1, ...(affixes?.length ? { affixes: [...affixes] } : {}), ...(level ? { enhance: level } : {}) };
       return 1;
     }
     return 0;
@@ -53,7 +57,7 @@ export function putInBag(bag: Bag, item: ItemId, count: number, affixes?: readon
   let left = count;
   for (const stack of bag.slots) {
     if (!left) break;
-    if (stack?.item !== item || stack.affixes?.length) continue;
+    if (stack?.item !== item || stack.affixes?.length || stack.enhance) continue;
     const moved = Math.min(left, size - stack.count);
     stack.count += moved;
     left -= moved;
@@ -107,10 +111,12 @@ export function readBag(items: unknown, slots?: unknown, capacity = BAG_SIZE): B
       )
         return null;
       const affixes = readAffixes(stack.affixes, stack.item);
+      const enhance = ITEMS[stack.item].slot ? sanitizeEnhance(stack.enhance) : 0;
       return {
         item: stack.item,
         count: Math.min(stack.count!, ITEMS[stack.item].stackSize),
         ...(affixes.length ? { affixes } : {}),
+        ...(enhance ? { enhance } : {}),
       };
     });
   } else {
@@ -118,50 +124,62 @@ export function readBag(items: unknown, slots?: unknown, capacity = BAG_SIZE): B
   }
   return bag;
 }
-/** 先在副本里归还冲突装备，容量不足时原背包和装备都不变。词条随装备位与格子一起搬运。 */
+/** 先在副本里归还冲突装备，容量不足时原背包和装备都不变。词条与强化等级随装备位和格子一起搬运。 */
 export function prepareEquipFromBag(
   bag: Bag,
   gear: Equipment,
   affixes: AffixMap,
   item: ItemId,
   index = bag.slots.findIndex((s) => s?.item === item),
-): { bag: Bag; equipment: Equipment; affixes: AffixMap } | null {
+  enhance: EnhanceMap = {},
+): { bag: Bag; equipment: Equipment; affixes: AffixMap; enhance: EnhanceMap } | null {
   const slot = ITEMS[item].slot;
   const stack = bag.slots[index];
   if (!slot || stack?.item !== item || gear[slot] === item) return null;
   const next: Bag = { gold: bag.gold, slots: cloneSlots(bag.slots) };
   const equipment = equipmentWithItem(gear, item);
   const nextAffixes = equipmentAffixesWithItem(gear, affixes, item, stack.affixes ?? []);
+  const nextEnhance: EnhanceMap = { ...enhance };
+  for (const key of EQUIP_SLOTS) if (!equipment[key]) delete nextEnhance[key];
+  const itemEnhance = sanitizeEnhance(stack.enhance);
+  if (itemEnhance) nextEnhance[slot] = itemEnhance;
+  else delete nextEnhance[slot];
   const old = gear[slot];
   const oldAffixes = affixes[slot];
-  next.slots[index] = old ? { item: old, count: 1, ...(oldAffixes?.length ? { affixes: [...oldAffixes] } : {}) } : null;
+  const oldEnhance = sanitizeEnhance(enhance[slot]);
+  next.slots[index] = old
+    ? { item: old, count: 1, ...(oldAffixes?.length ? { affixes: [...oldAffixes] } : {}), ...(oldEnhance ? { enhance: oldEnhance } : {}) }
+    : null;
   for (const other of EQUIP_SLOTS) {
     if (other === slot || !gear[other] || equipment[other]) continue;
-    // 被互斥替下的装备连同词条回到背包。
-    if (putInBag(next, gear[other]!, 1, affixes[other]) !== 1) return null;
+    // 被互斥替下的装备连同词条与强化等级回到背包。
+    if (putInBag(next, gear[other]!, 1, affixes[other], enhance[other] ?? 0) !== 1) return null;
   }
-  return { bag: next, equipment, affixes: nextAffixes };
+  return { bag: next, equipment, affixes: nextAffixes, enhance: nextEnhance };
 }
 export function equipFromBag(bag: Bag, gear: Equipment, affixes: AffixMap, item: ItemId,
-  index = bag.slots.findIndex(s => s?.item === item)): boolean {
-  const result = prepareEquipFromBag(bag, gear, affixes, item, index);
+  index = bag.slots.findIndex(s => s?.item === item), enhance: EnhanceMap = {}): boolean {
+  const result = prepareEquipFromBag(bag, gear, affixes, item, index, enhance);
   if (!result) return false;
   bag.slots = result.bag.slots;
   for (const slot of EQUIP_SLOTS) delete gear[slot];
   Object.assign(gear, result.equipment);
   for (const slot of EQUIP_SLOTS) delete affixes[slot];
   Object.assign(affixes, result.affixes);
+  for (const slot of EQUIP_SLOTS) delete enhance[slot];
+  Object.assign(enhance, result.enhance);
   return true;
 }
 export function unequipToBag(bag: Bag, gear: Equipment, affixes: AffixMap, slot: EquipSlot,
-  expected = gear[slot]): boolean {
+  expected = gear[slot], enhance: EnhanceMap = {}): boolean {
   const id = gear[slot];
-  if (!id || id !== expected || putInBag(bag, id, 1, affixes[slot]) !== 1) return false;
+  if (!id || id !== expected || putInBag(bag, id, 1, affixes[slot], enhance[slot] ?? 0) !== 1) return false;
   delete gear[slot];
   delete affixes[slot];
+  delete enhance[slot];
   return true;
 }
-/** 整格取出并保留词条（仓库、丢弃共用）。 */
+/** 整格取出并保留词条与强化等级（仓库、丢弃共用）。 */
 export function takeStackFromBag(bag: Bag, index: number): BagStack | null {
   const stack = bag.slots[index];
   if (!stack) return null;
@@ -174,15 +192,15 @@ function slotOrder(item: ItemId): number {
   return slot ? EQUIP_SLOTS.indexOf(slot) : EQUIP_SLOTS.length;
 }
 function affixKey(stack: BagStack): string {
-  return (stack.affixes ?? []).map((affix) => `${affix.kind}${affix.tier}`).join(',');
+  return `${stack.enhance ?? 0}|${(stack.affixes ?? []).map((affix) => `${affix.kind}${affix.tier}`).join(',')}`;
 }
-/** 按部位、品质、阶位整理；带词条的装备每件保留独立一格，不再按物品合并。 */
+/** 按部位、品质、阶位整理；带词条或强化的装备每件保留独立一格，不再按物品合并。 */
 export function sortBag(bag: Bag): void {
   const merged = new Map<ItemId, number>();
   const stacks: BagStack[] = [];
   for (const stack of bag.slots) {
     if (!stack) continue;
-    if (stack.affixes?.length) stacks.push({ ...stack, affixes: [...stack.affixes] });
+    if (stack.affixes?.length || stack.enhance) stacks.push({ ...stack, ...(stack.affixes ? { affixes: [...stack.affixes] } : {}) });
     else merged.set(stack.item, (merged.get(stack.item) ?? 0) + stack.count);
   }
   for (const [item, count] of merged) stacks.push({ item, count });
@@ -192,10 +210,11 @@ export function sortBag(bag: Bag): void {
       qualityOrder[ITEMS[a.item].quality] - qualityOrder[ITEMS[b.item].quality] ||
       ITEMS[b.item].tier - ITEMS[a.item].tier ||
       a.item.localeCompare(b.item) ||
+      (b.enhance ?? 0) - (a.enhance ?? 0) ||
       affixKey(a).localeCompare(affixKey(b)),
   );
   bag.slots = [];
-  for (const stack of stacks) putInBag(bag, stack.item, stack.count, stack.affixes);
+  for (const stack of stacks) putInBag(bag, stack.item, stack.count, stack.affixes, stack.enhance ?? 0);
 }
 /** 交换两个真实格子。只移动整堆，不合并或拆分；空的源格不算有效操作。 */
 export function swapBagSlots(bag: Bag, from: number, to: number): boolean {

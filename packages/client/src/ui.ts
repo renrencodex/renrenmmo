@@ -78,6 +78,14 @@ export function itemIcon(item: ItemId): HTMLElement {
     icon.append(art);
     return icon;
   }
+  if (source.startsWith('mage_staff_')) {
+    const art = document.createElement('img');
+    art.className = 'quaternius-pistol-art';
+    art.src = `${import.meta.env.BASE_URL}ui/${source}.webp`;
+    art.alt = '';
+    icon.append(art);
+    return icon;
+  }
   if (item === 'mana_potion' || item === 'greater_mana_potion') {
     const art = document.createElement('span'); art.className = 'mage-item-art';
     art.style.backgroundPosition = item === 'mana_potion' ? '0 0' : '100% 0'; icon.append(art); return icon;

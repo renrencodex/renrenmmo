@@ -1134,6 +1134,15 @@ export class EntityView {
     const weapon = this.weaponObject = createHeldWeapon(item, this.itemAssets);
     weapon.name = 'item_' + item;
     weapon.scale.multiplyScalar(Math.max(0.88, bodyScale));
+    // 武器骨骼的 Y 轴是剑身方向，站姿下朝前；法杖要竖着拿，先把手里的模型转回角色上方。
+    if (this.weaponKind === 'staff') {
+      this.root.updateMatrixWorld(true);
+      const socketRotation = socket.getWorldQuaternion(new THREE.Quaternion());
+      const rootRotation = this.root.getWorldQuaternion(new THREE.Quaternion());
+      const localUp = new THREE.Vector3(0, 1, 0)
+        .applyQuaternion(rootRotation).applyQuaternion(socketRotation.invert());
+      weapon.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), localUp);
+    }
     this.reflections?.lightItem(weapon);
     const enchantment = weaponEnchantment(item), edge = this.itemAssets[item]?.held?.edge;
     if (enchantment && edge && this.weaponKind) {
@@ -1330,7 +1339,13 @@ export class EntityView {
   }
 
   shoot(x: number, z: number, height: number, interval: number): void {
-    if (this.dead || this.weaponKind !== 'pistol') return;
+    if (this.dead) return;
+    if (this.weaponKind === 'staff') {
+      this.turnTo(x, z);
+      this.cast(Math.atan2(x - this.root.position.x, z - this.root.position.z));
+      return;
+    }
+    if (this.weaponKind !== 'pistol') return;
     this.enchantEffect?.strike();
     this.turnTo(x, z);
     const distance = Math.max(1, Math.hypot(x - this.root.position.x, z - this.root.position.z));
@@ -1489,7 +1504,7 @@ export class EntityView {
     if (this.magePose && (this.dead || performance.now() >= this.mageDeadline || this.combatPose)) {
       this.magePose = null; this.refreshAction();
     }
-    if (this.weaponObject) this.weaponObject.visible = !this.magePose;
+    if (this.weaponObject) this.weaponObject.visible = !this.magePose || this.weaponKind === 'staff';
     this.setGlow?.update(dt);
     if (this.combatPose) {
       const now = performance.now();

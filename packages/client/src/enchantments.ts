@@ -7,12 +7,14 @@ const rare: Record<WeaponKind, Enchantment> = {
   axe: { name: '火纹', color: 0xff6537, core: 0xffda89 },
   hammer: { name: '雷纹', color: 0x956bff, core: 0xe0daff },
   pistol: { name: '星纹', color: 0x5384ff, core: 0xbbecff },
+  staff: { name: '辉纹', color: 0x7f6bff, core: 0xd9f2ff },
 };
 const legendary: Record<WeaponKind, Enchantment> = {
   blade: { name: '烬冠流金', color: 0xff992f, core: 0xffecc1 },
   axe: { name: '龙焰', color: 0xf24931, core: 0xffcb55 },
   hammer: { name: '封印雷霆', color: 0xa958ff, core: 0xffde83 },
   pistol: { name: '龙息星火', color: 0x26cbbd, core: 0xffdb70 },
+  staff: { name: '星穹辉光', color: 0x9b7bff, core: 0xffe6a8 },
 };
 
 export function weaponEnchantment(id: ItemId): Enchantment | undefined {

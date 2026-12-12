@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   FIELD_LOOT,
-  FORGE_RECIPES,
   EQUIPMENT_SETS,
   ITEMS,
   MERIT_OFFERS,
@@ -74,24 +73,9 @@ describe('拾荒者套装', () => {
       .toEqual({ count: 5, reward: false });
   });
 
-  it('三件都能用同部位精制品在 25 级打造，并各有龙心余烬替代配方', () => {
-    const pairs = [
-      ['cloth_head_2', 'scavenger_head'],
-      ['leather_chest_2', 'scavenger_chest'],
-      ['cloth_hands_2', 'scavenger_hands'],
-      ['leather_legs_2', 'scavenger_legs'],
-      ['cloth_feet_2', 'scavenger_feet'],
-    ] as const;
-    for (const [input, output] of pairs) {
-      const recipes = FORGE_RECIPES.filter(recipe => recipe.output === output);
-      expect(recipes).toHaveLength(2);
-      const base = recipes.find(recipe => !recipe.id.endsWith('_ember'))!;
-      expect(base).toMatchObject({ input, output, level: 25, gold: 340 });
-      expect(base.materials).toEqual([
-        { item: 'refined_iron', count: 3 },
-        { item: 'guard_bone', count: 1 },
-      ]);
-    }
+  it('拾荒者只从 25 级精锐掉落和功勋兑换获得，铁匠不再打造套装', () => {
+    expect(EQUIPMENT_SETS.scavenger.items.head).toBe('scavenger_head');
+    expect([...SHOP_GOODS]).not.toContain('scavenger_head');
   });
 
   it('每件 70 功勋，且不进普通商店、野外套和珍藏箱随机池', () => {

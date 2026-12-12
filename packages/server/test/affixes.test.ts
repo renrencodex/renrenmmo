@@ -271,20 +271,28 @@ describe('铁匠符文', () => {
     expect(player.runes).toEqual({ thorns_2: 1 });
   });
 
-  it('打造时原装备上的符文跟着新装备走，不会丢', () => {
+  it('铁匠强化保留装备上的符文，不丢词条', () => {
     const w = runeWorld();
     const c = conn();
-    const id = w.join('打造者', c, 0, { x: 50, z: 52.5 }, undefined, { gold: 1000 }, null,
+    const id = w.join('强化者', c, 0, { x: 50, z: 52.5 }, undefined, { gold: 1000 }, null,
       profile(1, totalXpForLevel(30), { slots: [
-        { item: 'cloth_head_2', count: 1, affixes: [{ kind: 'critRate', tier: 1 }, { kind: 'thorns', tier: 1 }] },
-        { item: 'refined_iron', count: 3 },
-        { item: 'guard_bone', count: 1 },
+        { item: 'blade_5', count: 1, affixes: [{ kind: 'critRate', tier: 1 }, { kind: 'thorns', tier: 1 }] },
       ] }));
-    expect(w.forge(id, 'forge_test', 'scavenger_head', 0, 'cloth_head_2', 0)).toBe(true);
+    expect(w.enhance(id, 'forge_test', 0, 'blade_5', 1, 6000)).toBe(true);
     const player = w['players'].get(id)!;
-    expect(player.bag.slots[0]).toMatchObject({ item: 'scavenger_head', affixes: [
+    expect(player.bag.slots[0]).toMatchObject({ item: 'blade_5', enhance: 1, affixes: [
       { kind: 'critRate', tier: 1 }, { kind: 'thorns', tier: 1 }] });
     expect(player.runes).toEqual({});
+  });
+
+  it('战士不能强化法师专属武器', () => {
+    const w = runeWorld();
+    const c = conn();
+    const id = w.join('战士', c, 0, { x: 50, z: 52.5 }, undefined, { gold: 1000 }, null,
+      profile(1, totalXpForLevel(30), { slots: [{ item: 'mage_staff_1', count: 1 }] }));
+    expect(w.enhance(id, 'forge_test', 0, 'mage_staff_1', 1, 6000)).toBe(false);
+    expect(w.getPlayer(id)!.slots[0]).toEqual({ item: 'mage_staff_1', count: 1 });
+    expect(w.getPlayer(id)!.items.gold).toBe(1000);
   });
 
   it('材料、等级、距离或候选编号不对都拒绝，原背包不变', () => {

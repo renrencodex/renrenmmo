@@ -61,7 +61,7 @@ describe.runIf(connectionString)('阵营存档的 PostgreSQL 回退兼容', () =
         null,
       ]);
       expect(await store.load(1)).toMatchObject({
-        profile: { faction: 'tidebound', appearance: { model: 'female' } }, x: 239.5, hp: 72,
+        profile: { faction: 'tidebound', appearance: { model: 'female' } }, x: 623.5, hp: 72,
         items: { gold: 41 }, expedition: {}, xp: 0,
         quests: {
           storyChapter: 0, storyCount: 0,
@@ -72,7 +72,7 @@ describe.runIf(connectionString)('阵营存档的 PostgreSQL 回退兼容', () =
       });
       expect((await store.load(2))?.profile).toEqual({ ...stone, classId: 'adventurer' });
       expect((await store.load(3))?.profile).toEqual({ ...tide, classId: 'adventurer' });
-      expect(await store.load(4)).toMatchObject({ x: 128.5, profile: { faction: 'stonewatch', appearance: { model: 'male' } } });
+      expect(await store.load(4)).toMatchObject({ x: 512.5, profile: { faction: 'stonewatch', appearance: { model: 'male' } } });
       expect(await store.load(5)).toBeNull();
     } finally {
       try { await db.query('ROLLBACK'); } finally { await db.end(); }

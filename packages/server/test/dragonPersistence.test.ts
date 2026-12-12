@@ -31,6 +31,10 @@ it.runIf(process.env.MMO_TEST_DATABASE_URL)('整场击杀与个人领取各自�
     const battle: DragonBattle = { worldKey: key, encounter: 1, defeatedAt, rewards: [reward],
       equipment: 'blade_5', equipmentAffixes: [],
       candidates: [{ characterId: c.id as number, damage: 1, threat: 1 }], ownerCharacterId: null,
+      mageDrop: { ownerId: c.id as number, item: 'mage_staff_7', count: 1, x: 85, z: 90,
+        exclusiveMs: 10_000, lifetimeMs: DROP_LIFETIME_MS,
+        party: { eligibleIds: [c.id as number], publicMs: 10_000,
+          reserved: { characterId: c.id as number, reservedMs: 10_000 } } },
       drop: { ownerId: c.id as number, item: 'blade_5', count: 1, x: 85, z: 90,
         exclusiveMs: 0, lifetimeMs: DROP_LIFETIME_MS,
         party: { eligibleIds: [c.id as number], publicMs: PARTY_LOOT_PRIORITY_MS } } };
@@ -61,6 +65,9 @@ it.runIf(process.env.MMO_TEST_DATABASE_URL)('整场击杀与个人领取各自�
     expect(committed).toMatchObject([{ item: 'blade_5', count: 1, partyEligibleIds: [c.id] }]);
     expect(committed[0]!.publicAt).toBe(committed[0]!.settledAt);
     expect(committed[0]!.expiresAt! - committed[0]!.settledAt).toBeCloseTo(DROP_LIFETIME_MS);
+    const mageDrop = (await loadLootStacks(reader, Date.now())).find(row => row.key === `${dragonDropKey(battle)}:mage`);
+    expect(mageDrop).toMatchObject({ item: 'mage_staff_7', reservedFor: { characterId: c.id } });
+    expect(mageDrop!.publicAt! - mageDrop!.settledAt).toBeCloseTo(10_000);
     expect(await durable.load(c.id)).toMatchObject({ xp: 0, items: {} });
     await expect(store.flush()).rejects.toThrow('模拟确认丢失');
     expect(acknowledgements).toEqual([-1]);

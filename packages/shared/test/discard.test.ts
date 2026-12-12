@@ -17,8 +17,9 @@ describe('主动丢弃协议与背包规则', () => {
     expect(prepareDiscard(bag, { ...request, item: 'sword', count: 1 })).toBeNull();
   });
 
-  it('接受合法意图但不保留客户端提供的落点或附加字段', () => {
-    expect(decodeClientMsg(JSON.stringify({ ...request, x: 100, z: 100 }))).toEqual(request);
+  it('接受合法意图并拒绝客户端提供的落点或附加字段', () => {
+    expect(decodeClientMsg(JSON.stringify(request))).toEqual(request);
+    expect(decodeClientMsg(JSON.stringify({ ...request, x: 100, z: 100 }))).toBeNull();
     expect(readDiscardRequestId(request.requestId)).toEqual({ session: '00000000-0000-4000-8000-000000000001', sequence: 1 });
   });
 
@@ -36,5 +37,14 @@ describe('主动丢弃协议与背包规则', () => {
     const gear: Bag = { gold: 20, slots: [{ item: 'sword', count: 1 }] };
     expect(prepareDiscard(gear, { index: 0, item: 'sword', count: 1, expectedCount: 1 })).toEqual({ gold: 20, slots: [null] });
     expect(prepareDiscard(gear, { index: 0, item: 'sword', count: 2, expectedCount: 2 })).toBeNull();
+  });
+  it('强化装备丢弃必须匹配原格等级，旧请求不能丢弃刚强化的装备', () => {
+    const gear: Bag = { gold: 20, slots: [{ item: 'sword', count: 1, enhance: 5 }] };
+    const enhanced = { ...request, index: 0, item: 'sword', count: 1, expectedCount: 1, expectedEnhance: 5 } as const;
+    expect(decodeClientMsg(JSON.stringify(enhanced))).toEqual(enhanced);
+    expect(prepareDiscard(gear, enhanced)?.slots[0]).toBeNull();
+    expect(prepareDiscard(gear, { ...enhanced, expectedEnhance: 4 })).toBeNull();
+    expect(prepareDiscard(gear, { ...enhanced, expectedEnhance: undefined })).toBeNull();
+    expect(decodeClientMsg(JSON.stringify({ ...enhanced, expectedEnhance: 11 }))).toBeNull();
   });
 });

@@ -37,4 +37,6 @@ export interface MageCast {
   /** 读条开始时的法力消耗与初星状态；客户端忽略，服务器完成时沿用。 */
   cost?: number;
   firstStar?: boolean;
+  /** 读条开始时已经集满星火；完成时消费并触发过载。 */
+  overcharge?: boolean;
 }

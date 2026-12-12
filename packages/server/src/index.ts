@@ -89,9 +89,9 @@ interface OnlinePlayer {
 
 /** 玩家当前要存档的状态。死亡状态存成 0 血，下次上线时在出生点满血复活。 */
 function toSave(state: PlayerState): CharacterState {
-  const { x, z, mana, items, weapon, slots, equipment, equipmentAffixes, runes, xp, quests } = state;
+  const { x, z, mana, items, weapon, slots, equipment, equipmentAffixes, equipmentEnhance, runes, xp, quests } = state;
   return { x, z, mana, assets: state.assets, hp: state.dead ? 0 : state.hp, items, weapon, slots, equipment,
-    equipmentAffixes, runes, xp, quests };
+    equipmentAffixes, equipmentEnhance, runes, xp, quests };
 }
 
 async function main(): Promise<void> {
@@ -376,6 +376,7 @@ async function main(): Promise<void> {
     const playerId = world.join(session.name, client.conn, performance.now(), spawn, hp, saved.items, saved.weapon,
       { characterId: session.characterId, ...profile, assets: saved.assets, slots: saved.slots, equipment: saved.equipment,
         mana: saved.hp !== null && saved.hp <= 0 ? undefined : saved.mana, equipmentAffixes: saved.equipmentAffixes,
+        equipmentEnhance: saved.equipmentEnhance,
         runes: saved.runes, xp: saved.xp, quests: saved.quests });
     const player: OnlinePlayer = {
       client,
@@ -501,8 +502,8 @@ async function main(): Promise<void> {
         case 'cancelInteraction':
           if (client.player) world.cancelInteraction(client.player.playerId);
           break;
-        case 'forge':
-          if (client.player) world.forge(client.player.playerId, msg.id, msg.recipe, msg.index, msg.item, now);
+        case 'enhance':
+          if (client.player) world.enhance(client.player.playerId, msg.id, msg.index, msg.item, msg.target, now);
           break;
         case 'runeRoll':
           if (client.player) world.runeRoll(client.player.playerId, msg.id, msg.recipe, now);
@@ -602,7 +603,7 @@ async function main(): Promise<void> {
           if (client.player) world.buy(client.player.playerId, msg.item, msg.count);
           break;
         case 'sell':
-          if (client.player) world.sell(client.player.playerId, msg.item, msg.count, msg.index);
+          if (client.player) world.sell(client.player.playerId, msg.item, msg.count, msg.index, msg.expectedEnhance);
           break;
         case 'ping':
           client.conn.send({ t: 'pong', c: msg.c, s: now });

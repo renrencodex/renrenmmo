@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defaultAppearance, emptyMap, levelDamage, maxMana, mentorPosition, totalXpForLevel } from '@mmo/shared';
+import { combatStats, defaultAppearance, emptyMap, levelDamage, maxMana, mentorPosition, totalXpForLevel } from '@mmo/shared';
 import type { BagSlots, ServerMsg } from '@mmo/shared';
 import { World } from '../src/world';
 import type { WorldPersistence } from '../src/world';
@@ -17,6 +17,25 @@ function setup(level = 15, persistence?: WorldPersistence) {
 const hit = (messages: ServerMsg[], skill: string) => messages.find(m => m.t === 'hit' && m.skillFx?.spell === skill);
 
 describe('法师的权威战斗与资源', () => {
+  it('魔铳装填保留星火，重连与切换主手清空星火', () => {
+    const s = setup();
+    s.p.firearm.rounds = 0;
+    s.p.firearm.reloadUntil = 2000;
+    s.p.firearm.charge = 3;
+    s.p.firearm.chargeUntil = 9000;
+    s.world['updateFirearm'](s.p, 2000);
+    expect(s.p.firearm).toMatchObject({ rounds: 8, reloadUntil: null, charge: 3, chargeUntil: 9000 });
+    expect(s.messages).toContainEqual(expect.objectContaining({ t: 'firearmState', rounds: 8, charge: 3 }));
+    s.world.disconnect(s.id, 2100);
+    expect(s.p.firearm.charge).toBe(0);
+    s.world.reconnect(s.id, { send: m => s.messages.push(m) }, 2200);
+    expect(s.messages.filter(m => m.t === 'firearmState').at(-1)).toMatchObject({ charge: 0, chargeUntil: null });
+    s.p.firearm.charge = 2;
+    s.p.firearm.chargeUntil = 9000;
+    expect(s.world.unequip(s.id, 'mainHand', 'pistol_1')).toBe(true);
+    expect(s.p.firearm.charge).toBe(0);
+    expect(s.messages.filter(m => m.t === 'firearmState').at(-1)).toMatchObject({ charge: 0, chargeUntil: null });
+  });
   it('空弹匣也可立即施法，扣法力不扣子弹，并延后普通攻击', () => {
     const s = setup(15), before = s.p.mana;
     s.p.nextAttackAt = 1500;
@@ -88,6 +107,26 @@ describe('法师的权威战斗与资源', () => {
     // 1 秒自然回复 8 点，随后扣 35（本来满法力）。
     expect(s.p.mana).toBe(before - 35);
     expect(s.p.hp).toBe(1 + Math.floor(s.p.maxHp * .04));
+  });
+  it('过载爆破同时命中玩家和怪物时，只对玩家套用 PvP 系数', () => {
+    const monsterDamage = (withPlayer: boolean): number => {
+      const s = setup(30);
+      s.p.equipment.mainHand = 'mage_pistol_7';
+      s.p.publishedEquipment.mainHand = 'mage_pistol_7';
+      s.p.stats = combatStats(s.p.equipment);
+      s.p.firearm.charge = 3;
+      s.p.firearm.chargeUntil = 9000;
+      if (withPlayer) s.world.join('爆破对手', { send() {} }, 0, { x: 85.5, z: 81 }, undefined, {}, null,
+        { characterId: 2, faction: 'tidebound', appearance: defaultAppearance('male') });
+      expect(s.world.useSkill(s.id, 'arcaneBurst', 0)).toBe(true);
+      s.world['tickMage'](s.p, 1200);
+      const hits = s.messages.filter(m => m.t === 'hit' && m.skillFx?.spell === 'arcaneBurst');
+      expect(hits).toHaveLength(withPlayer ? 2 : 1);
+      const monsterHit = hits.find(m => m.t === 'hit' && m.to === s.monster);
+      if (monsterHit?.t !== 'hit') throw new Error('怪物没有受到爆破伤害');
+      return monsterHit.damage;
+    };
+    expect(monsterDamage(true)).toBe(monsterDamage(false));
   });
   it.each([false, true])('原目标死亡、离场或脱战不打断地面爆破（手动攻击模式：%s）', manual => {
     for (const change of ['death', 'leave', 'evade'] as const) {
@@ -167,11 +206,53 @@ describe('法师的权威战斗与资源', () => {
     s.world['dealDamage'](s.m, s.p, 1, 1001);
     expect(s.p.mageCast).toBe(current);
   });
-  it('只允许手枪与布甲，冒险者仍可穿戴原装备', () => {
+  it('有在线法师参与击杀时按怪物等级单独判定法师武器，优先保留给最高伤害法师', () => {
+    const world = new World(emptyMap(256), () => .9, undefined, undefined, () => .9, () => .5, () => 1,
+      undefined, () => 0, () => 0, () => 0);
+    const id = world.join('掉落法师', { send() {} }, 0, { x: 80.5, z: 80.5 }, undefined, {}, null,
+      { characterId: 7, classId: 'mage', faction: 'stonewatch', appearance: defaultAppearance('male'), xp: totalXpForLevel(5) });
+    const monster = world.spawnMonster(85.5, 80.5, 'wolf', 5);
+    const p = world['players'].get(id)!, m = world['monstersById'].get(monster)!;
+    m.contributions.set(id, { damage: 10, lastAt: 0 });
+    world['kill'](m, p, 100);
+    const weapon = [...world['drops'].values()].find(drop => drop.item === 'mage_staff_1');
+    expect(weapon?.reservedFor).toEqual({ characterId: 7, until: 10_100 });
+  });
+  it('只允许手枪、法杖与布甲，冒险者仍可穿戴原装备', () => {
     const s = setup(); expect(s.world.equip(s.id, 'sword')).toBe(false);
     expect(s.world.equip(s.id, 'cloth_chest_1')).toBe(true);
     const a = s.world.join('原角色', { send() {} }, 0, undefined, undefined, { sword: 1 });
     expect(s.world.equip(a, 'sword')).toBe(true);
+    const staff = s.world.join('法杖法师', { send() {} }, 0, undefined, undefined, { mage_staff_1: 1 }, null,
+      { characterId: 9, classId: 'mage', faction: 'stonewatch', appearance: defaultAppearance('male') });
+    expect(s.world.equip(staff, 'mage_staff_1')).toBe(true);
+  });
+  it('法杖普通攻击不消耗弹药，移动时伤害八折，站定共鸣提高法术伤害', () => {    const s = setup(30);
+    Object.assign(s.p.equipment, { mainHand: 'mage_staff_7' });
+    Object.assign(s.p.publishedEquipment, { mainHand: 'mage_staff_7' });
+    s.p.stats = combatStats(s.p.equipment);
+    s.p.firearm.rounds = 0;
+    s.world.setTarget(s.id, s.monster, 1, false, true);
+    s.m.hp = s.m.maxHp;
+    s.world['playerAttack'](s.p, 0);
+    const staffHit = s.messages.filter(m => m.t === 'hit').at(-1);
+    expect(staffHit).toBeDefined();
+    expect(staffHit?.damage).toBeGreaterThan(0);
+    expect(s.m.hp).toBeLessThan(s.m.maxHp);
+    expect(s.p.firearm.rounds).toBe(0);
+    expect(s.p.firearm.reloadUntil).toBeNull();
+
+    const damageAt = (still: boolean): number => {
+      const t = setup(30);
+      Object.assign(t.p.equipment, { mainHand: 'mage_staff_7' });
+      Object.assign(t.p.publishedEquipment, { mainHand: 'mage_staff_7' });
+      t.p.stats = combatStats(t.p.equipment);
+      t.p.staffStillSince = still ? -10_000 : 0;
+      t.world.setTarget(t.id, t.monster, 1, false, true);
+      t.world.useSkill(t.id, 'fireBolt', 0);
+      return t.messages.filter(m => m.t === 'hit').at(-1)!.damage;
+    };
+    expect(damageAt(true)).toBeGreaterThan(damageAt(false));
   });
   it('跳跃可躲避地面爆破，但不能躲避寒霜弹；玩家法术伤害按八折结算', () => {
     const s = setup();

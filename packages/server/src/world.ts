@@ -1,5 +1,7 @@
 import { AFFIX_CAPS, MAGE, maxMana, readMana, isMageSpell, skillForClass, canEquipClass, frostSpeedFactor } from '@mmo/shared';
-import type { MageSpell } from '@mmo/shared';
+import type { EnhanceProblem, EnhanceMap, MageSpell } from '@mmo/shared';
+import { prepareEnhance, readEnhanceMap, rollMageWeaponDrop, isStaff, isMageFocus, staffSpec, mageWeaponSpec,
+  MAGE_OVERCHARGE_SHOTS, MAGE_CHARGE_EXTINGUISH_MS, MAGE_OVERCHARGE_PVP_MULTIPLIER, MOVING_STAFF_DAMAGE_MULTIPLIER } from '@mmo/shared';
 import { LOOT_RESERVE_MS, lootOwnerParty, pickBlendOwner, pickDamageOwner, pickRandomOwner } from '@mmo/shared';
 import type { LootMode, ThreatLootCandidate } from '@mmo/shared';
 import { RELIC, newVillageAssets, copyBag, honorTitle, warehouseTransfer, exchangeMerit } from '@mmo/shared';
@@ -10,7 +12,7 @@ import { ARMOR_BREAK_MS, ARMOR_BREAK_MULTIPLIER, ARMOR_BREAK_MONSTER_MULTIPLIER,
 import type { CombatMotion, SkillErrorReason } from '@mmo/shared';
 import { WorldInteractions } from './worldInteractions';
 import { DragonChallenge, dragonWorldKey } from './dragonChallenge';
-import { dragonDropKey } from './dragonChallenge';
+import { dragonDropKey, dragonMageDropKey } from './dragonChallenge';
 import type { DragonBattle, DragonCycle, DragonReward } from './dragonChallenge';
 import { discardPosition } from './discard';
 import { MonsterHabitatPlanner } from './monsterSpawns';
@@ -240,6 +242,8 @@ export interface PlayerState {
   equipment: Equipment;
   /** 装备位词条必须和 equipment 一起交给存档，否则下线时会被写成空对象。 */
   equipmentAffixes: AffixMap;
+  /** 装备位强化等级和词条同理，必须随装备一起存档。 */
+  equipmentEnhance: EnhanceMap;
   /** 符文袋；和背包一样只能由服务器改。 */
   runes: RunePouch;
   /** 手里拿的武器，空手是 null。 */
@@ -254,6 +258,7 @@ interface PlayerProfile extends CharacterProfile {
   slots?: BagSlots;
   equipment?: Equipment;
   equipmentAffixes?: AffixMap;
+  equipmentEnhance?: EnhanceMap;
   runes?: RunePouch;
   characterId: number;
   xp?: number;
@@ -391,7 +396,11 @@ export class World {
     private readonly critRandom: () => number = Math.random,
     private readonly wallClock: () => number = () => performance.timeOrigin + performance.now(),
     /** 套装掉落与触发各自独立；默认关闭套装替换，线上由 index.ts 传入 Math.random。 */
-    private readonly setRandom: () => number = () => 1) {
+    private readonly setRandom: () => number = () => 1,
+    /** 铁匠强化独立随机源；失败重试沿用已算好的结果，不重新抽取。 */
+    private readonly enhanceRandom: () => number = Math.random,
+    /** 法师武器掉落独立随机源；没有在线法师参与时不消耗。 */
+    private readonly mageRandom: () => number = Math.random) {
     this.map = map;
     this.dragon = new DragonChallenge(dragonWorldKey(map.seed));
     this.lootRandom = lootRandom;
@@ -521,6 +530,7 @@ export class World {
           slots: cloneSlots(p.bag.slots),
           equipment: { ...p.equipment },
           equipmentAffixes: { ...p.equipmentAffixes },
+          equipmentEnhance: { ...p.equipmentEnhance },
           runes: { ...p.runes },
           weapon: p.equipment.mainHand ?? null,
           xp: p.xp,
@@ -599,6 +609,7 @@ export class World {
     refreshWeeklyBoard(quests.weekly, characterId, level);
     const equipment = readEquipment(profile?.equipment, weapon);
     const equipmentAffixes = readAffixMap(profile?.equipmentAffixes, equipment);
+    const equipmentEnhance = readEnhanceMap(profile?.equipmentEnhance, equipment);
     const player: Player = {
       kind: 'player',
       id,
@@ -614,6 +625,7 @@ export class World {
       visiblePlayers: new Set(), observers: new Set(), viewRevision: 0, sentViewRevision: -1,
       lastFrame: 0, nextKeyframe: 0,
       moveSeq: 0, requestedAt: now, publishedEquipment: { ...equipment }, publishedAffixes: { ...equipmentAffixes },
+      publishedEnhance: { ...equipmentEnhance },
       xp,
       level,
       publishedLevel: level,
@@ -644,8 +656,9 @@ export class World {
       manualAttack: false,
       manualAttackUntil: 0,
       attackDirection: { x: 0, z: 1 },
-      firearm: { rounds: 0, reloadUntil: null },
+      firearm: { rounds: 0, reloadUntil: null, charge: 0, chargeUntil: null },
       firearmBlockedUntil: 0,
+      staffStillSince: now,
       respawnAt: 0,
       pendingTarget: null,
       pathJobSeq: null,
@@ -661,6 +674,7 @@ export class World {
       runes: readRunePouch(profile?.runes),
       equipment,
       equipmentAffixes,
+      equipmentEnhance,
       setRuntime: {
         ambushReadyAt: 0, blockReadyAt: 0, windHasteUntil: 0, windExtraReadyAt: 0,
         breakerSpreadReadyAt: 0, oathShield: 0, oathShieldUntil: 0, nextOathShieldAt: now,
@@ -668,7 +682,7 @@ export class World {
         firstStarReadyAt: 0, frostRingReadyAt: 0, spellEchoReadyAt: 0,
         moonReviveReadyAt: 0, sundrakeUntil: 0, sundrakeReadyAt: 0,
       },
-      stats: combatStats(equipment, equipmentAffixes),
+      stats: combatStats(equipment, equipmentAffixes, equipmentEnhance),
       // 药水也一样，刚上线先走一轮冷却，不能靠重新登录连着喝。
       nextPotionAt: now + POTION_COOLDOWN_MS,
     };
@@ -692,6 +706,8 @@ export class World {
     if (!p) return;
     this.duels.interrupt(id, 'disconnected', now);
     this.cancelReload(p);
+    p.firearm.charge = 0;
+    p.firearm.chargeUntil = null;
     this.interactions.cancel(p);
     this.relics.cancel(p);
     this.parties.offline(p, now);
@@ -717,6 +733,8 @@ export class World {
     this.duels.interrupt(id, 'disconnected', now);
     // 顶号会直接替换连接，不一定先经过 disconnect；新连接也必须重新开始装填。
     this.cancelReload(p);
+    p.firearm.charge = 0;
+    p.firearm.chargeUntil = null;
     // 连接能在两次 tick 之间恢复，超时后的重连也必须兑现已经到期的落地规则。
     if (p.disconnectedUntil !== null && now >= p.disconnectedUntil) this.relics.lose(p);
     else this.relics.cancel(p);
@@ -753,6 +771,7 @@ export class World {
     p.pathJobSeq = null;
     p.path = null;
     p.moving = false;
+    p.staffStillSince = this.clock;
     if (!keepTarget) this.setPlayerTarget(p, 0);
   }
 
@@ -847,6 +866,7 @@ export class World {
     this.cancelCast(p.id, now);
     this.interactions.cancel(p);
     this.relics.cancel(p);
+    p.staffStillSince = now;
     p.jumpLandedAt = undefined;
     p.pendingTarget = { x, z };
     p.moveSeq++;
@@ -927,17 +947,31 @@ export class World {
     return started;
   }
   cancelInteraction(id: number): void { const p = this.players.get(id); if (p) this.interactions.cancel(p); }
-  forge(id: number, objectId: string, recipe: string, index: number, item: ItemId, now: number): boolean {
+  private enhanceError(p: Player, reason: EnhanceProblem): false {
+    p.conn.send({ t: 'enhanceError', reason });
+    return false;
+  }
+
+  /** 铁匠强化：整笔在背包副本上结算，落库确认后才发结果；失败最多降 1 级，不破碎。 */
+  enhance(id: number, objectId: string, index: number, item: ItemId, target: number, now: number): boolean {
     const p = this.players.get(id);
-    const started = !!p && this.interactions.forge(p, objectId, recipe, index, item, now);
-    if (p && started) {
-      this.cancelCast(p.id, now);
-      this.relics.cancel(p);
-      this.cancelReload(p);
-      const gun = p.publishedEquipment.mainHand && ITEMS[p.publishedEquipment.mainHand].weapon;
-      p.firearmBlockedUntil = now + (gun?.reloadMs ?? PISTOL_RELOAD_MS);
-    }
-    return started;
+    if (!p) return false;
+    if (p.dead || p.disconnectedUntil !== null) return this.enhanceError(p, 'combat');
+    if (p.lootWrites) return this.enhanceError(p, 'busy');
+    const problem = this.interactions.forgeProblem(p, objectId, now);
+    if (problem) return this.enhanceError(p, problem);
+    if (!canEquipClass(p.classId, item)) return this.enhanceError(p, 'item');
+    const result = prepareEnhance(p.bag, index, item, target, this.enhanceRandom);
+    if (typeof result === 'string') return this.enhanceError(p, result);
+    p.bag = result.bag;
+    this.cancelCast(p.id, now);
+    this.relics.cancel(p);
+    this.cancelReload(p);
+    this.commitInventory(p, () => p.conn.send({
+      t: 'enhanceResult', index, item, from: result.from, to: result.to,
+      success: result.success, downgraded: result.downgraded, gold: result.gold,
+    }));
+    return true;
   }
 
   /** 刻符文：付一次材料换三个候选符文；距离、阵营与忙碌校验和打造共用。 */
@@ -1067,7 +1101,8 @@ export class World {
     if (p.firearm.reloadUntil !== null) {
       if (now < p.firearm.reloadUntil) return;
       const gun = p.publishedEquipment.mainHand && ITEMS[p.publishedEquipment.mainHand].weapon;
-      p.firearm = { rounds: gun?.magazineSize ?? PISTOL_MAGAZINE_SIZE, reloadUntil: null };
+      p.firearm.rounds = gun?.magazineSize ?? PISTOL_MAGAZINE_SIZE;
+      p.firearm.reloadUntil = null;
       this.stats.reloadsCompleted++;
       this.sendFirearmState(p);
       this.broadcastNear(p.id, { t: 'reloadPose', id: p.id, until: null, completed: true });
@@ -1482,10 +1517,11 @@ export class World {
     if (now < p.spellReadyAt) return reject('cooldown');
     if (now < p.firearmBlockedUntil || this.interactions.busy(p.id)) return reject('busy');
     let target: Character | undefined;
+    const staffBonusRange = staffSpec(p.publishedEquipment)?.spellRange ?? 0;
     if (skill !== 'arcaneShield') {
-      if (!isPistol(p.publishedEquipment)) return reject('weapon');
+      if (!isMageFocus(p.publishedEquipment)) return reject('weapon');
       target = this.mageTarget(p, p.targetId, now);
-      if (!target || Math.hypot(target.x - p.x, target.z - p.z) > MAGE.range + (target.kind === 'monster' ? target.combatRadius : 0) ||
+      if (!target || Math.hypot(target.x - p.x, target.z - p.z) > MAGE.range + staffBonusRange + (target.kind === 'monster' ? target.combatRadius : 0) ||
         !this.pathfinder.lineOfSight(p.x, p.z, target.x, target.z)) return reject('target');
     }
     if (skill === 'arcaneBurst' && (p.moving || p.path || p.pendingTarget || p.pathJobSeq !== null || p.queued)) return reject('moving');
@@ -1494,30 +1530,42 @@ export class World {
     if (p.mana < cost) return reject('mana');
     const firstStar = skill !== 'arcaneShield' && this.mageSetActive(p, 'firststar', 5) &&
       now >= p.setRuntime.firstStarReadyAt && now - p.lastCombatAt >= SET_FIRST_STAR_OUT_OF_COMBAT_MS;
+    const overcharge = skill !== 'arcaneShield' && (p.firearm.charge ?? 0) >= MAGE_OVERCHARGE_SHOTS &&
+      Boolean(mageWeaponSpec(p.publishedEquipment));
     this.interactions.cancel(p); this.relics.cancel(p); this.cancelReload(p);
     this.stats.spellsStarted++;
     if (skill === 'arcaneBurst') {
-      p.mageCast = { id: this.nextMageCastId++, skill, start: now, until: now + def.castMs!, center: { x: target!.x, z: target!.z }, cost, firstStar };
+      p.mageCast = { id: this.nextMageCastId++, skill, start: now, until: now + def.castMs!, center: { x: target!.x, z: target!.z }, cost, firstStar, overcharge };
       p.spellReadyAt = now + MAGE.globalCooldownMs;
       this.broadcastNear(p.id, { t: 'castState', id: p.id, castId: p.mageCast.id, cast: p.mageCast });
       this.sendSkillState(p, now);
-    } else this.releaseMageSpell(p, skill, now, target ? { x: target.x, z: target.z } : p, target ? [target] : [], cost, firstStar);
+    } else this.releaseMageSpell(p, skill, now, target ? { x: target.x, z: target.z } : p, target ? [target] : [], cost, firstStar, overcharge);
     return true;
   }
 
   private releaseMageSpell(p: Player, skill: MageSpell, now: number, center: Point, targets: Character[],
-    manaCost = SKILLS[skill].manaCost!, firstStar = false): void {
+    manaCost = SKILLS[skill].manaCost!, firstStar = false, overcharge = false): void {
     p.mana -= manaCost;
     p.skillCooldowns[skill] = now + SKILLS[skill].cooldownMs;
     p.spellReadyAt = now + MAGE.globalCooldownMs;
     p.nextAttackAt = Math.max(p.nextAttackAt, now + p.stats.interval);
     p.firearmBlockedUntil = Math.max(p.firearmBlockedUntil, p.spellReadyAt);
+    const gun = mageWeaponSpec(p.publishedEquipment);
+    const staffWeapon = isStaff(p.publishedEquipment);
+    if (overcharge) {
+      p.firearm.charge = 0;
+      p.firearm.chargeUntil = null;
+      this.sendFirearmState(p);
+    }
     this.stats.spellsCompleted++;
-    this.broadcastNear(p.id, { t: 'spellRelease', id: p.id, skill, from: { x: p.x, z: p.z }, to: { x: center.x, z: center.z } });
+    this.broadcastNear(p.id, { t: 'spellRelease', id: p.id, skill, from: { x: p.x, z: p.z }, to: { x: center.x, z: center.z },
+      ...(overcharge ? { overcharge: true as const } : {}), ...(staffWeapon ? { staff: true as const } : {}),
+      ...(p.firearm.charge ? { charge: p.firearm.charge } : {}) });
     if (skill === 'arcaneShield') {
       const shieldBonus = this.mageSetActive(p, 'moonveil', 4) ? SET_MOON_SHIELD_BONUS : 0;
       const durationBonus = this.mageSetActive(p, 'moonveil', 4) ? SET_MOON_SHIELD_DURATION_MS : 0;
-      p.shieldAmount = Math.round(p.maxHp * (MAGE.shieldFraction + shieldBonus));
+      const gunShield = gun?.shieldSpellPower ?? 0;
+      p.shieldAmount = Math.round(p.maxHp * (MAGE.shieldFraction + shieldBonus + gunShield));
       p.shieldUntil = now + SKILLS.arcaneShield.durationMs + durationBonus;
       this.broadcastEffects(p, now);
     } else {
@@ -1527,6 +1575,10 @@ export class World {
       const landedHits: { target: Character; amount: number; pvp: boolean }[] = [];
       let firstStarLanded = false;
       let echoDone = false;
+      const overchargeSpec = overcharge && gun?.overcharge ? gun.overcharge : undefined;
+      const overchargePower = overchargeSpec
+        ? overchargeSpec.damage * (overchargeSpec.lowHpDouble && p.hp <= p.maxHp * .3 ? 2 : 1)
+        : 0;
       try {
         for (const target of targets) {
           // 前一个目标可能结束了切磋，必须逐个重新检查敌对关系。
@@ -1538,7 +1590,9 @@ export class World {
           if (skill !== 'arcaneBurst' && p.moving) amount *= MOVING_PISTOL_DAMAGE_MULTIPLIER;
           amount *= 1 + this.spellPower(p, skill, now, pvp, Boolean(duel));
           if (firstStar) amount *= 1 + SET_FIRST_STAR_DAMAGE_MULTIPLIER;
-          const critical = this.critRandom() < this.spellCritChance(p, now, pvp, Boolean(duel));
+          if (overchargePower) amount *= 1 + overchargePower * (pvp ? MAGE_OVERCHARGE_PVP_MULTIPLIER : 1);
+          const critRate = overchargeSpec?.critRate ?? 0;
+          const critical = this.critRandom() < this.spellCritChance(p, now, pvp, Boolean(duel)) + critRate;
           if (critical) amount *= this.spellCritDamage(p);
           const rounded = Math.max(1, Math.round(amount));
           const landed = this.dealDamage(p, target, rounded, now, undefined,
@@ -1549,7 +1603,8 @@ export class World {
           landedHits.push({ target, amount: rounded, pvp });
           if (!target.dead && skill === 'frostBolt' && !(target.kind === 'monster' && target.monsterKind === 'ancientDragon') &&
             (!duel || this.duels.pair(p.id, target.id, now))) {
-            const bonus = this.mageSetActive(p, 'frostwhisper', 4) ? SET_FROST_SLOW_BONUS_MS : 0;
+            const bonus = (this.mageSetActive(p, 'frostwhisper', 4) ? SET_FROST_SLOW_BONUS_MS : 0) +
+              (overchargeSpec?.frostMs ?? 0);
             target.frostUntil = now + (pvp ? MAGE.frostPlayerMs : MAGE.frostMonsterMs) + bonus;
             if (this.mageSetActive(p, 'frostwhisper', 4)) this.gainMana(p, SET_FROST_MANA);
             this.broadcastEffects(target, now);
@@ -1572,6 +1627,8 @@ export class World {
         this.gainMana(p, SET_FIRST_STAR_MANA);
         this.setFx(p, 'firststar', 'firstStar');
       }
+      if (overchargeSpec?.mana) this.gainMana(p, overchargeSpec.mana);
+      if (overchargeSpec?.killMana && landedHits.some(hit => hit.target.dead)) this.gainMana(p, overchargeSpec.killMana);
       // 裂界回响只在一次爆破命中至少两个目标时结算，每个目标追加主伤害的一定比例。
       if (skill === 'arcaneBurst' && this.mageSetActive(p, 'riftweaver', 5) && landedHits.length >= SET_RIFT_ECHO_MIN_TARGETS) {
         for (const hit of landedHits) {
@@ -1620,11 +1677,19 @@ export class World {
         (now - p.lastCombatAt >= REGEN_DELAY_MS ? MAGE.idleRegen : MAGE.combatRegen) + p.stats.mage.manaRegen);
       if (p.mana !== old) this.sendMana(p);
     }
+    // 星火每次命中刷新 8 秒；到点整组熄灭，客户端从 firearmState 同步。
+    if ((p.firearm.charge ?? 0) > 0 && (p.firearm.chargeUntil ?? 0) <= now) {
+      p.firearm.charge = 0;
+      p.firearm.chargeUntil = null;
+      this.sendFirearmState(p);
+    }
     const cast = p.mageCast;
     if (!cast || now < cast.until) return;
-    if (p.lootWrites || p.motion || p.moving || p.path || !isPistol(p.publishedEquipment) ||
+    if (p.lootWrites || p.motion || p.moving || p.path || !isMageFocus(p.publishedEquipment) ||
       !this.pathfinder.lineOfSight(p.x, p.z, cast.center.x, cast.center.z)) { this.cancelCast(p.id, now); return; }
-    const radius = MAGE.burstRadius + (this.mageSetActive(p, 'riftweaver', 4) ? SET_RIFT_RADIUS_BONUS : 0);
+    const overchargeSpec = cast.overcharge ? mageWeaponSpec(p.publishedEquipment)?.overcharge : undefined;
+    const radius = MAGE.burstRadius + (this.mageSetActive(p, 'riftweaver', 4) ? SET_RIFT_RADIUS_BONUS : 0) +
+      (overchargeSpec?.burstRadius ?? 0);
     const targets: Character[] = [];
     for (const cell of this.aoi.neighbors(this.aoi.cellAt(cast.center.x, cast.center.z))) for (const id of this.aoi.idsIn(cell)) {
       const target = this.mageTarget(p, id, now);
@@ -1640,7 +1705,7 @@ export class World {
     if (p.mana < cost) { this.cancelCast(p.id, now); return; }
     p.mageCast = undefined;
     this.broadcastNear(p.id, { t: 'castState', id: p.id, castId: cast.id, cast: null });
-    this.releaseMageSpell(p, 'arcaneBurst', now, cast.center, selected, cost, cast.firstStar);
+    this.releaseMageSpell(p, 'arcaneBurst', now, cast.center, selected, cost, cast.firstStar, cast.overcharge);
   }
 
   private skillDestination(e: Character, direction: Point, distance: number, repel: boolean): Point {
@@ -1661,6 +1726,7 @@ export class World {
       this.stopPlayer(e, true); this.cancelReload(e); this.interactions.cancel(e);
     } else { e.path = null; e.nextPathAt = now; }
     e.motion = { skill, from: { x: e.x, z: e.z }, to, start: now, until: now + SKILLS[skill].durationMs };
+    if (e.kind === 'player') e.staffStillSince = now;
     e.moving = true;
     this.broadcastNear(e.id, { t: 'combatMotion', id: e.id, motion: e.motion });
   }
@@ -1794,19 +1860,33 @@ export class World {
 
   equip(id: number, item: ItemId, index?: number): boolean {
     const p = this.players.get(id);
-    if (!p || p.dead || p.lootWrites || !canEquipClass(p.classId, item) || !equipFromBag(p.bag, p.equipment, p.equipmentAffixes, item, index)) return false;
+    const mainBefore = p?.equipment.mainHand;
+    if (!p || p.dead || p.lootWrites || !canEquipClass(p.classId, item) ||
+      !equipFromBag(p.bag, p.equipment, p.equipmentAffixes, item, index, p.equipmentEnhance)) return false;
     this.cancelCast(p.id);
     this.cancelReload(p);
-    this.commitInventory(p);
+    if (p.equipment.mainHand !== mainBefore) {
+      p.firearm.charge = 0;
+      p.firearm.chargeUntil = null;
+      p.staffStillSince = this.clock;
+    }
+    this.commitInventory(p, () => this.sendFirearmState(p));
     return true;
   }
 
   unequip(id: number, slot: EquipSlot = 'mainHand', expected?: ItemId): boolean {
     const p = this.players.get(id);
-    if (!p || p.dead || p.lootWrites || !unequipToBag(p.bag, p.equipment, p.equipmentAffixes, slot, expected)) return false;
+    const mainBefore = p?.equipment.mainHand;
+    if (!p || p.dead || p.lootWrites ||
+      !unequipToBag(p.bag, p.equipment, p.equipmentAffixes, slot, expected, p.equipmentEnhance)) return false;
     this.cancelCast(p.id);
     this.cancelReload(p);
-    this.commitInventory(p);
+    if (p.equipment.mainHand !== mainBefore) {
+      p.firearm.charge = 0;
+      p.firearm.chargeUntil = null;
+      p.staffStillSince = this.clock;
+    }
+    this.commitInventory(p, () => this.sendFirearmState(p));
     return true;
   }
 
@@ -1816,7 +1896,8 @@ export class World {
     const before = p.bag.slots;
     sortBag(p.bag);
     if (before.length === p.bag.slots.length && p.bag.slots.every((slot, i) =>
-      before[i]?.item === slot?.item && before[i]?.count === slot?.count)) {
+      before[i]?.item === slot?.item && before[i]?.count === slot?.count &&
+      (before[i]?.enhance ?? 0) === (slot?.enhance ?? 0))) {
       this.sendInventory(p);
     } else this.commitInventory(p);
   }
@@ -1859,6 +1940,7 @@ export class World {
     p.bag = bag;
     const stack: LootStack = { ownerId: p.characterId, item: request.item, count: request.count,
       ...(discarded?.affixes?.length ? { affixes: [...discarded.affixes] } : {}),
+      ...(discarded?.enhance ? { enhance: discarded.enhance } : {}),
       ...point, exclusiveMs: 0, lifetimeMs: DROP_LIFETIME_MS };
     this.transferLoot(p, { kind: 'discard', stacks: [stack] }, now, (transferId, settledAt) => {
       this.restoreLoot({ ...stack, key: lootKey(transferId, stack.item), settledAt,
@@ -1883,9 +1965,13 @@ export class World {
   }
 
   /** 玩家把背包里的物品卖给商人；右键出售可以指定准确的格子。 */
-  sell(id: number, item: ItemId, count: number, index?: number): boolean {
+  sell(id: number, item: ItemId, count: number, index?: number, expectedEnhance = 0): boolean {
     const p = this.players.get(id);
     if (!p || !this.canTrade(p) || sellProblem(bagTotals(p.bag), item, count) !== null) return false;
+    const stack = index === undefined ? null : p.bag.slots[index];
+    if (ITEMS[item].slot && (index === undefined || count !== 1 || stack?.item !== item ||
+      (stack.enhance ?? 0) !== expectedEnhance)) return false;
+    if (stack && expectedEnhance !== 0 && (stack.enhance ?? 0) !== expectedEnhance) return false;
     if (!takeFromBag(p.bag, item, count, index)) return false;
     p.bag.gold += ITEMS[item].sellPrice! * count;
     this.stats.sold += count;
@@ -1973,7 +2059,7 @@ export class World {
    */
   spawnDrop(item: ItemId, count: number, x: number, z: number, now: number,
     affixes?: readonly Affix[], noCredit = false, partyEligibleIds?: readonly number[],
-    reservedFor?: { characterId: number; until: number }): number {
+    reservedFor?: { characterId: number; until: number }, enhance = 0): number {
     const drop: Drop = {
       kind: 'drop',
       id: this.nextId++,
@@ -1982,6 +2068,7 @@ export class World {
       item,
       count,
       ...(affixes?.length ? { affixes: [...affixes] } : {}),
+      ...(enhance > 0 ? { enhance } : {}),
       pickableAt: now + DROP_PICKUP_DELAY_MS,
       expireAt: now + DROP_LIFETIME_MS,
       ...(noCredit ? { noCredit: true } : {}),
@@ -1993,7 +2080,7 @@ export class World {
   }
 
   restoreLoot(stack: SavedLootStack): void {
-    const { key, ownerId, item, count, x, z, settledAt, affixes } = stack;
+    const { key, ownerId, item, count, x, z, settledAt, affixes, enhance } = stack;
     const publicAt = stack.publicAt ?? settledAt + PVP_LOOT_EXCLUSIVE_MS;
     const expiresAt = stack.expiresAt ?? settledAt + DROP_LIFETIME_MS;
     // 新落地的堆只带相对时长，读库的堆带绝对时间；两条路径都换算成服务器时钟。
@@ -2004,6 +2091,7 @@ export class World {
     this.addDrop({
       kind: 'drop', id: this.nextId++, x, z, item, count,
       ...(affixes?.length ? { affixes: [...affixes] } : {}),
+      ...(enhance ? { enhance } : {}),
       pickableAt: settledAt + DROP_PICKUP_DELAY_MS,
       expireAt: expiresAt,
       persistent: { key, ownerId, publicAt, reserved: false, ownerOnly: publicAt >= expiresAt },
@@ -2626,6 +2714,10 @@ export class World {
       power += pvpTarget ? SET_SUNDRAKE_PVP_SPELL_POWER : SET_SUNDRAKE_SPELL_POWER;
     }
     if (skill === 'arcaneBurst') power += p.stats.mage.burstPower;
+    const staff = staffSpec(p.publishedEquipment);
+    if (staff && now - p.staffStillSince >= staff.stillMs) {
+      power += staff.stillSpellPower * (pvpTarget ? .6 : 1);
+    }
     return Math.min(SET_SPELL_POWER_CAP, power);
   }
 
@@ -2751,9 +2843,12 @@ export class World {
     }
     if (p.motion || now < p.nextAttackAt) return;
     const pistol = isPistol(p.publishedEquipment);
+    const staff = isStaff(p.publishedEquipment);
     if ((pistol || isPistol(p.equipment)) && (p.lootWrites || !this.canHandleFirearm(p, now)
       || p.firearm.rounds === 0 || p.firearm.reloadUntil !== null ||
       (target.kind === 'monster' && this.inSafeZone(p.x, p.z)))) return;
+    if (staff && p.lootWrites) return;
+    if ((pistol || staff) && target.kind === 'monster' && this.inSafeZone(p.x, p.z)) return;
     const reach = attackProfile(p.publishedEquipment).range + (target.kind === 'monster' ? target.combatRadius : 0);
     if (Math.hypot(target.x - p.x, target.z - p.z) > reach) return;
     if (!this.pathfinder.lineOfSight(p.x, p.z, target.x, target.z)) return;
@@ -2780,7 +2875,7 @@ export class World {
       this.sendSkillState(p, now);
       this.broadcastEffects(p, now);
     }
-    if ((p.armorBreakUntil ?? 0) > now && !pistol && !(target.kind === 'player' && (target.dodgeUntil ?? 0) > now) &&
+    if ((p.armorBreakUntil ?? 0) > now && !pistol && !staff && !(target.kind === 'player' && (target.dodgeUntil ?? 0) > now) &&
       !this.jumpAvoids(target, now, 'melee')) {
       p.armorBreakUntil = undefined;
       target.brokenArmorUntil = now + ARMOR_BREAK_MS + (this.setActive(p, 'breaker', 4) ? 2_000 : 0);
@@ -2794,8 +2889,8 @@ export class World {
     if ((target.brokenArmorUntil ?? 0) > now && this.setActive(p, 'breaker', 2)) {
       damage = Math.max(1, Math.round(damage * 1.08));
     }
-    if (pistol && p.moving) {
-      damage = Math.max(1, Math.round(damage * MOVING_PISTOL_DAMAGE_MULTIPLIER));
+    if ((pistol || staff) && p.moving) {
+      damage = Math.max(1, Math.round(damage * (pistol ? MOVING_PISTOL_DAMAGE_MULTIPLIER : MOVING_STAFF_DAMAGE_MULTIPLIER)));
     }
     // 暴击在所有加成之后结算，所以蓄力重击、战意爆发和破甲都能被暴击放大。
     const crit = this.critRandom() < p.stats.critRate;
@@ -2817,13 +2912,18 @@ export class World {
       this.sendFirearmState(p);
     }
     const hpBefore = target.hp;
-    const landed = this.dealDamage(p, target, damage, now, pistol ? {
+    const landed = this.dealDamage(p, target, damage, now, (pistol || staff) ? {
       origin: { x: p.x, z: p.z }, target: { x: target.x, z: target.z }, interval: p.nextAttackAt - now,
-    } : undefined, skillFx, pistol ? 'ranged' : 'melee');
+    } : undefined, skillFx, (pistol || staff) ? 'ranged' : 'melee');
     if (!landed) return;
+    if (!staff && mageWeaponSpec(p.publishedEquipment) && target.hp < hpBefore) {
+      p.firearm.charge = Math.min(MAGE_OVERCHARGE_SHOTS, (p.firearm.charge ?? 0) + 1);
+      p.firearm.chargeUntil = now + MAGE_CHARGE_EXTINGUISH_MS;
+      this.sendFirearmState(p);
+    }
     if (ambush) this.setFx(p, 'pioneer', 'ambush', damage, true);
     if (target.hp < hpBefore) this.spreadBreakerArmor(p, target, now);
-    if (crit && !pistol && !target.dead && this.setActive(p, 'windstalker', 5) &&
+    if (crit && !pistol && !staff && !target.dead && this.setActive(p, 'windstalker', 5) &&
       now >= p.setRuntime.windExtraReadyAt) {
       const chance = pvpTarget ? SET_WIND_EXTRA_PVP_CHANCE : SET_WIND_EXTRA_CHANCE;
       if (this.setRandom() < chance) {
@@ -2840,9 +2940,11 @@ export class World {
   private playerMissAttack(p: Player, now: number): void {
     if (p.motion || p.mageCast || now < p.nextAttackAt) return;
     const pistol = isPistol(p.publishedEquipment);
+    const staff = isStaff(p.publishedEquipment);
     const dry = pistol && this.inSafeZone(p.x, p.z);
     if ((pistol || isPistol(p.equipment)) && (p.lootWrites || !this.canHandleFirearm(p, now)
       || (!dry && p.firearm.rounds === 0) || p.firearm.reloadUntil !== null)) return;
+    if (staff && p.lootWrites) return;
     const interval = p.stats.interval * (p.battleFuryUntil > now ? BATTLE_FURY_INTERVAL_MULTIPLIER : 1) *
       (this.setActive(p, 'windstalker', 4) && p.setRuntime.windHasteUntil > now ? 0.9 : 1) *
       (this.dragonBloodActive(p, now) ? SET_DRAGON_BLOOD_INTERVAL_MULTIPLIER : 1);
@@ -2853,7 +2955,7 @@ export class World {
       this.sendFirearmState(p);
     }
     this.broadcastNear(p.id, { t: 'attackMiss', id: p.id, direction: { ...p.attackDirection },
-      ...(pistol ? { shot: { interval, ...(dry ? { dry: true as const } : {}) } } : {}) });
+      ...(pistol || staff ? { shot: { interval, ...(dry ? { dry: true as const } : {}) } } : {}) });
   }
 
   private attackTarget(p: Player, targetId: number, now = this.clock): Character | undefined {
@@ -3248,6 +3350,9 @@ export class World {
       e.repelUntil = e.armorBreakUntil = e.dodgeUntil = undefined;
       e.rationsUntil = e.nextRationAt = e.fireResistUntil = undefined;
       e.firearm.rounds = 0;
+      e.firearm.charge = 0;
+      e.firearm.chargeUntil = null;
+      e.staffStillSince = now;
       this.cancelReload(e);
       this.sendFirearmState(e);
       this.stopPlayer(e);
@@ -3359,6 +3464,7 @@ export class World {
         characterId => damage.get(characterId) ?? 0, characterId => frozen.get(characterId) ?? 0),
       this.ownerPartyMode(threat, now, this.topDamage(battle).characterId));
     battle.drop = this.dragonEquipmentStack(boss, battle);
+    battle.mageDrop = this.dragonMageWeaponStack(boss, battle);
     this.broadcastAll({ t: 'bossStatus', status: this.dragon.status });
     this.dragon.remember(battle.rewards);
     // 固定钟点刷新：击败后不再单独计时，等下一个刷新钟点。
@@ -3372,6 +3478,7 @@ export class World {
       this.dragon.confirm(battle.encounter, nextSpawnAt);
       this.broadcastAll({ t: 'bossStatus', status: this.dragon.status });
       this.dropDragonEquipment(battle, settledAt);
+      this.dropDragonMageWeapon(battle, settledAt);
     };
     if (this.persistence) {
       if (!this.persistence.settleDragon) throw new Error('存档缺少巨龙结算接口');
@@ -3411,6 +3518,31 @@ export class World {
     const stack = battle.drop;
     this.restoreLoot({ ...stack, key: dragonDropKey(battle), settledAt,
       publicAt: settledAt + (stack.exclusiveMs ?? 0), expiresAt: settledAt + DROP_LIFETIME_MS });
+  }
+
+  /** 2% 单独判定；没有在线法师参与时不消耗随机数。结果必须在场次提交前冻结。 */
+  private dragonMageWeaponStack(boss: Monster, battle: DragonBattle): LootStack | null {
+    let mage: Player | undefined;
+    let top = -1;
+    for (const candidate of battle.candidates) {
+      const p = this.characters.get(candidate.characterId);
+      if (!p || p.dead || p.disconnectedUntil !== null || p.classId !== 'mage') continue;
+      if (candidate.damage > top) { mage = p; top = candidate.damage; }
+    }
+    if (!mage) return null;
+    const weapon = rollMageWeaponDrop(30, this.mageRandom, false, true);
+    if (!weapon) return null;
+    return { ownerId: mage.characterId, item: weapon, count: 1, x: boss.x, z: boss.z,
+      exclusiveMs: 10_000, lifetimeMs: DROP_LIFETIME_MS,
+      party: { eligibleIds: [mage.characterId], publicMs: 10_000,
+        reserved: { characterId: mage.characterId, reservedMs: 10_000 } } };
+  }
+
+  private dropDragonMageWeapon(battle: DragonBattle, settledAt: number | null): void {
+    if (settledAt === null || !battle.mageDrop || settledAt + DROP_LIFETIME_MS <= this.clock) return;
+    const stack = battle.mageDrop;
+    this.restoreLoot({ ...stack, key: dragonMageDropKey(battle), settledAt,
+      publicAt: settledAt + 10_000, expiresAt: settledAt + DROP_LIFETIME_MS });
   }
 
   private grantPendingDragonRewards(p: Player, now: number): void {
@@ -3593,6 +3725,23 @@ export class World {
     for (const { item, count, x, z } of batch) {
       this.spawnDrop(item, count, x, z, now, undefined, false, eligibleIds, reservedFor);
     }
+    // 法师武器只判定一次；没有在线法师贡献时完全不读随机数，普通掉落序列不受影响。
+    let mage: Player | undefined;
+    let mageDamage = -1;
+    for (const [id, contribution] of m.contributions) {
+      const p = this.players.get(id);
+      if (!p || p.dead || p.classId !== 'mage') continue;
+      if (contribution.damage > mageDamage) { mage = p; mageDamage = contribution.damage; }
+    }
+    if (mage) {
+      const weapon = rollMageWeaponDrop(m.level, this.mageRandom, m.elite,
+        m.monsterKind === 'ancientDragon');
+      if (weapon) {
+        const point = this.scatterPoint(m, angle - Math.PI / 4);
+        this.spawnDrop(weapon, 1, point.x, point.z, now, undefined, false, undefined,
+          { characterId: mage.characterId, until: now + 10_000 });
+      }
+    }
   }
 
   /** 击杀瞬间仇恨占比达到达标线的在场玩家，按永久角色编号返回。 */
@@ -3704,12 +3853,15 @@ export class World {
         this.checkpoint(p);
       }
       if (EQUIP_SLOTS.some(slot => p.equipment[slot] !== p.publishedEquipment[slot]
-        || !sameAffixes(p.equipmentAffixes[slot], p.publishedAffixes[slot]))) {
+        || !sameAffixes(p.equipmentAffixes[slot], p.publishedAffixes[slot])
+        || (p.equipmentEnhance[slot] ?? 0) !== (p.publishedEnhance[slot] ?? 0))) {
         p.publishedEquipment = { ...p.equipment };
         p.publishedAffixes = { ...p.equipmentAffixes };
-        p.stats = combatStats(p.equipment, p.equipmentAffixes);
+        p.publishedEnhance = { ...p.equipmentEnhance };
+        p.stats = combatStats(p.equipment, p.equipmentAffixes, p.equipmentEnhance);
         this.syncSetRuntime(p, this.clock);
-        this.broadcastNear(p.id, { t: 'equipment', id: p.id, equipment: { ...p.equipment } });
+        this.broadcastNear(p.id, { t: 'equipment', id: p.id, equipment: { ...p.equipment },
+          ...(Object.keys(p.equipmentEnhance).length ? { equipmentEnhance: { ...p.equipmentEnhance } } : {}) });
       }
     };
     if (this.persistence) this.persistence.transfer(p.characterId, this.getSaveState(p.id)!, change, confirm);
@@ -3748,7 +3900,7 @@ export class World {
     if (drop.partyEligibleIds && !drop.partyEligibleIds.includes(p.characterId) && now < (drop.partyPublicAt ?? 0)) return false;
     const dx = drop.x - p.x, dz = drop.z - p.z;
     if (dx * dx + dz * dz > radius * radius) return false;
-    if (bagRoom(p.bag, drop.item) <= 0) return false;
+    if (bagRoom(p.bag, drop.item, drop.enhance ?? 0) <= 0) return false;
     return this.pathfinder.lineOfSight(p.x, p.z, drop.x, drop.z);
   }
 
@@ -3767,14 +3919,14 @@ export class World {
     for (const drop of near) {
       if (!this.canPickUp(p, drop, radius, now)) continue;
       if (planned && this.nearestPickers.get(drop.id) !== p) continue;
-      const room = bagRoom(p.bag, drop.item);
+      const room = bagRoom(p.bag, drop.item, drop.enhance ?? 0);
       if (drop.persistent) {
         this.pickUpPersistent(p, drop, Math.min(room, drop.count), now);
         // 这次交易的快照也包含刚捡到的普通物品，一起在确认后发送。
         if (drop.item !== 'gold' && this.creditWeekly(p, 'collect')) this.sendQuests(p);
         return;
       }
-      this.consumeDrop(drop, putInBag(p.bag, drop.item, drop.count, drop.affixes));
+      this.consumeDrop(drop, putInBag(p.bag, drop.item, drop.count, drop.affixes, drop.enhance ?? 0));
       this.stats.pickedUp++;
       changed = true;
       if (drop.item !== 'gold' && this.creditWeekly(p, 'collect')) weeklyChanged = true;
@@ -3799,7 +3951,7 @@ export class World {
   private pickUpPersistent(p: Player, drop: Drop, count: number, now: number): void {
     const persistent = drop.persistent!;
     persistent.reserved = true;
-    putInBag(p.bag, drop.item, count, drop.affixes);
+    putInBag(p.bag, drop.item, count, drop.affixes, drop.enhance ?? 0);
     this.transferLoot(p, { kind: 'pickup', key: persistent.key, before: drop.count, count }, now, () => {
       persistent.reserved = false;
       this.stats.pickedUp++;
@@ -3840,6 +3992,7 @@ export class World {
     if (p.lootWrites > 0) return;
     p.conn.send({ t: 'inv', gold: p.bag.gold, slots: cloneSlots(p.bag.slots), equipment: { ...p.equipment },
       ...(Object.keys(p.equipmentAffixes).length ? { equipmentAffixes: { ...p.equipmentAffixes } } : {}),
+      ...(Object.keys(p.equipmentEnhance).length ? { equipmentEnhance: { ...p.equipmentEnhance } } : {}),
       ...(Object.keys(p.runes).length ? { runes: { ...p.runes } } : {}),
       ...(p.diedInPvp ? { lostInPvp: true } : {}), ...(p.discarded ? { discarded: p.discarded } : {}),
       ...(p.warehouseChange ? { warehouseChange: p.warehouseChange } : {}) });
@@ -4205,6 +4358,7 @@ function info(e: Entity): EntityInfo {
   if (e.kind === 'drop') {
     return { id: e.id, kind: 'drop', x: e.x, z: e.z, item: e.item, count: e.count,
       ...(e.affixes?.length ? { affixes: [...e.affixes] } : {}),
+      ...(e.enhance ? { enhance: e.enhance } : {}),
       ...(e.persistent && !e.persistent.ownerOnly ? { publicAt: e.persistent.publicAt } : {}),
       ...(e.persistent?.ownerOnly ? { ownerOnly: true as const } : {}),
       ...(e.reservedFor ? { reservedFor: { ...e.reservedFor } } : {}) };
@@ -4232,6 +4386,7 @@ function info(e: Entity): EntityInfo {
     if (e.targetId) out.combatTargetId = e.targetId;
     if (e.restAt) out.restAt = { ...e.restAt };
     if (Object.keys(e.publishedEquipment).length) out.equipment = { ...e.publishedEquipment };
+    if (Object.keys(e.publishedEnhance).length) out.equipmentEnhance = { ...e.publishedEnhance };
     if (e.faction) out.faction = e.faction;
     if (e.appearance) out.appearance = e.appearance;
     if (e.dead) out.respawnAt = e.respawnAt;

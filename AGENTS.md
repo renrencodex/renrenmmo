@@ -137,8 +137,26 @@ pnpm capacity --count 1000 --suite   # 单世界容量测试，使用独立测�
 - 规则都集中在 `shared/src/runes.ts`：符文袋 `RunePouch`（按「种类_档位」计数，不占背包格子，随角色物品事务落库到 `characters.runes`）、配方 `RUNE_RECIPES`、候选 `rollRuneCandidates`、镶嵌与拆卸 `socketRune` / `unsocketRune`、镶嵌目标 `RuneTarget` 与 `readRuneTarget`、玩家文案 `RUNE_ERRORS`。改数值或文案只改这一处，并同步 `README.md`、`docs/EQUIPMENT_AFFIXES.md` 和 `docs/PLAYER_CATALOG.md`。
 - 刻符文：铁匠按配方收一次材料（`runeRollProblem` / `payRuneRoll`），抽三个种类互不相同的候选，材料落库确认后才发 `runeOffer`；玩家三选一（`runeChoose`）存进符文袋，其余作废；重新刻作废当前候选，材料不退。候选只存在 `Player.runeOffer` 里，不落库，重连时由 `welcome` 补发，离场即丢。
 - 镶嵌与拆卸都免费、随时可换，目标是背包格或已穿戴部位；结果随已确认的 `inv` 与 `equipment` 一起发布，失败发 `runeError`，不要再加“镶嵌结果”消息。平衡闸门只有槽位数（`runeSockets`：十二套阶级套装件 1 个，其余 2 个）和品质档位上限（`affixMaxTier`），改这两个值要重新评估数值。
-- 打造时原装备上的符文跟着新装备走，新装备带不走的（超出槽位或品质档位上限）由 `runesCarriedByForge` 算出并还进符文袋，不能像旧词条那样直接丢掉。
+- 强化不替换物品，只把原格的 `enhance` 加一或减一，因此不会移动、覆盖或丢弃符文；不要再调用 `runesCarriedByForge` 处理强化。
 - 客户端只在铁匠面板的符文页和背包详情里用按钮操作，手机不依赖拖放；成功声效跟随已确认的 `runeOffer`，不跟随请求。
+
+**铁匠强化**
+
+- v0.23.0 起铁匠不再产出装备或武器；`FORGE_RECIPES`、`prepareForge`、`forge` 消息和打造页面已删除。布料、皮革、板甲、武器和法师武器都通过掉落、宝箱、功勋、任务或商店获取，铁匠只保留强化和符文两页。
+- 纯规则在 `shared/src/enhance.ts`：`ENHANCE_SUCCESS_BY_TARGET` 依次为 100%／95%／90%／85%／75%／65%／55%／40%／25%／10%，失败固定 50% 降 1 级、50% 保持，最低 +0，不破碎；金币为 `3 × 物品阶 × 目标等级`，不消耗材料。`prepareEnhance` 的随机顺序固定为「成功率 → 失败降级」，100% 成功率不读随机数。
+- 协议是 `enhance`、`enhanceResult`、`enhanceError`。服务器只允许背包原格、存活、站定、脱战、非施法/符文/换弹/写库状态，并在 `commitInventory` 确认后发布结果；确认前禁止重复强化、存仓、出售、丢弃或装备该格。
+- 强化等级随 `BagStack.enhance`、`equipmentEnhance` 存档一起搬运；`readEnhanceMap` 只保留实际穿戴部位。武器每级 +3% 武器伤害，法师武器和法杖每级额外 +1% 法术伤害，护甲每级 +2% 护甲，法伤受 `SET_SPELL_POWER_CAP` 限制。强化不改变符文、词条、套装归属。
+- 客户端 `EnhancePanel`（文件名沿用 `enhancePanel.ts`）只列背包可强化装备，穿戴中的先卸下；显示 `+N`、成功率、失败说明和金币缺口。不要在客户端本地扣金币或预判成败。
+
+**法师武器**
+
+- 七阶魔铳在 `apprentice_pistol`、`mage_pistol_2..7`，七阶法杖在 `mage_staff_1..7`；都 `classOnly: 'mage'`，双手主手，装备时清空副手。`canEquipClass` 允许法师使用 pistol、staff 和布甲。
+- 法杖 `weapon.kind = 'staff'`，12 米星辉弹、无弹匣、无换弹，不写 `firearm.rounds`、不产生 `reloadPose`；移动伤害 ×0.8，村内不能攻击怪物。`attackProfile` 的法杖客户端停步/保持距离必须小于服务端 12 米。
+- 魔铳星火存 `Player.firearm.charge/chargeUntil`，普通射击实际命中 +1、最多 3 层，8 秒无命中熄灭；下一发伤害法术消耗并触发该阶过载。过载只放大主伤害，不继承回响、吸血、反甲、符文追加，PvP ×0.6；奥术爆破在开始读条时记录、完成时消费。
+- 法杖星穹共鸣只存在 `Player.staffStillSince`：站定 1.5 秒后按阶加法伤和射程，移动、寻路、翻滚、震退、换武器清零；不写入 `combatStats`、不落库、不发快照字段。法术射程加成为 Ⅰ–Ⅲ +1 米、Ⅳ–Ⅶ +2 米，不改 `MAGE.range = 10`。
+- 法师武器掉落在普通怪 `dropLoot` 末尾单独判定，且只在击杀贡献里有在线、存活法师时执行；不占用战士原有掉落随机序列。Ⅱ–Ⅶ 同阶 50% 魔铳/50% 法杖，Ⅰ 阶只出法杖；普通怪 1.0%→0.08%，精锐 ×5。巨龙另有 2% 概率只出 `mage_staff_7`，结果在场次提交前冻结，并与场次及其他掉落原子落库。最高伤害法师保留 10 秒，不进入队伍随机归属。
+- 全部法师魔铳沿用普通手枪的 8 发弹匣；切换主手、断线与重连清空星火，但换弹保留星火。`firearmState` 必须同步星火及到期时间。
+- 法杖模型由 `tools/models/build-staff.mjs` 从 CC0 `staff-source.glb` 缩放/染色生成，不能改成程序化替代网格。法杖使用施法动作，不进入手枪的瞄准/换弹动画。
 
 **手枪与换弹**
 
@@ -179,7 +197,7 @@ pnpm capacity --count 1000 --suite   # 单世界容量测试，使用独立测�
 - `world_chests` 以地图种子、布局版本和对象 ID 为键。条件冲突与网络失败分别处理：冲突清理该角色依赖快照并断开连接，从存档恢复；网络失败保留事务排队重试。冷却从数据库确认时间开始，重启不重置。
 - 宝箱存档键统一使用 `chestWorldKey` 与独立的 `CHEST_LAYOUT_VERSION`；新增剧情点只递增地图版本，不能顺带重置已有宝箱。调整宝箱布局时另行处理存档兼容。
 - 休息姿态通过可靠 `restPose` 和进入视野时的 `restAt` 同步，不增加移动快照字段或存档。客户端等插值停止移动后恢复坐姿，移动和受击立即抢占。成功声效、火花和成品提示必须跟随已确认的状态／背包变化，不能跟随请求。
-- 打造只调用 shared 的 `prepareForge`，校验原格和原物品后原格替换，不操作穿戴件。营火不是安全区，休息必须显式启动，行动或受伤立即中断。
+- 强化只调用 shared 的 `prepareEnhance`，校验原格、原物品和逐级目标后在背包副本上扣金币、判定成功/降级，不操作穿戴件。营火不是安全区，休息必须显式启动，行动或受伤立即中断。
 - `build-props.mjs` 读取真实素材生成四个场景包；宝箱要保留骨骼动画并独立克隆骨架，静态装饰按分块和材质合批。禁止生成替代模型。
 
 **共用的规则放在 shared**

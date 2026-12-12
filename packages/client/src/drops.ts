@@ -40,6 +40,13 @@ const ITEM_LOOKS: Partial<Record<ItemId, ItemLook>> = {
   potion: { scale: 3, tint: [1.15, 1.15, 1.15], color: 0xff5a5a },
   sword: { scale: 1.2, tint: [1.1, 1.1, 1.1], color: 0x9fd8ff, tilt: 1.05, held: { grip: -0.04, scale: 0.85 } },
   pistol_1: { scale: 2, tint: [1, 1, 1], color: COMMON_GLOW, tilt: 1.4, held: { grip: 0, scale: 1 } },
+  mage_staff_1: { scale: .95, tint: [1, 1, 1], color: COMMON_GLOW, tilt: 1.35, held: { grip: .6, scale: 1 } },
+  mage_staff_2: { scale: .95, tint: [1, 1, 1], color: FINE_GLOW, tilt: 1.35, held: { grip: .6, scale: 1 } },
+  mage_staff_3: { scale: .95, tint: [1, 1, 1], color: FINE_GLOW, tilt: 1.35, held: { grip: .6, scale: 1 } },
+  mage_staff_4: { scale: .95, tint: [1, 1, 1], color: RARE_GLOW, tilt: 1.35, held: { grip: .6, scale: 1 } },
+  mage_staff_5: { scale: .95, tint: [1, 1, 1], color: RARE_GLOW, tilt: 1.35, held: { grip: .6, scale: 1 } },
+  mage_staff_6: { scale: .95, tint: [1, 1, 1], color: RARE_GLOW, tilt: 1.35, held: { grip: .6, scale: 1 } },
+  mage_staff_7: { scale: .95, tint: [1, 1, 1], color: 0xffaf42, tilt: 1.35, held: { grip: .6, scale: 1 } },
   rations: quaterniusLook(2.2, COMMON_GLOW),
   concentrated_potion: quaterniusLook(2.8, FINE_GLOW),
   treasure_scroll: quaterniusLook(2.4, FINE_GLOW),
@@ -86,7 +93,7 @@ function itemLook(id: ItemId): ItemLook {
   const def = ITEMS[id];
   const held = def.weapon?.kind === 'blade' ? { grip: 0, scale: 1 } :
     def.weapon?.kind === 'axe' ? { grip: 0, scale: 1 } :
-      def.weapon?.kind === 'hammer' || def.weapon?.kind === 'pistol' ? { grip: 0, scale: 1 } : undefined;
+      def.weapon?.kind === 'hammer' || def.weapon?.kind === 'pistol' || def.weapon?.kind === 'staff' ? { grip: 0, scale: 1 } : undefined;
   return { scale: def.weapon ? 1.2 : def.slot === 'chest' || def.slot === 'offHand' ? 1.6 : 2.8,
     tint: equipmentTint(id), color: { common: COMMON_GLOW, fine: FINE_GLOW, rare: RARE_GLOW, legendary: 0xffaf42 }[def.quality],
     tilt: def.weapon ? 0.94 : 0.16, held };

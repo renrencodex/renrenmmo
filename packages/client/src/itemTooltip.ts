@@ -1,15 +1,18 @@
 import {
   affixValue,
+  attackDamage,
   combatStats,
+  enhanceName,
   equipmentAffixesWithItem,
   equipmentWithItem,
   ITEMS,
+  PLAYER_ATTACK_DAMAGE,
   levelDamage,
   QUALITY_NAMES,
   setInfoFor,
   SLOT_NAMES,
 } from '@mmo/shared';
-import type { Affix, AffixMap, Equipment, EquipSlot, ItemId, Quality } from '@mmo/shared';
+import type { Affix, AffixMap, EnhanceMap, Equipment, EquipSlot, ItemId, Quality } from '@mmo/shared';
 import { itemIcon, uiText } from './ui';
 import { weaponEnchantment } from './enchantments';
 
@@ -63,6 +66,8 @@ export interface ItemTooltipRequest {
   equipped?: boolean;
   /** 这件装备携带的随机词条。 */
   affixes?: readonly Affix[];
+  /** 这件装备的铁匠强化等级。 */
+  enhance?: number;
 }
 
 const AFFIX_LABELS = { critRate: '暴击率', critDamage: '暴击伤害', lifesteal: '吸血', thorns: '反甲', threat: '仇恨' } as const;
@@ -74,12 +79,15 @@ export function equipmentSlotTooltipRequest(
   candidate?: ItemId,
   affixes: AffixMap = {},
   candidateAffixes?: readonly Affix[],
+  enhances: EnhanceMap = {},
+  candidateEnhance = 0,
 ): ItemTooltipRequest | null {
   const preview = (candidate ? equipmentWithItem(equipment, candidate) : equipment)[slot];
   if (!preview) return null;
   const current = equipment[slot] === preview;
   const itemAffixes = candidate ? candidateAffixes : affixes[slot];
-  return { item: preview, equipped: current, ...(itemAffixes ? { affixes: itemAffixes } : {}) };
+  const level = candidate ? candidateEnhance : enhances[slot] ?? 0;
+  return { item: preview, equipped: current, ...(itemAffixes ? { affixes: itemAffixes } : {}), ...(level ? { enhance: level } : {}) };
 }
 
 type TooltipOwner = object | string | number;
@@ -119,9 +127,11 @@ export function buildItemTooltip(
   equipment: Equipment = {},
   level = 1,
   equippedAffixes: AffixMap = {},
+  equippedEnhance: EnhanceMap = {},
 ): ItemTooltipModel {
   const { item } = request;
   const def = ITEMS[item];
+  const enhance = request.enhance ?? 0;
   // 背包里的试穿候选按“穿上以后”的件数显示；已装备同款按当前状态显示。
   const setGear = def.slot && !request.equipped && equipment[def.slot] !== item
     ? equipmentWithItem(equipment, item)
@@ -134,14 +144,27 @@ export function buildItemTooltip(
   const enchantment = weaponEnchantment(item);
   if (enchantment) stats.push({ label: '附魔', value: enchantment.name });
   if (def.weapon) {
-    stats.push({ label: '攻击力', value: `+${def.weapon.damage}` });
+    stats.push({ label: '攻击力', value: `+${attackDamage(item, enhance) - PLAYER_ATTACK_DAMAGE}` });
     stats.push({ label: '攻击间隔', value: `${number(def.weapon.interval / 1000)} 秒` });
     if (def.weapon.range) stats.push({ label: '射程', value: `${def.weapon.range} 米` });
     if (def.weapon.magazineSize) stats.push({ label: '弹匣', value: `${def.weapon.magazineSize} 发 · 无限备用弹药` });
     if (def.weapon.reloadMs) stats.push({ label: '换弹时间', value: `${def.weapon.reloadMs / 1000} 秒` });
+    if (def.weapon.kind === 'staff') stats.push({ label: '双手', value: '占用主手，装备时清空副手' });
   }
-  if (def.armor) stats.push({ label: '护甲', value: `+${def.armor}` });
+  if (def.armor) stats.push({ label: '护甲', value: `+${Math.round(def.armor * (1 + .02 * enhance))}` });
   if (def.regen) stats.push({ label: '脱战回复', value: `+${number(def.regen)}/秒` });
+  if (def.mageWeapon) {
+    stats.push({ label: '法术伤害', value: `+${Math.round((def.mageWeapon.spellPower + .01 * enhance) * 100)}%` });
+    stats.push({ label: '法力回复', value: `+${number(def.mageWeapon.manaRegen)}/秒` });
+    stats.push({ label: '星火过载', value: `满 3 层强化下一发伤害法术 +${Math.round(def.mageWeapon.overcharge.damage * 100)}%` });
+    if (def.mageWeapon.shieldSpellPower) stats.push({ label: '护盾强化', value: `奥术护盾 +${Math.round(def.mageWeapon.shieldSpellPower * 100)}% 最大生命` });
+  }
+  if (def.staffWeapon) {
+    stats.push({ label: '法术伤害', value: `+${Math.round((def.staffWeapon.spellPower + .01 * enhance) * 100)}%` });
+    stats.push({ label: '法力回复', value: `+${number(def.staffWeapon.manaRegen)}/秒` });
+    stats.push({ label: '星穹共鸣', value: `站定 ${number(def.staffWeapon.stillMs / 1000)} 秒后法术伤害 +${Math.round(def.staffWeapon.stillSpellPower * 100)}%` });
+    stats.push({ label: '法术射程', value: `+${def.staffWeapon.spellRange} 米` });
+  }
   if (def.manaRestore) stats.push({ label: '使用效果', value: `恢复 ${def.manaRestore} 点法力 · 仅法师` });
   if (def.heal) {
     stats.push({
@@ -150,7 +173,7 @@ export function buildItemTooltip(
     });
   }
   if (def.useEffect) stats.push({ label: '使用效果', value: def.description ?? '使用后生效' });
-  if (def.craftLevel) stats.push({ label: '打造等级', value: `${def.craftLevel} 级` });
+  if (def.craftLevel) stats.push({ label: '需求等级', value: `${def.craftLevel} 级` });
   if (def.weapon?.brokenMonsterBonus) stats.push({ label: '破甲伤害', value: `+${Math.round(def.weapon.brokenMonsterBonus * 100)}%` });
 
   let status: string | undefined;
@@ -160,9 +183,10 @@ export function buildItemTooltip(
     if (request.equipped) status = '当前已装备';
     else if (same) status = '已装备同款';
     else {
-      const before = combatStats(equipment, equippedAffixes);
+      const before = combatStats(equipment, equippedAffixes, equippedEnhance);
       const after = combatStats(equipmentWithItem(equipment, item),
-        equipmentAffixesWithItem(equipment, equippedAffixes, item, request.affixes ?? []));
+        equipmentAffixesWithItem(equipment, equippedAffixes, item, request.affixes ?? []),
+        { ...equippedEnhance, [def.slot]: enhance });
       const values = [
         {
           label: '攻击力', before: levelDamage(before.damage, level), after: levelDamage(after.damage, level),
@@ -208,7 +232,7 @@ export function buildItemTooltip(
 
   return {
     item,
-    name: def.name,
+    name: enhanceName(def.name, enhance),
     quality: def.quality,
     meta: `${QUALITY_NAMES[def.quality]} · ${def.tier} 阶 · ${category(item)}`,
     ...(request.count === undefined ? {} : { count: request.count.toLocaleString('zh-CN') }),
@@ -244,6 +268,7 @@ export class ItemTooltip {
   readonly element = document.createElement('aside');
   private equipment: Equipment = {};
   private affixes: AffixMap = {};
+  private enhances: EnhanceMap = {};
   private level = 1;
   private active?: TooltipState;
   private pending?: TooltipState;
@@ -262,9 +287,10 @@ export class ItemTooltip {
     document.addEventListener('keydown', this.onKeyDown, true);
   }
 
-  setEquipment(equipment: Equipment, affixes: AffixMap = {}): void {
+  setEquipment(equipment: Equipment, affixes: AffixMap = {}, enhances: EnhanceMap = {}): void {
     this.equipment = { ...equipment };
     this.affixes = { ...affixes };
+    this.enhances = { ...enhances };
     this.refresh();
   }
 
@@ -306,9 +332,10 @@ export class ItemTooltip {
     const placement: Placement = { kind: 'pointer', x, y };
     if (this.active?.owner === owner) {
       const changed = this.active.request.item !== request.item ||
-        this.active.request.count !== request.count || this.active.request.equipped !== request.equipped;
+        this.active.request.count !== request.count || this.active.request.equipped !== request.equipped ||
+        this.active.request.enhance !== request.enhance;
       this.active = { owner, request, placement };
-      if (changed) this.render(buildItemTooltip(request, this.equipment, this.level, this.affixes));
+      if (changed) this.render(buildItemTooltip(request, this.equipment, this.level, this.affixes, this.enhances));
       this.position(placement);
       return;
     }
@@ -345,7 +372,7 @@ export class ItemTooltip {
   private show(state: TooltipState): void {
     this.hide();
     this.active = state;
-    this.render(buildItemTooltip(state.request, this.equipment, this.level, this.affixes));
+    this.render(buildItemTooltip(state.request, this.equipment, this.level, this.affixes, this.enhances));
     if (state.owner instanceof HTMLElement) this.addDescription(state.owner);
     this.element.style.visibility = 'hidden';
     this.element.hidden = false;
@@ -363,7 +390,7 @@ export class ItemTooltip {
       }
       this.active = { ...this.active, request };
     }
-    this.render(buildItemTooltip(this.active.request, this.equipment, this.level, this.affixes));
+    this.render(buildItemTooltip(this.active.request, this.equipment, this.level, this.affixes, this.enhances));
     this.position(this.active.placement);
   }
 

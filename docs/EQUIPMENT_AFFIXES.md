@@ -58,7 +58,7 @@
 | --- | --- |
 | `affixes.ts`（新增） | `AffixKind` / `Affix`（含 `threat`）、`AFFIX_VALUES`（`threat` 取 `THREAT_RUNE_VALUES`）、`AFFIX_CAPS`、`BASE_CRIT_RATE` / `BASE_CRIT_DAMAGE`、`MAX_AFFIXES`、`LIFESTEAL_CAP_PER_HIT`、`THORNS_CAP_PER_HIT`、`THORNS_ARMOR_BREAK_MS`、`PVP_AFFIX_FACTOR`、`affixValue`、`sameAffixes`、`readAffixList`、`lifestealHeal`、`thornsDamage` |
 | `threat.ts`（新增） | 仇恨常量与纯函数：`THREAT_RUNE_VALUES`、`THREAT_RUNE_CAP`、`threatRuneBonus`、`addThreat`、`decayThreat`、`chooseThreatTarget`、`threatShare`、`pickBlendOwner`、`lootOwnerParty` |
-| `runes.ts`（新增） | `RuneId` / `RunePouch`、`runeId` / `parseRuneId`、`readRune` / `readRunePouch`、`runeSockets`、`RUNE_RECIPES`、`runeRollProblem` / `payRuneRoll`、`rollRuneCandidates`、`socketProblem` / `unsocketProblem` / `socketRune` / `unsocketRune`、`addRune`、`runesCarriedByForge`、`RuneTarget` / `readRuneTarget`、`RUNE_ERRORS` |
+| `runes.ts`（新增） | `RuneId` / `RunePouch`、`runeId` / `parseRuneId`、`readRune` / `readRunePouch`、`runeSockets`、`RUNE_RECIPES`、`runeRollProblem` / `payRuneRoll`、`rollRuneCandidates`、`socketProblem` / `unsocketProblem` / `socketRune` / `unsocketRune`、`addRune`、`RuneTarget` / `readRuneTarget`、`RUNE_ERRORS`；`runesCarriedByForge` 仅保留历史测试，不再有生产调用 |
 | `items.ts` | `AffixMap`、`affixMaxTier`、`readAffixes`、`readAffixMap`、`equipmentAffixesWithItem`、`combatStats(gear, affixes)` |
 | `bag.ts` | `BagStack.affixes`、`putInBag(bag, item, count, affixes?)`、`prepareEquipFromBag` / `equipFromBag` / `unequipToBag` 传词条、`takeStackFromBag`、`cloneSlots` 深拷贝、**`sortBag` 改为按格子排序** |
 | `interactions.ts` | `prepareForge` 输出格沿用输入格上镶着的符文，并返回新装备带不走的 `returnedRunes`；洗练相关的 `REFORGE_GOLD` / `prepareReforge` 已删除 |
@@ -103,6 +103,6 @@
 
 ## 已知取舍
 
-- 装备位与背包格子是两份词条状态，新增涉及装备搬运的路径时必须补「词条不丢」的回归测试（装备 / 卸下 / 交换 / 整理 / 存仓 / 打造 / 丢弃 / 出售）。
+- 装备位与背包格子是两份词条状态，新增涉及装备搬运的路径时必须补「词条不丢」的回归测试（装备 / 卸下 / 交换 / 整理 / 存仓 / 强化 / 丢弃 / 出售）。
 - 反甲的 2 秒破甲对近战怪偏强，靠 PvP 减半和 5% 单次上限兜底；实测过强可以降到 1 秒。
 - 符文可以免费拆下来换到别的装备上，所以平衡闸门只有槽位数和品质档位上限；调整强度时先改 `RUNE_RECIPES` 的费用与档位权重。

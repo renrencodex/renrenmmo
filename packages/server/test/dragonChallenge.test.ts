@@ -230,6 +230,31 @@ describe('中桥巨龙挑战', () => {
     expect(changes).not.toContain('dragonLoot');
   });
 
+  it('法师巨龙掉落在落库前抽定，确认前离线仍按冻结结果发布', () => {
+    let battle!: DragonBattle;
+    let confirm!: (settledAt: number | null) => void;
+    let rolls = 0;
+    const world = new World(map, () => 0, {
+      save() {},
+      settleDragon(value, done) { battle = value; confirm = done; },
+      transfer() {},
+    }, undefined, () => 0, () => 0, () => 1, () => wall, () => 1, () => 0,
+    () => { rolls++; return 0; });
+    const boss = world['monstersById'].get(world.spawnWorldBoss()!)!;
+    const id = world.join('法师击龙者', connection(), 0, boss, undefined, {}, null,
+      { ...profile(71), classId: 'mage' });
+    world['dealDamage'](world['players'].get(id)!, boss, boss.hp, now);
+    expect(rolls).toBe(1);
+    expect(battle.mageDrop).toMatchObject({ item: 'mage_staff_7', ownerId: 71,
+      party: { eligibleIds: [71], publicMs: 10_000 } });
+    world.leave(id);
+    confirm(now + 10);
+    expect(rolls).toBe(1);
+    expect([...world['persistentDrops']]).toContainEqual(expect.objectContaining({ item: 'mage_staff_7',
+      persistent: expect.objectContaining({ key: `dragon:${battle.worldKey}:1:mage` }),
+      reservedFor: { characterId: 71, until: now + 10_010 } }));
+  });
+
   it('到点刷新时全图公告一次，进场和重连只同步当前首领状态', () => {
     const world = scheduled();
     const id = world.spawnWorldBoss({ defeats: 0, defeatedAt: null }, 0, 20)!;

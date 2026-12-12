@@ -180,7 +180,14 @@ describe('道具发布素材', () => {
     expect(advanced.assets).toHaveLength(8);
     const mage = JSON.parse(fs.readFileSync(path.join(modelDir, 'mage-items-manifest.json'), 'utf8'));
     expect(mage.license).toBe('CC0-1.0'); expect(mage.assets).toHaveLength(2);
-    const sourced = new Set([...items.assets, ...weapons.assets, ...firearms.assets, ...advanced.assets, ...mage.assets].map((asset) => asset.output));
+    const staves = JSON.parse(fs.readFileSync(path.join(modelDir, 'mage-staff-manifest.json'), 'utf8'));
+    expect(staves.license).toBe('CC0-1.0'); expect(staves.assets).toHaveLength(7);
+    for (const staff of staves.assets) {
+      expect(fs.statSync(path.join(modelDir, staff.output)).size).toBe(staff.bytes);
+      expect(fs.statSync(path.join(publicDir, `ui/${staff.id}.webp`)).size).toBeGreaterThan(100);
+    }
+    const sourced = new Set([...items.assets, ...weapons.assets, ...firearms.assets, ...advanced.assets, ...mage.assets,
+      ...staves.assets].map((asset) => asset.output));
     for (const id of ITEM_IDS) {
       const ref = itemModelRef(id);
       if (!ref.parts) expect(sourced.has(ref.file), `${id} 没有来源记录`).toBe(true);

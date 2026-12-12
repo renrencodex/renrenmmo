@@ -41,7 +41,7 @@ import {
   villagePositions,
 } from '@mmo/shared';
 import type {
-  ActiveEffect, AffixMap, Appearance, Bag, BossStatus, CombatMotion, Equipment, CharacterKind, FirearmState, SkillId, SkillErrorReason,
+  ActiveEffect, AffixMap, Appearance, Bag, BossStatus, CombatMotion, EnhanceMap, Equipment, CharacterKind, FirearmState, SkillId, SkillErrorReason,
   DropInfo,
   EntityInfo,
   EntityState,
@@ -356,7 +356,7 @@ export class Game {
     });
 
     this.interactions = new InteractionView(map, this.world.scene, hud, this.world.reflections, msg => {
-      if (msg.t === 'interact' || msg.t === 'forge') this.clearTarget(true, 'manual');
+      if (msg.t === 'interact') this.clearTarget(true, 'manual');
       net.send(msg);
     }, (x,z) => {
       // 前往交互点保留自己的提示，普通地面移动才取消旧选择。
@@ -474,8 +474,10 @@ export class Game {
     this.hud.onBuy = (item, count) => {
       if (!this.selfDead) this.net.send({ t: 'buy', item, count });
     };
-    this.hud.onSell = (item, count, index) => {
-      if (!this.selfDead) this.net.send({ t: 'sell', item, count, ...(index === undefined ? {} : { index }) });
+    this.hud.onSell = (item, count, index, expectedEnhance) => {
+      if (!this.selfDead) this.net.send({ t: 'sell', item, count,
+        ...(index === undefined ? {} : { index }),
+        ...(expectedEnhance === undefined ? {} : { expectedEnhance }) });
     };
     this.hud.onEditAppearance = () => this.openAppearanceEditor();
 
@@ -674,7 +676,8 @@ export class Game {
         this.onAttackMiss(msg.id, msg.direction, msg.shot);
         break;
       case 'firearmState':
-        this.firearm = { rounds: msg.rounds, reloadUntil: msg.reloadUntil };
+        this.firearm = { rounds: msg.rounds, reloadUntil: msg.reloadUntil,
+          charge: msg.charge ?? 0, chargeUntil: msg.chargeUntil ?? null };
         this.selfView?.setReload(msg.reloadUntil, this.net.serverNow());
         break;
       case 'reloadPose': {
@@ -692,8 +695,8 @@ export class Game {
       case 'inv': {
         this.relics.panel.inventory({ gold: msg.gold, slots: msg.slots });
         this.interactions.runes(msg.runes ?? {});
-        const forged = this.interactions.inventory({gold:msg.gold,slots:msg.slots}, msg.lostInPvp, msg.equipment);
-        this.onInventory(msg, msg.equipment, msg.lostInPvp, forged, msg.discarded, msg.equipmentAffixes ?? {}, msg.runes ?? {}, msg.warehouseChange);
+        const forged = this.interactions.inventory({gold:msg.gold,slots:msg.slots}, msg.lostInPvp, msg.equipment, msg.equipmentEnhance ?? {});
+        this.onInventory(msg, msg.equipment, msg.lostInPvp, forged, msg.discarded, msg.equipmentAffixes ?? {}, msg.runes ?? {}, msg.warehouseChange, msg.equipmentEnhance ?? {});
         break;
       }
       case 'discardError':
@@ -733,6 +736,8 @@ export class Game {
       case 'manaState': this.hud.setMana(msg.mana, msg.maxMana); break;
       case 'castState': this.setMageCast(msg.id, msg.cast, msg.castId); break;
       case 'spellRelease': this.onSpellRelease(msg); break;
+      case 'enhanceResult': this.interactions.enhanceResult(msg); break;
+      case 'enhanceError': this.interactions.enhanceError(msg.reason); break;
       case 'skillState': {
         const cooldowns = Object.fromEntries(Object.entries(msg.cooldowns).map(([skill, until]) =>
           [skill, performance.now() + Math.max(0, until - this.net.serverNow())]));
@@ -1259,13 +1264,13 @@ export class Game {
    * 扣除确认丢弃和仓库存取的数量后，再判断是否喝了药水并开始冷却。
    */
   private onInventory(bag: Bag, gear: Equipment, lostInPvp = false, forged = false, discarded?: DiscardReceipt,
-    affixes: AffixMap = {}, runes: RunePouch = {}, warehouseChange?: WarehouseBagChange): void {
+    affixes: AffixMap = {}, runes: RunePouch = {}, warehouseChange?: WarehouseBagChange, enhances: EnhanceMap = {}): void {
     const items = bagTotals(bag);
     const before = this.inventory;
     const gearBefore = this.equipment;
     this.inventory = items;
     this.equipment = gear;
-    this.hud.setInventory(bag, gear, discarded, affixes, runes);
+    this.hud.setInventory(bag, gear, discarded, affixes, runes, enhances);
     if (lostInPvp) {
       this.lostInPvp = true;
       return;

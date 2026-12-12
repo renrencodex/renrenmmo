@@ -1,9 +1,29 @@
 import { monsterPopulation } from './monsters';
 
 /** 面向玩家显示的游戏版本；README 中的版本号必须同步。 */
-export const GAME_VERSION = '0.23.0';
+export const GAME_VERSION = '0.24.0';
 /** 入场协议单独版本化，更新战斗消息不能重置以地图版本为键的宝箱。 */
-export const GAME_PROTOCOL_VERSION = 32;
+export const GAME_PROTOCOL_VERSION = 33;
+
+// ---- 铁匠强化 ----
+export const ENHANCE_MAX = 10;
+/** 下标是目标等级（1–10）；+9→+10 固定 10%，逐级严格递减。 */
+export const ENHANCE_SUCCESS_BY_TARGET = [1, .95, .90, .85, .75, .65, .55, .40, .25, .10] as const;
+export const ENHANCE_DOWNGRADE_CHANCE = .5;
+/** 每次强化只扣金币：3 × 物品阶级 × 目标等级。 */
+export const ENHANCE_GOLD_PER_TIER = 3;
+
+// ---- 法师法杖 ----
+export const STAFF_RANGE = 12;
+export const CLIENT_STAFF_RANGE = 11.5;
+export const CLIENT_STAFF_HOLD_RANGE = 11.8;
+/** 客户端法术提示比服务器判定少半米，给网络延迟留余量。 */
+export const CLIENT_STAFF_SPELL_MARGIN = .5;
+export const STAFF_STILL_MS = 1500;
+export const MOVING_STAFF_DAMAGE_MULTIPLIER = .8;
+export const MAGE_OVERCHARGE_SHOTS = 3;
+export const MAGE_CHARGE_EXTINGUISH_MS = 8000;
+export const MAGE_OVERCHARGE_PVP_MULTIPLIER = .6;
 
 /** 单挑仅放开同意的双方；所有时限使用服务器时钟。 */
 export const DUEL_INVITE_RANGE = 12;

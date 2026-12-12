@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BAG_SIZE, ITEMS } from '../src/items';
-import { CHESTS, FORGE_RECIPES, chestRewards, prepareForge } from '../src/interactions';
+import { CHESTS, chestRewards } from '../src/interactions';
+import { enhanceChance, enhanceCost, prepareEnhance } from '../src/enhance';
 import type { Bag } from '../src/bag';
 
 describe('营地交互规则', () => {
@@ -15,47 +16,52 @@ describe('营地交互规则', () => {
     }
     expect(chestRewards('supply', () => 0.25).some((r) => r.item === 'iron_key')).toBe(false);
     expect(chestRewards('iron', () => 0.2).some((r) => r.item === 'gold_key')).toBe(false);
-    // 珍藏箱固定平均每箱 1.6 件：最低 1 件，最高 2 件。
     expect(chestRewards('treasure', () => 0).filter((r) => ITEMS[r.item].set)).toHaveLength(2);
     expect(chestRewards('treasure', () => 0.999999).filter((r) => ITEMS[r.item].set)).toHaveLength(1);
   });
-  for (const recipe of FORGE_RECIPES) {
-    it(`${recipe.id} 满包也可原格打造，重复请求不能再消费`, () => {
-      const bag: Bag = {
-        gold: recipe.gold,
-        slots: Array.from({ length: BAG_SIZE }, () => ({ item: 'mug', count: 10 })),
-      };
-      bag.slots[0] = { item: recipe.input, count: 1 };
-      recipe.materials.forEach((m, i) => {
-        bag.slots[i + 1] = { ...m };
-      });
-      const before = JSON.parse(JSON.stringify(bag));
-      const result = prepareForge(bag, recipe.level, recipe.id, 0, recipe.input);
-      expect(result.problem).toBeUndefined();
-      expect(result.bag?.slots[0]).toEqual({ item: recipe.output, count: 1 });
-      expect(result.bag?.gold).toBe(0);
-      expect(bag).toEqual(before);
-      expect(prepareForge(result.bag!, recipe.level, recipe.id, 0, recipe.input).problem).toBe('input');
-      expect(ITEMS[recipe.output].sellPrice).toBeLessThan(recipe.gold);
-    });
-  }
-  it('等级、金币、材料、原格与非法配方失败均不扣物品', () => {
-    const bag: Bag = {
-      gold: 100,
-      slots: [
-        { item: 'blade_1', count: 1 },
-        { item: 'whetstone', count: 2 },
-      ],
-    };
-    const before = JSON.parse(JSON.stringify(bag));
-    expect(prepareForge(bag, 4, 'blade_2', 0, 'blade_1').problem).toBe('level');
-    expect(prepareForge({ ...bag, gold: 99 }, 5, 'blade_2', 0, 'blade_1').problem).toBe('gold');
-    expect(prepareForge({ ...bag, slots: bag.slots.slice(0, 1) }, 5, 'blade_2', 0, 'blade_1').problem).toBe(
-      'materials',
-    );
-    expect(prepareForge(bag, 5, 'blade_2', 2, 'blade_1').problem).toBe('input');
-    expect(prepareForge(bag, 5, 'missing', 0, 'blade_1').problem).toBe('invalid');
-    expect(prepareForge(bag, 5, 'blade_2', NaN, 'blade_1').problem).toBe('invalid');
-    expect(bag).toEqual(before);
+});
+
+describe('铁匠强化', () => {
+  const bag = (): Bag => ({ gold: 1000, slots: [{ item: 'blade_1', count: 1 }, { item: 'whetstone', count: 2 }] });
+
+  it('成功率逐级递减，+9 到 +10 为 10%，成本只收金币', () => {
+    expect(enhanceChance(1)).toBe(1);
+    expect(enhanceChance(10)).toBe(.10);
+    expect(enhanceCost('blade_1', 1)).toBe(3);
+    expect(enhanceCost('blade_2', 10)).toBe(60);
+  });
+
+  it('成功提升一级并扣金币，其他格子和材料不变', () => {
+    const before = bag();
+    const result = prepareEnhance(before, 0, 'blade_1', 1, () => 0);
+    expect(typeof result).not.toBe('string');
+    if (typeof result === 'string') return;
+    expect(result.success).toBe(true);
+    expect(result.bag.slots[0]).toEqual({ item: 'blade_1', count: 1, enhance: 1 });
+    expect(result.bag.slots[1]).toEqual({ item: 'whetstone', count: 2 });
+    expect(result.bag.gold).toBe(997);
+    expect(before).toEqual(bag());
+  });
+
+  it('失败按 50% 降一级或保持，不破碎', () => {
+    const start: Bag = { gold: 1000, slots: [{ item: 'blade_1', count: 1, enhance: 2 }] };
+    let downRolls = 0;
+    const down = prepareEnhance(start, 0, 'blade_1', 3, () => (downRolls++ === 0 ? .999 : .1));
+    let rolls = 0;
+    const keep = prepareEnhance(start, 0, 'blade_1', 3, () => (rolls++ === 0 ? .999 : .9));
+    if (typeof down === 'string' || typeof keep === 'string') throw new Error('强化应当可以失败');
+    expect(down.success).toBe(false);
+    expect(down.bag.slots[0]).toEqual({ item: 'blade_1', count: 1, enhance: 1 });
+    expect(keep.downgraded).toBe(false);
+  });
+
+  it('只能逐级强化，满级、金币不足和原格不符都拒绝且不扣物', () => {
+    const start = bag();
+    expect(prepareEnhance(start, 0, 'blade_1', 2, () => 0)).toBe('target');
+    expect(prepareEnhance({ ...start, gold: 2 }, 0, 'blade_1', 1, () => 0)).toBe('gold');
+    expect(prepareEnhance(start, 1, 'blade_1', 1, () => 0)).toBe('item');
+    expect(prepareEnhance({ ...start, slots: [{ item: 'blade_1', count: 1, enhance: 10 }] }, 0, 'blade_1', 10, () => 0)).toBe('max');
+    expect(prepareEnhance(start, BAG_SIZE, 'blade_1', 1, () => 0)).toBe('invalid');
+    expect(start).toEqual(bag());
   });
 });

@@ -34,7 +34,8 @@ describe('protocol', () => {
     expect(decodeClientMsg(encode({ t: 'unequip', slot: 'mainHand', item: 'sword' }))).toEqual({ t: 'unequip', slot: 'mainHand', item: 'sword' });
     expect(decodeClientMsg(encode({ t: 'swapBag', from: 3, to: 17 }))).toEqual({ t: 'swapBag', from: 3, to: 17 });
     expect(decodeClientMsg(encode({ t: 'buy', item: 'potion', count: 2 }))).toEqual({ t: 'buy', item: 'potion', count: 2 });
-    expect(decodeClientMsg(encode({ t: 'sell', item: 'sword', count: 1 }))).toEqual({ t: 'sell', item: 'sword', count: 1 });
+    expect(decodeClientMsg(encode({ t: 'sell', item: 'sword', count: 1, index: 0 })))
+      .toEqual({ t: 'sell', item: 'sword', count: 1, index: 0 });
     expect(decodeClientMsg(encode({ t: 'sell', item: 'potion', count: 1, index: 7 })))
       .toEqual({ t: 'sell', item: 'potion', count: 1, index: 7 });
     const appearance = defaultAppearance('female', 'regular');
@@ -150,7 +151,7 @@ describe('protocol', () => {
     expect(decodeClientMsg('{"t":"unequip","slot":"mainHand","item":"sword","speed":999}')).toEqual({ t: 'unequip', slot: 'mainHand', item: 'sword' });
     expect(decodeClientMsg('{"t":"buy","item":"potion","count":2,"price":0}')).toEqual({ t: 'buy', item: 'potion', count: 2 });
     expect(decodeClientMsg('{"t":"sell","item":"potion","count":1,"index":4,"price":0}'))
-      .toEqual({ t: 'sell', item: 'potion', count: 1, index: 4 });
+      .toBeNull();
   });
 
   it.each(FACTIONS)('%s 可以使用全部兼容的模型、体型和发型组合', (faction) => {
@@ -211,7 +212,9 @@ describe('protocol', () => {
       item: 'sword',
       count: MAX_TRADE_COUNT,
     });
-    expect(decodeClientMsg('{"t":"sell","item":"sword","count":3}')).toEqual({ t: 'sell', item: 'sword', count: 3 });
+    expect(decodeClientMsg('{"t":"sell","item":"sword","count":1,"index":3}'))
+      .toEqual({ t: 'sell', item: 'sword', count: 1, index: 3 });
+    expect(decodeClientMsg('{"t":"sell","item":"sword","count":3}')).toBeNull();
     // 金币不能买卖，但这要看背包和价格，由服务器的 World 判定；这里只管格式。
     expect(decodeClientMsg('{"t":"sell","item":"gold","count":1}')).toEqual({ t: 'sell', item: 'gold', count: 1 });
   });

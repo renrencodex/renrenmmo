@@ -1,0 +1,72 @@
+{
+  "generatedBy": "tools/models/build-staff.mjs",
+  "builderSha256": "3dd8357ac912b6a3c54e9fbe5fd7e6c62aac0ba670674f105a9773ba490a604e",
+  "source": "Staff by Quaternius",
+  "license": "CC0-1.0",
+  "sourcePage": "https://poly.pizza/m/PnGRvO4Lwd",
+  "assets": [
+    {
+      "id": "mage_staff_1",
+      "output": "item_mage_staff_1.glb",
+      "source": "staff-source.glb",
+      "sourceSha256": "8c0dbd0bc20dc586163124c745b10852a6f215b646084dc74955e92f77824401",
+      "scale": 70.813,
+      "height": 1.9,
+      "bytes": 9420
+    },
+    {
+      "id": "mage_staff_2",
+      "output": "item_mage_staff_2.glb",
+      "source": "staff-source.glb",
+      "sourceSha256": "8c0dbd0bc20dc586163124c745b10852a6f215b646084dc74955e92f77824401",
+      "scale": 70.813,
+      "height": 1.9,
+      "bytes": 9408
+    },
+    {
+      "id": "mage_staff_3",
+      "output": "item_mage_staff_3.glb",
+      "source": "staff-source.glb",
+      "sourceSha256": "8c0dbd0bc20dc586163124c745b10852a6f215b646084dc74955e92f77824401",
+      "scale": 70.813,
+      "height": 1.9,
+      "bytes": 9396
+    },
+    {
+      "id": "mage_staff_4",
+      "output": "item_mage_staff_4.glb",
+      "source": "staff-source.glb",
+      "sourceSha256": "8c0dbd0bc20dc586163124c745b10852a6f215b646084dc74955e92f77824401",
+      "scale": 70.813,
+      "height": 1.9,
+      "bytes": 9436
+    },
+    {
+      "id": "mage_staff_5",
+      "output": "item_mage_staff_5.glb",
+      "source": "staff-source.glb",
+      "sourceSha256": "8c0dbd0bc20dc586163124c745b10852a6f215b646084dc74955e92f77824401",
+      "scale": 70.813,
+      "height": 1.9,
+      "bytes": 9396
+    },
+    {
+      "id": "mage_staff_6",
+      "output": "item_mage_staff_6.glb",
+      "source": "staff-source.glb",
+      "sourceSha256": "8c0dbd0bc20dc586163124c745b10852a6f215b646084dc74955e92f77824401",
+      "scale": 70.813,
+      "height": 1.9,
+      "bytes": 9420
+    },
+    {
+      "id": "mage_staff_7",
+      "output": "item_mage_staff_7.glb",
+      "source": "staff-source.glb",
+      "sourceSha256": "8c0dbd0bc20dc586163124c745b10852a6f215b646084dc74955e92f77824401",
+      "scale": 70.813,
+      "height": 1.9,
+      "bytes": 9408
+    }
+  ]
+}

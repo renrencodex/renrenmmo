@@ -1,6 +1,6 @@
 import { cloneSlots, takeFromBag } from './bag';
 import type { Bag } from './bag';
-import { BAG_SIZE, isItemId, ITEMS } from './items';
+import { BAG_SIZE, isItemId, ITEMS, sanitizeEnhance } from './items';
 import type { ItemId } from './items';
 import { PVP_DISCONNECT_MS, REGEN_DELAY_MS } from './constants';
 
@@ -8,6 +8,8 @@ export interface DiscardSelection {
   index: number;
   item: ItemId;
   expectedCount: number;
+  /** 当前格装备的强化等级；旧请求缺省表示 +0。 */
+  expectedEnhance?: number;
 }
 export interface DiscardRequest extends DiscardSelection {
   requestId: string;
@@ -34,6 +36,8 @@ export function validDiscardSelection(value: DiscardSelection & { count: number 
   return Number.isInteger(value.index) && value.index >= 0 && value.index < BAG_SIZE &&
     isItemId(value.item) && value.item !== 'gold' && Number.isSafeInteger(value.expectedCount) &&
     value.expectedCount > 0 && value.expectedCount <= ITEMS[value.item].stackSize &&
+    (value.expectedEnhance === undefined || Number.isSafeInteger(value.expectedEnhance) &&
+      value.expectedEnhance >= 0 && value.expectedEnhance <= 10) &&
     Number.isSafeInteger(value.count) && value.count > 0 && value.count <= value.expectedCount;
 }
 
@@ -41,7 +45,8 @@ export function validDiscardSelection(value: DiscardSelection & { count: number 
 export function prepareDiscard(bag: Bag, request: DiscardSelection & { count: number }): Bag | null {
   if (!validDiscardSelection(request) || ITEMS[request.item].discardable === false) return null;
   const stack = bag.slots[request.index];
-  if (stack?.item !== request.item || stack.count !== request.expectedCount) return null;
+  if (stack?.item !== request.item || stack.count !== request.expectedCount ||
+    sanitizeEnhance(stack.enhance) !== (request.expectedEnhance ?? 0)) return null;
   const next = { gold: bag.gold, slots: cloneSlots(bag.slots) };
   return takeFromBag(next, request.item, request.count, request.index) ? next : null;
 }

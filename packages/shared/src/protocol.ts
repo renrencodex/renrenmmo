@@ -4,17 +4,18 @@ import { MERIT_OFFERS, validWarehouse } from './relics';
 import type { VillageMessage, WarehouseRequest, CarrierMarker, RelicStatus, RelicChannel } from './relics';
 import type { Bag } from './bag';
 import type { Point } from './pathfinding';
-import { FORGE_RECIPES } from './interactions';
 import { isStorySiteId } from './worldObjects';
 import type { ChestState, InteractionState, InteractionError } from './worldObjects';
-import { CHAT_TEXT_LIMIT, CHAT_VERSION, MAX_NAME_LENGTH, MAX_TOKEN_LENGTH, MAX_TRADE_COUNT, SNAPSHOT_VERSION } from './constants';
+import { CHAT_TEXT_LIMIT, CHAT_VERSION, ENHANCE_MAX, MAX_NAME_LENGTH, MAX_TOKEN_LENGTH, MAX_TRADE_COUNT, SNAPSHOT_VERSION } from './constants';
 import { isValidUsername, normalizeUsername } from './account';
 import { appearanceAvailable, readAppearance } from './appearance';
 import type { Appearance, CharacterProfile } from './appearance';
 import { isFaction } from './villages';
 import type { Faction } from './villages';
 import { BAG_SIZE, isEquipSlot, isItemId, ITEMS } from './items';
-import type { AffixMap, Equipment, EquipSlot, ItemId } from './items';
+import type { AffixMap, EnhanceMap, Equipment, EquipSlot, ItemId } from './items';
+import { ENHANCE_ERRORS } from './enhance';
+import type { EnhanceProblem } from './enhance';
 import type { Affix } from './affixes';
 import { isSkillId, MAX_LEVEL } from './progression';
 import type { ActiveEffect, SkillId, SkillState, CombatMotion, SkillErrorReason } from './progression';
@@ -104,6 +105,8 @@ export interface CharacterInfo {
   respawnAt?: number;
   /** 玩家已穿戴的装备。空装玩家与怪物可以省略。 */
   equipment?: Equipment;
+  /** 和 equipment 对齐的强化等级。 */
+  equipmentEnhance?: EnhanceMap;
 }
 
 /** 地上的物品进入视野时下发的信息。它不会动，所以不出现在快照里，消失时和其他实体一样收到 leave。 */
@@ -116,6 +119,8 @@ export interface DropInfo {
   count: number;
   /** 装备掉落携带的随机词条。 */
   affixes?: readonly Affix[];
+  /** 装备掉落携带的铁匠强化等级。 */
+  enhance?: number;
   /** PvP 战利品何时开放给其他玩家，使用服务器时钟。 */
   publicAt?: number;
   /** 首领背包溢出奖励只会下发给所有者。 */
@@ -213,7 +218,8 @@ export type ClientMsg =
   | { t: 'reload' }
   | { t: 'interact'; id: string }
   | { t: 'cancelInteraction' }
-  | { t: 'forge'; id: string; recipe: string; index: number; item: ItemId }
+  /** 铁匠强化：只能逐级强化背包里单独一格的装备，失败最多降 1 级。 */
+  | { t: 'enhance'; id: string; index: number; item: ItemId; target: number }
   /** 铁匠刻符文：按配方付一次材料，换三个候选符文。重刻会作废当前候选，材料不退。 */
   | { t: 'runeRoll'; id: string; recipe: string }
   /** 从候选里保存一枚进符文袋，其余作废。 */
@@ -260,8 +266,8 @@ export type ClientMsg =
   | ({ t: 'discard' } & DiscardRequest)
   /** 向商人买 count 个 item。要站在商人旁边。 */
   | { t: 'buy'; item: ItemId; count: number }
-  /** index 只用于从右键选中的那一堆出售；旧客户端可以省略。 */
-  | { t: 'sell'; item: ItemId; count: number; index?: number }
+  /** 装备必须按原格出售；预期强化等级用于防止同名装备换位后的误卖。 */
+  | { t: 'sell'; item: ItemId; count: number; index?: number; expectedEnhance?: number }
   | { t: 'ping'; c: number };
 
 export type ServerMsg =
@@ -291,11 +297,16 @@ export type ServerMsg =
   /** 候选符文；offerId 为 0 表示当前没有候选（已保存、已重刻或已失效）。 */
   | { t: 'runeOffer'; offerId: number; recipe: string; candidates: readonly Affix[] }
   | { t: 'runeError'; reason: RuneErrorReason }
+  /** 一次已确认的强化结果；客户端必须等它到达再更新显示和播放声效。 */
+  | { t: 'enhanceResult'; index: number; item: ItemId; from: number; to: number; success: boolean;
+      downgraded: boolean; gold: number }
+  | { t: 'enhanceError'; reason: EnhanceProblem }
   | { t: 'welcome'; selfId: number; seed: number; mapVersion: number; protocolVersion?: number; serverTime: number; chatVersion?: typeof CHAT_VERSION }
   | ChatMessage | ChatError
   | { t: 'manaState'; mana: number; maxMana: number }
   | { t: 'castState'; id: number; castId: number; cast: MageCast | null }
-  | { t: 'spellRelease'; id: number; skill: MageSpell; from: Point; to: Point }
+  | { t: 'spellRelease'; id: number; skill: MageSpell; from: Point; to: Point;
+      overcharge?: true; staff?: true; charge?: number }
   | { t: 'partyState'; state: PartyState | null }
   | { t: 'partyInvite'; invitation: PartyInvitation }
   | { t: 'partyNotice'; text: string }
@@ -335,14 +346,15 @@ export type ServerMsg =
   /** 一次回血。和 hit 一样只用来显示数字，血量以快照为准。 */
   | { t: 'heal'; id: number; amount: number; source?: 'potion' | 'lifesteal' }
   /** 金币、格子与穿戴状态在一次可靠更新中一起交给本人。 */
-  | { t: 'inv'; gold: number; slots: BagSlots; equipment: Equipment; equipmentAffixes?: AffixMap; runes?: RunePouch; lostInPvp?: true;
+  | { t: 'inv'; gold: number; slots: BagSlots; equipment: Equipment; equipmentAffixes?: AffixMap;
+      equipmentEnhance?: EnhanceMap; runes?: RunePouch; lostInPvp?: true;
       discarded?: DiscardReceipt; warehouseChange?: WarehouseBagChange }
   | { t: 'discardError'; requestId: string; reason: DiscardErrorReason }
   | { t: 'treasureHint'; x: number; z: number; until: number }
   | { t: 'useError'; item: ItemId; reason: 'noTreasure' }
   | { t: 'itemEffect'; item: ItemId; until: number }
   /** 已穿戴的完整外观同步给视野内玩家，不随快照丢弃。 */
-  | { t: 'equipment'; id: number; equipment: Equipment }
+  | { t: 'equipment'; id: number; equipment: Equipment; equipmentEnhance?: EnhanceMap }
   /** 角色在己方新手村确认的新造型。和装备消息一样必须可靠投递。 */
   | { t: 'appearance'; id: number; appearance: Appearance }
   | { t: 'appearanceError'; reason: 'unavailable' | 'cooldown'; retryMs?: number }
@@ -382,7 +394,10 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
     case 'buyWarehouseSlot': return Object.keys(m).length === 1 ? { t: m.t } : null;
     case 'warehouse': {
       const r = m as Partial<WarehouseRequest>;
-      return Object.keys(m).length === (m.item === 'gold' ? 4 : 5) && validWarehouse(r) ? r as WarehouseRequest : null;
+      const keys = Object.keys(m);
+      return (m.item === 'gold' ? keys.length === 4 : keys.length === (m.expectedEnhance === undefined ? 5 : 6)) &&
+        keys.every(key => ['t', 'direction', 'item', 'count', 'index', 'expectedEnhance'].includes(key)) &&
+        validWarehouse(r) ? r as WarehouseRequest : null;
     }
     case 'meritExchange':
       return Object.keys(m).length === 2 && typeof m.offer === 'string' && MERIT_OFFERS.some(o => o.id === m.offer)
@@ -473,10 +488,11 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
     case 'cancelInteraction': return { t: 'cancelInteraction' };
     case 'interact':
       return typeof m.id === 'string' && /^[a-z_]{1,40}$/.test(m.id) ? { t: 'interact', id: m.id } : null;
-    case 'forge':
-      return typeof m.id === 'string' && /^[a-z_]{1,40}$/.test(m.id) && typeof m.recipe === 'string' &&
-        FORGE_RECIPES.some(r => r.id === m.recipe) && isBagIndex(m.index) && isItemId(m.item)
-        ? { t: 'forge', id: m.id, recipe: m.recipe, index: m.index, item: m.item } : null;
+    case 'enhance':
+      return typeof m.id === 'string' && /^[a-z_]{1,40}$/.test(m.id) && isBagIndex(m.index) &&
+        isItemId(m.item) && ITEMS[m.item].slot !== undefined && Number.isSafeInteger(m.target) &&
+        (m.target as number) >= 1 && (m.target as number) <= ENHANCE_MAX
+        ? { t: 'enhance', id: m.id, index: m.index, item: m.item, target: m.target as number } : null;
     case 'skill': {
       if (!isSkillId(m.skill)) return null;
       if (m.skill !== 'dodge' && m.skill !== 'jump') return m.direction === undefined ? { t: 'skill', skill: m.skill } : null;
@@ -559,16 +575,25 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
         ? { t: 'swapBag', from: m.from, to: m.to } : null;
     case 'discard': {
       const request = m as unknown as DiscardRequest;
-      return readDiscardRequestId(request.requestId) && validDiscardSelection(request)
+      return Object.keys(m).length === (m.expectedEnhance === undefined ? 6 : 7) &&
+        Object.keys(m).every(key => ['t', 'requestId', 'index', 'item', 'count', 'expectedCount', 'expectedEnhance'].includes(key)) &&
+        readDiscardRequestId(request.requestId) && validDiscardSelection(request)
         ? { t: 'discard', requestId: request.requestId, index: request.index, item: request.item,
-            count: request.count, expectedCount: request.expectedCount } : null;
+            count: request.count, expectedCount: request.expectedCount,
+            ...(request.expectedEnhance === undefined ? {} : { expectedEnhance: request.expectedEnhance }) } : null;
     }
     case 'buy':
       return isItemId(m.item) && isTradeCount(m.count) ? { t: 'buy', item: m.item, count: m.count } : null;
     case 'sell':
-      if (!isItemId(m.item) || !isTradeCount(m.count)) return null;
-      if (m.index === undefined) return { t: 'sell', item: m.item, count: m.count };
-      return isBagIndex(m.index) ? { t: 'sell', item: m.item, count: m.count, index: m.index } : null;
+      if (!isItemId(m.item) || !isTradeCount(m.count) ||
+        Object.keys(m).some(key => !['t', 'item', 'count', 'index', 'expectedEnhance'].includes(key))) return null;
+      if (m.index === undefined) return !ITEMS[m.item].slot && m.expectedEnhance === undefined
+        ? { t: 'sell', item: m.item, count: m.count } : null;
+      if (!isBagIndex(m.index) || (ITEMS[m.item].slot && m.count !== 1) ||
+        m.expectedEnhance !== undefined && (!Number.isSafeInteger(m.expectedEnhance) ||
+          (m.expectedEnhance as number) < 0 || (m.expectedEnhance as number) > ENHANCE_MAX)) return null;
+      return { t: 'sell', item: m.item, count: m.count, index: m.index,
+        ...(m.expectedEnhance === undefined ? {} : { expectedEnhance: m.expectedEnhance as number }) };
     case 'ping':
       return isFiniteNumber(m.c) ? { t: 'ping', c: m.c } : null;
     default:
@@ -603,6 +628,18 @@ function readServerMsg(value: unknown): ServerMsg | null {
     if (m.you !== null && !you) return null;
     return { t: 'threatState', id: m.id as number, targetId: m.targetId as number | null,
       top: top as { playerId: number; share: number }[], you };
+  }
+  if (m.t === 'enhanceResult') {
+    return isBagIndex(m.index) && isItemId(m.item) && typeof m.from === 'number' && typeof m.to === 'number' &&
+      Number.isSafeInteger(m.from) && Number.isSafeInteger(m.to) && m.from >= 0 && m.to >= 0 &&
+      m.from <= ENHANCE_MAX && m.to <= ENHANCE_MAX && typeof m.success === 'boolean' &&
+      typeof m.downgraded === 'boolean' && typeof m.gold === 'number' && Number.isSafeInteger(m.gold) && m.gold >= 0
+      ? { t: 'enhanceResult', index: m.index, item: m.item, from: m.from, to: m.to,
+        success: m.success, downgraded: m.downgraded, gold: m.gold } : null;
+  }
+  if (m.t === 'enhanceError') {
+    return typeof m.reason === 'string' && m.reason in ENHANCE_ERRORS
+      ? { t: 'enhanceError', reason: m.reason as EnhanceProblem } : null;
   }
   return value as ServerMsg;
 }

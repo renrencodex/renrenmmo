@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   attackProfile, BAG_SIZE, carriedItems, bagTotals, decodeClientMsg, equipFromBag, equipmentWithItem,
-  FIELD_LOOT, FORGE_RECIPES, GAME_PROTOCOL_VERSION, MAP_LAYOUT_VERSION, ITEMS, prepareEquipFromBag,
+  FIELD_LOOT, GAME_PROTOCOL_VERSION, MAP_LAYOUT_VERSION, ITEMS, prepareEquipFromBag,
 } from '../src/index';
 import type { AffixMap, Bag, Equipment } from '../src/index';
 
@@ -16,7 +16,7 @@ describe('手枪规则与互斥换装', () => {
       expect(ITEMS[item].weapon?.magazineSize, item).toBe(8);
     expect(ITEMS.pistol_1.buyPrice).toBe(120);
     expect(FIELD_LOOT).not.toContain('pistol_1');
-    expect(FORGE_RECIPES.find(r => r.id === 'pistol_2')).toMatchObject({ input: 'pistol_1', output: 'pistol_2', level: 5 });
+    expect(ITEMS.mage_pistol_2.classOnly).toBe('mage');
   });
 
   it('刀盾换手枪保留所有物品并与试穿预览一致', () => {

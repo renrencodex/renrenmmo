@@ -18,6 +18,20 @@ describe('个人仓库与战团功勋', () => {
     expect(full.slots[3].count).toBe(ITEMS.potion.stackSize - 1);
     expect(warehouseTransfer(bag, bank, { t:'warehouse', direction:'withdraw', item:'gold', count:9 })?.bag.gold).toBe(54);
   });
+  it('强化装备存取时保留等级和词条，并拒绝旧格子等级', () => {
+    const bag = readBag({ blade_5: 1 }, [{ item: 'blade_5', count: 1, enhance: 4,
+      affixes: [{ kind: 'critRate', tier: 1 }] }]);
+    const bank = readBag({});
+    const deposit = { t: 'warehouse', direction: 'deposit', item: 'blade_5', count: 1,
+      index: 0, expectedEnhance: 4 } as const;
+    expect(warehouseTransfer(bag, bank, { ...deposit, expectedEnhance: 3 })).toBeNull();
+    expect(warehouseTransfer(bag, bank, { ...deposit, count: 2 })).toBeNull();
+    const saved = warehouseTransfer(bag, bank, deposit)!;
+    expect(saved.bank.slots[0]).toEqual(bag.slots[0]);
+    const withdrawn = warehouseTransfer(saved.bag, saved.bank, { ...deposit, direction: 'withdraw' })!;
+    expect(withdrawn.bag.slots[0]).toEqual(bag.slots[0]);
+    expect(withdrawn.bank.slots[0]).toBeNull();
+  });
   it('十功勋同时给两种补给；只差一格也不扣款，兑换不改变荣誉', () => {
     expect(bagTotals(exchangeMerit(readBag({}), 10, 'supplies')!.bag)).toEqual({ greater_potion: 3, battle_sigil: 5 });
     const bag = readBag({}, Array.from({ length: 39 }, () => ({ item: 'sword', count: 1 })));
@@ -39,6 +53,10 @@ describe('个人仓库与战团功勋', () => {
       { t:'chatSend',channel:'system',requestId:1,text:'伪造' }]) expect(read(m)).toBeNull();
     expect(read({ t:'buyWarehouseSlot' })).toEqual({ t:'buyWarehouseSlot' });
     expect(read({ t:'buyWarehouseSlot', slot:1 })).toBeNull();
+    const enhanced = { t:'warehouse', direction:'deposit', item:'blade_5', count:1, index:0, expectedEnhance:4 };
+    expect(read(enhanced)).toEqual(enhanced);
+    expect(read({ ...enhanced, expectedEnhance:11 })).toBeNull();
+    expect(read({ ...enhanced, fake:true })).toBeNull();
   });
   it('仓库默认 60 格，按真实容量装填，扩容第一格 100 金币并逐格递增', () => {
     const bank = readBag({}, [], WAREHOUSE_BASE_SIZE);
