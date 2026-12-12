@@ -1,6 +1,6 @@
 # 巨龙改为固定钟点刷新的公共首领（开发说明）
 
-对应 PR：`feat/dragon-public-boss`。把中桥「远古巨龙」从「击败后冷却 30 分钟、每击败一次升 1 级」改成每 4 小时一只、必须 4–5 人才能勉强打过的公共 BOSS。
+南境桥的远古巨龙是全服公共首领，每 4 小时刷新一只。建议 4–5 名同等级玩家组队挑战，没有最低人数限制。
 
 ## 为什么改
 
@@ -27,12 +27,13 @@
 
 - 25 级和 30 级是玩家换装档位，生命在这两级上一个台阶。
 - 经验 = 1,200 + 100 ×（等级 − 20），金币 = 100–160 + 10 ×（等级 − 20）。
-- 数值用真实地图 + 机器人模拟校准：22 级标准装备队伍 5 人约 4.1 分钟击杀、4 人约 5.8 分钟、3 人打到狂暴后回血打不死。
+- 在地图种子 20261127 上，22 级角色使用 5 阶剑、3 阶盾和 2 阶板甲，关闭随机暴击后，5 人模拟用时约 3 分 41 秒，4 人约 5 分 11 秒。3 人队伍进入狂暴后仍能削减生命，但需要承受更高的伤害。
 
 ## 狂暴与脱战
 
-- **狂暴**：开战（第一次挨打或出手）6 分钟后，普攻、吐息、震地伤害全部 ×2，并且每秒回复 1% 最大生命。真正封死击杀的是回复，伤害翻倍只是压人。
-- **脱战**：仇恨范围内连续 10 秒没有玩家就回满血、清空本场贡献和仇恨、狂暴计时重新开始，防止单人风筝磨死。
+- **狂暴**　第一次命中巨龙或巨龙首次命中玩家时，服务器确定本场的狂暴时刻 `enrageAt`。6 分钟后普攻、吐息和震地伤害都翻倍，狂暴不会使巨龙回血。
+- **首领栏**　首次交战用可靠的 `bossStatus` 同步截止时间，中途入场和重连也能收到。客户端用服务器时钟显示倒计时，到点改为「已狂暴 伤害×2」。无需每秒广播，结算、脱战和新场次都会移除旧时间。
+- **脱战**　18 米内连续 30 秒没有存活且处于安全区外的玩家，巨龙才会回满生命，清空仇恨与本场贡献并重置计时。玩家提前返回则继续本场战斗。
 
 ## 奖励
 
@@ -43,24 +44,24 @@
 
 | 位置 | 内容 |
 | --- | --- |
-| `shared/src/monsters.ts` | `ANCIENT_DRAGON`（`spawnIntervalMs`、`warnMs`、`worldDifficultyPlayers`、`enrageMs` / `enrageMultiplier` / `enrageRegenPerSecond`、`resetMs`、`reward.materials`）、`DRAGON_LEVEL_STATS`、`dragonStats`、`dragonLevelFor`、`nextDragonSpawnAt`、`dragonWindowStart`、`BossStatus`（去掉 `round`，冷却改为 `nextSpawnAt`） |
-| `server/src/world.ts` | 构造函数新增 `wallClock`；`spawnWorldBoss`、`scheduleDragonByClock`、`updateDragonSchedule`（预告 + 到点刷新；旧场次结算未确认时延后补刷）、`removeDragon`、`resetDragonFight`、`dragonLevelForSpawn`、`dragonEnraged`、`engageDragon`、`updateBosses`（狂暴倍率与回血、脱战判定）、`settleDragon`（固定击败墙钟时间，冻结装备归属与落点，等下一个钟点）、`grantDragonReward`（发材料与旧凭据里的装备）、`dropDragonEquipment`（落库确认后发布装备） |
-| `server/src/dragonChallenge.ts` | `DragonCycle { defeats, defeatedAt }`；`restore` / `awaken(level)` / `sleep(nextSpawnAt)` / `reset()` / `confirm(encounter, nextSpawnAt)`；`DragonReward.items` |
+| `shared/src/monsters.ts` | `ANCIENT_DRAGON` 配置刷新、预告、难度、狂暴、脱战和奖励。`BossStatus` 的存活阶段可带 `enrageAt`，冷却阶段带 `nextSpawnAt` |
+| `server/src/world.ts` | `updateDragonSchedule` 负责预告和刷新，`engageDragon` 同步开战，`updateBosses` 根据 `dragonEnraged` 计算伤害倍率，`resetDragonFight` 在脱战时重置，`settleDragon` 冻结奖励和掉落归属 |
+| `server/src/dragonChallenge.ts` | `engage` 确定本场狂暴时间，`reset` 清除计时和贡献，`finish` 与 `confirm` 负责结算和冷却 |
 | `server/src/dragonStore.ts` | `loadDragonCycle` 读 `defeated_at`；`writeDragonBattle` 在同一 SQL 中保存实际击败时间、个人奖励凭据与装备掉落，重试命中同一场次即视为成功 |
 | `server/src/monsterAi.ts` | 删除巨龙的重生分支 |
 | `server/src/index.ts` | 启动时 `world.spawnWorldBoss(cycle, now)` + `world.scheduleDragonByClock()`；`settleDragon` 的确认回调带落库时间，用于落地窗口 |
 | `server/migrations/016_dragon_schedule.sql` | `world_dragons.defeated_at timestamptz`；`dragon_rewards.items jsonb NOT NULL DEFAULT '[]'` |
-| `client/src/game.ts` | `updateBossStatus`：标题改为「已击败 N 场」，冷却显示「下次刷新 · h:mm:ss」 |
+| `client/src/game.ts` | `bossStatusHeading` 生成场次标题或狂暴提示，`updateBossStatus` 控制显示范围、奖励和刷新倒计时 |
 
 ## 存档与版本
 
 - 上线前必须先执行迁移 `016_dragon_schedule.sql`，并与代码同批发布。
 - 装备落地需要迁移 `021_loot_party.sql`（`pvp_drops.party jsonb`）：达标者名单、公开时间和归属人窗口随场次和个人凭据原子保存，重启按剩余时间恢复，不重抽。升级前已经写进 `dragon_rewards.equipment` 的未领装备仍按老规则直接进背包。
-- 基于 `develop` 的协议 20 → 21（`BossStatus` 形状变化，旧页面会被要求刷新），游戏版本 v0.17.0，README 版本号同步（`documentation.test.ts` 会校验）。
+- v0.24.1 使用游戏协议 34 和第 3 版二进制快照。帧头仍为 20 字节，每个实体占 13 字节。生命值按无符号 32 位编码，能完整同步 110,000 点生命，跨过 65,536 时不会回绕。前后端需一起发布，旧页面重连时会提示刷新。地图布局版本不变，本次无需新增数据库迁移。
 
 ## 测试
 
-- 新增 `server/test/dragonBalance.test.ts`；更新 `dragonChallenge.test.ts`、`monsterRespawns.test.ts`、`progression.test.ts`。
+- `shared/test/frames.test.ts` 和 `server/test/dragonChallenge.test.ts` 覆盖高血量快照、跨界扣血、重连、狂暴击杀和 30 秒脱战边界。`server/test/dragonBalance.test.ts` 覆盖 3–5 人实战模拟。`client/test/bossStatus.test.ts` 检查首领栏范围和计时。
 - `dragonPersistence.test.ts` 需要 `MMO_TEST_DATABASE_URL`，没有数据库时 skipped。
 - 测试不调用 `scheduleDragonByClock()` 就不会自动刷新，`wallClock` 可注入固定时间。
 

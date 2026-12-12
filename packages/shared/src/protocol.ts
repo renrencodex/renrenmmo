@@ -148,9 +148,9 @@ export interface SnapshotFrame {
 }
 
 const HEADER_BYTES = 20;
-const ENTITY_BYTES = 11;
+const ENTITY_BYTES = 13;
 
-/** 2 厘米精度让 1024 米地图仍能使用 16 位坐标，保持每实体 11 字节。 */
+/** 坐标用 2 厘米精度的 16 位整数。巨龙生命超过 65,535，血量独立使用 32 位。 */
 export function encodeSnapshot(frame: SnapshotFrame): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(HEADER_BYTES + frame.entities.length * ENTITY_BYTES);
   const view = new DataView(bytes.buffer);
@@ -165,7 +165,7 @@ export function encodeSnapshot(frame: SnapshotFrame): Uint8Array<ArrayBuffer> {
     view.setUint16(at + 4, Math.round(x * 50), true);
     view.setUint16(at + 6, Math.round(z * 50), true);
     view.setUint8(at + 8, state);
-    view.setUint16(at + 9, hp, true);
+    view.setUint32(at + 9, hp, true);
     at += ENTITY_BYTES;
   }
   return bytes;
@@ -181,7 +181,7 @@ export function decodeSnapshot(bytes: Uint8Array): SnapshotFrame | null {
   for (let at = HEADER_BYTES; at < bytes.byteLength; at += ENTITY_BYTES) {
     const state = view.getUint8(at + 8), id = view.getUint32(at, true);
     if (!id || (state !== STATE_IDLE && state !== STATE_MOVING && state !== STATE_DEAD)) return null;
-    entities.push([id, view.getUint16(at + 4, true) / 50, view.getUint16(at + 6, true) / 50, state, view.getUint16(at + 9, true)]);
+    entities.push([id, view.getUint16(at + 4, true) / 50, view.getUint16(at + 6, true) / 50, state, view.getUint32(at + 9, true)]);
   }
   return { time, seq, base, entities };
 }

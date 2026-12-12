@@ -144,6 +144,19 @@ const BOSS_STATUS_RANGE = 30;
 export function bossStatusRelevant(x: number, z: number, bridge: Point, engaged: boolean): boolean {
   return engaged || Math.hypot(bridge.x - x, bridge.z - z) <= BOSS_STATUS_RANGE;
 }
+
+/** 使用本场统一的服务器时间，中途到场或重连也能看到准确的剩余秒数。 */
+export function bossStatusHeading(status: BossStatus, serverNow: number) {
+  const name = ANCIENT_DRAGON.name;
+  if (status.phase !== 'alive' || status.enrageAt === undefined) {
+    return { title: `${name} · 已击败 ${status.defeats} 场`, enraged: false };
+  }
+  const seconds = Math.ceil((status.enrageAt - serverNow) / 1000);
+  if (seconds <= 0) return { title: `${name} · 已狂暴 伤害×${ANCIENT_DRAGON.enrageMultiplier}`, enraged: true };
+  const remaining = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  return { title: `${name} · 距狂暴 ${remaining}`, enraged: false };
+}
+
 /** 靠近商人或火台时停在前面，避免模型叠在一起。 */
 const INTERACT_STAND_DISTANCE = 1.6;
 /** F 交互只挑离角色足够近的对象，避免隔着半张地图选中任务点。 */
@@ -1248,18 +1261,19 @@ export class Game {
       this.hud.setBossStatus(null);
       return;
     }
-    const title = `远古巨龙 · 已击败 ${status.defeats} 场`;
+    const now = this.net.serverNow();
+    const { title, enraged } = bossStatusHeading(status, now);
     if (status.phase === 'alive') {
       const percent = dragonLegendaryPercent(status.level);
       const reward = percent === 100 ? '必出传奇' : percent ? `传奇 ${percent}%` : '贡献 1% 有奖';
-      this.hud.setBossStatus(`南境桥 · ${status.level} 级 · ${reward}`, title, true);
+      this.hud.setBossStatus(`南境桥 · ${status.level} 级 · ${reward}`, title, true, enraged);
       return;
     }
     if (status.phase === 'settling') {
       this.hud.setBossStatus(`${status.level} 级已击败 · 战利品结算中`, title);
       return;
     }
-    const seconds = Math.max(0, Math.ceil((status.nextSpawnAt - this.net.serverNow()) / 1000));
+    const seconds = Math.max(0, Math.ceil((status.nextSpawnAt - now) / 1000));
     const pad = (value: number) => String(value).padStart(2, '0');
     const remaining = seconds
       ? `${Math.floor(seconds / 3600)}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)} 后刷新`

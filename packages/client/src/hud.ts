@@ -273,6 +273,11 @@ export class Hud {
     this.boss.className = 'boss-status';
     this.boss.hidden = true;
     this.boss.append(this.bossName, this.bossText);
+    // 仇恨条和法力条会改变头像区大小，给首领栏留出实际占用的空间。
+    new ResizeObserver(([entry]) => {
+      this.boss.style.setProperty('--unit-frames-height', `${entry.contentRect.height}px`);
+      this.boss.style.setProperty('--unit-frames-width', `${entry.contentRect.width}px`);
+    }).observe(frames);
 
     const dock = document.createElement('div');
     dock.className = 'hud-dock';
@@ -852,11 +857,12 @@ export class Hud {
     this.itemTooltip.hide(owner);
   }
 
-  setBossStatus(text: string | null, title = '', alive = false): void {
+  setBossStatus(text: string | null, title = '', alive = false, enraged = false): void {
     if (this.bossName.textContent !== title) this.bossName.textContent = title;
     if (this.bossText.textContent !== (text ?? '')) this.bossText.textContent = text ?? '';
     this.boss.hidden = !text;
     this.boss.classList.toggle('alive', alive);
+    this.boss.classList.toggle('enraged', enraged);
   }
 
   /** 地图自己节流重绘，诊断文字每半秒更新。 */

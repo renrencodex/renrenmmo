@@ -20,7 +20,8 @@ function escapeOffset(cast: BossCast, dx: number, dz: number): number | undefine
 
 /** 一支中期队伍按固定套路打 22 级巨龙：躲技能、喝药、放战技。 */
 function fight(count: number, limitMs: number) {
-  const world = new World(map, () => .4);
+  // 固定暴击随机数，让三人组每次都跨过同一个狂暴时间点。
+  const world = new World(map, () => .4, undefined, undefined, undefined, undefined, () => 1);
   const bossId = world.spawnWorldBoss({ defeats: 0, defeatedAt: null }, 0, 22)!;
   const boss = world.getMonster(bossId)!;
   const warnings: { cast: BossCast | null } = { cast: null };
@@ -34,7 +35,7 @@ function fight(count: number, limitMs: number) {
     return { id, start, avoiding: false };
   });
 
-  let elapsed = 0;
+  let elapsed = 0, hpBeforeEnrage = 0;
   while (elapsed < limitMs && !world.getMonster(bossId)!.dead) {
     elapsed += TICK_MS;
     const cast = warnings.cast;
@@ -62,8 +63,9 @@ function fight(count: number, limitMs: number) {
       }
     }
     world.tick(elapsed);
+    if (elapsed === ANCIENT_DRAGON.enrageMs) hpBeforeEnrage = world.getMonster(bossId)!.hp;
   }
-  return { world, bossId, elapsed, survivors: party.filter(m => !world.getPlayer(m.id)!.dead).length };
+  return { world, bossId, elapsed, hpBeforeEnrage };
 }
 
 it.each([4, 5])('%i 名 22 级中期角色走位、用药后能在狂暴前击败巨龙', count => {
@@ -73,10 +75,9 @@ it.each([4, 5])('%i 名 22 级中期角色走位、用药后能在狂暴前击�
   expect(elapsed).toBeGreaterThanOrEqual(210_000);
 });
 
-it('3 名 22 级中期角色撑不到击杀：狂暴后每秒回血，再也打不死', () => {
-  const { world, bossId, elapsed } = fight(3, 480_000);
-  const boss = world['monstersById'].get(bossId)!;
-  expect(boss.dead).toBe(false);
-  expect(elapsed).toBeGreaterThanOrEqual(ANCIENT_DRAGON.enrageMs);
-  expect(boss.hp).toBeGreaterThan(boss.maxHp * .5);
+it('3 名 22 级中期角色在狂暴后仍能持续削减巨龙生命', () => {
+  const { world, bossId, elapsed, hpBeforeEnrage } = fight(3, ANCIENT_DRAGON.enrageMs + 10_000);
+  expect(world['dragonEnraged'](elapsed)).toBe(true);
+  expect(hpBeforeEnrage).toBeGreaterThan(0);
+  expect(world.getMonster(bossId)!.hp).toBeLessThan(hpBeforeEnrage);
 });

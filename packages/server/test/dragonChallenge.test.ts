@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ANCIENT_DRAGON, defaultAppearance, DRAGON_LEGENDARIES, dragonLevelFor, dragonStats, dragonWindowStart, emptyMap,
-  ITEMS, MAX_TOTAL_XP, nextDragonSpawnAt, questSnapshot, readQuestState, totalXpForLevel,
+  ANCIENT_DRAGON, decodeSnapshot, defaultAppearance, DRAGON_LEGENDARIES, dragonLevelFor, dragonStats, dragonWindowStart, emptyMap,
+  ITEMS, MAX_TOTAL_XP, nextDragonSpawnAt, questSnapshot, readQuestState, TICK_MS, totalXpForLevel,
 } from '@mmo/shared';
 import type { ItemId, ServerMsg } from '@mmo/shared';
 import { DragonChallenge } from '../src/dragonChallenge';
@@ -309,7 +309,9 @@ describe('中桥巨龙挑战', () => {
     }
     const reconnected = connection();
     world.reconnect(westId, reconnected, nextSpawnAt + 100);
-    expect(reconnected.messages).toContainEqual({ t: 'bossStatus', status: { level: 20, defeats: 1, phase: 'alive' } });
+    // 挑战者还站在刷新点，新龙当场出手。后来者要收到新场次的截止时间，但不能重复收到公告。
+    expect(reconnected.messages).toContainEqual({ t: 'bossStatus',
+      status: { level: 20, defeats: 1, phase: 'alive', enrageAt: nextSpawnAt + ANCIENT_DRAGON.enrageMs } });
     expect(notices(reconnected)).toEqual([]);
   });
 
@@ -336,20 +338,81 @@ describe('中桥巨龙挑战', () => {
     expect(fresh.getMonster(freshId)).toMatchObject({ dead: false, inWorld: true, hp: 78_000 });
   });
 
-  it('脱战 10 秒后回满血并清空本场贡献，狂暴计时重新开始', () => {
+  it('30 级巨龙进场、关键帧与增量帧的生命一致，打过 65,536 时血量持续下降', () => {
+    const world = new World(map, () => 0);
+    const id = world.spawnWorldBoss(undefined, 0, 30)!, boss = world['monstersById'].get(id)!;
+    const conn = connection(), received: number[] = [];
+    const playerId = world.join('观察者', { ...conn, sendSnapshot(bytes) {
+      const entity = decodeSnapshot(bytes)!.entities.find(e => e[0] === id);
+      if (entity) received.push(entity[4]);
+      return true;
+    } }, 0, { x: boss.x + 14, z: boss.z }, undefined, {}, null, profile(1));
+    expect(conn.messages.flatMap(m => m.t === 'enter' ? m.entities : []))
+      .toContainEqual(expect.objectContaining({ id, hp: 110_000, maxHp: 110_000 }));
+    const values = [110_000, 65_560, 65_536, 65_535, 65_490];
+    let time = 0;
+    for (const hp of values) {
+      if (hp < boss.hp) world['dealDamage'](world['players'].get(playerId)!, boss, boss.hp - hp, time);
+      world.tick(time += TICK_MS);
+      world.tick(time += TICK_MS);
+    }
+    expect(received).toEqual(values);
+  });
+
+  it('脱战满 30 秒才回满血，清空贡献并通知玩家移除狂暴倒计时', () => {
     const world = new World(map, () => 0);
     const id = world.spawnWorldBoss()!, boss = world['monstersById'].get(id)!;
+    const watcher = connection();
+    world.join('旁观者', watcher, 0, { x: boss.x + 20, z: boss.z }, undefined, {}, null, profile(2));
     const playerId = world.join('挑战者', connection(), 0, boss, undefined, {}, null, profile(1));
     world['dealDamage'](world['players'].get(playerId)!, boss, 50_000, now);
     expect(boss.hp).toBe(28_000);
     world.tick(now + 1);
     expect(boss.hp).toBe(28_000);
     world.leave(playerId);
-    world.tick(now + ANCIENT_DRAGON.resetMs);
+    world.tick(now + 10_001);
     expect(boss.hp).toBe(28_000);
-    world.tick(now + 1 + ANCIENT_DRAGON.resetMs);
+    world.tick(now + 30_000);
+    expect(boss.hp).toBe(28_000);
+    world.tick(now + 30_001);
     expect(boss.hp).toBe(boss.maxHp);
+    expect(boss.threat.size).toBe(0);
+    expect(watcher.messages.filter(m => m.t === 'bossStatus').map(m => m.status)).toEqual([
+      { phase: 'alive', level: 20, defeats: 0 },
+      { phase: 'alive', level: 20, defeats: 0, enrageAt: now + 360_000 },
+      { phase: 'alive', level: 20, defeats: 0 },
+    ]);
     expect(world['dragonEnraged'](now + 1 + ANCIENT_DRAGON.resetMs + ANCIENT_DRAGON.enrageMs)).toBe(false);
+  });
+
+  it('中途加入、重连和短暂离开沿用同一截止时间，持续交战到狂暴后不回血且仍可击杀', () => {
+    const world = new World(map, () => 0);
+    const id = world.spawnWorldBoss()!, boss = world['monstersById'].get(id)!;
+    const at = { x: boss.x + 14, z: boss.z };
+    const first = connection(), late = connection(), rejoined = connection();
+    const firstId = world.join('先锋', first, 0, at, undefined, {}, null, profile(1));
+    world['dealDamage'](world['players'].get(firstId)!, boss, 50_000, now);
+    world['dealDamage'](world['players'].get(firstId)!, boss, 1_000, now + 1_000);
+    world.leave(firstId);
+    world.tick(now + 25_000);
+    const lateId = world.join('后来者', late, now + 26_000, at, undefined, {}, null, profile(2));
+    world.tick(now + 27_000);
+    world.disconnect(lateId);
+    world.reconnect(lateId, rejoined, now + 28_000);
+    const enrageAt = now + 360_000;
+    for (const conn of [first, late, rejoined]) {
+      expect(conn.messages.filter(m => m.t === 'bossStatus' && m.status.phase === 'alive' && m.status.enrageAt !== undefined))
+        .toEqual([{ t: 'bossStatus', status: { phase: 'alive', level: 20, defeats: 0, enrageAt } }]);
+    }
+    expect(world['dragonEnraged'](enrageAt - 1)).toBe(false);
+    expect(world['dragonEnraged'](enrageAt)).toBe(true);
+    for (let i = 0; i <= 30; i++) world.tick(enrageAt + i * 1000);
+    expect(boss.hp).toBe(27_000);
+    expect(rejoined.messages.some(m => m.t === 'heal' && m.id === id)).toBe(false);
+    world['dealDamage'](world['players'].get(lateId)!, boss, 27_000, enrageAt + 30_001);
+    expect(boss.dead).toBe(true);
+    expect(world['dragon'].status.phase).toBe('cooldown');
+    expect(world['dragon'].status).not.toHaveProperty('enrageAt');
   });
 
   it('开战 6 分钟后伤害翻倍', () => {

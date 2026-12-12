@@ -1,9 +1,9 @@
 import { monsterPopulation } from './monsters';
 
 /** 面向玩家显示的游戏版本；README 中的版本号必须同步。 */
-export const GAME_VERSION = '0.24.0';
+export const GAME_VERSION = '0.24.1';
 /** 入场协议单独版本化，更新战斗消息不能重置以地图版本为键的宝箱。 */
-export const GAME_PROTOCOL_VERSION = 33;
+export const GAME_PROTOCOL_VERSION = 34;
 
 // ---- 铁匠强化 ----
 export const ENHANCE_MAX = 10;
@@ -54,7 +54,7 @@ export const TICK_RATE = 20;
 export const TICK_MS = 1000 / TICK_RATE;
 /** 每隔几个 tick 下发一次快照（2 即每秒 10 次）。 */
 export const SNAPSHOT_EVERY_TICKS = 2;
-export const SNAPSHOT_VERSION = 2;
+export const SNAPSHOT_VERSION = 3;
 export const SNAPSHOT_KEYFRAME_MS = 2000;
 /** 自己另外同步。怪物和掉落各自按空间范围处理。 */
 export const MAX_VISIBLE_PLAYERS = 96;

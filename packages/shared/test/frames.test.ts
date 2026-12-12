@@ -14,6 +14,17 @@ describe('二进制快照', () => {
     expect(decodeSnapshot(encodeSnapshot({ ...frame, entities: [[1, 1023.5, 1023.5, 1, 0]] }))?.entities[0])
       .toEqual([1, 1023.5, 1023.5, 1, 0]);
   });
+  it('关键帧和增量帧都保留巨龙完整生命，跨过 65,536 不回绕', () => {
+    const values = [110_000, 80_000, 78_000, 65_537, 65_536, 65_535, 1, 0];
+    for (const base of [0, 8]) {
+      const entities: SnapshotFrame['entities'] = values.map((hp, index) => [index + 1, 500, 810, hp ? 0 : 2, hp]);
+      const bytes = encodeSnapshot({ ...frame, base, entities });
+      expect(bytes.length).toBe(20 + 13 * entities.length);
+      expect(decodeSnapshot(bytes)?.entities).toEqual(entities);
+      bytes[1] = 2;
+      expect(decodeSnapshot(bytes)).toBeNull();
+    }
+  });
   it('拒绝截断、错误版本、倒序基线和非法状态', () => {
     const bytes = encodeSnapshot(frame);
     expect(decodeSnapshot(bytes.subarray(1))).toBeNull();

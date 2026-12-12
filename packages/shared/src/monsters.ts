@@ -66,10 +66,10 @@ export const ANCIENT_DRAGON = {
   worldDifficultyPlayers: 5,
   attackIntervalMs: 1_600,
   combatRadius: 1.8, aggroRadius: 18, skillIntervalMs: 10_000,
-  /** 开战这么久之后所有伤害翻倍，并每秒回复这么多比例的最大生命：3 人以下再也打不死。 */
-  enrageMs: 6 * 60_000, enrageMultiplier: 2, enrageRegenPerSecond: 0.01,
-  /** 仇恨范围内连续这么久没有玩家就回满血并清空本场贡献，防止单人风筝磨死。 */
-  resetMs: 10_000,
+  /** 狂暴只提高伤害，持续交战时不回血。 */
+  enrageMs: 6 * 60_000, enrageMultiplier: 2,
+  /** 仇恨范围内连续这么久没有有效目标，才回满血并清空本场贡献。 */
+  resetMs: 30_000,
   breath: { warningMs: 1_200, range: 12, halfAngle: Math.PI / 6 },
   slam: { warningMs: 1_500, radius: 4 },
   reward: {
@@ -106,7 +106,8 @@ export interface BossCast {
 }
 
 export type BossStatus = { level: number; defeats: number } & (
-  | { phase: 'alive' }
+  /** enrageAt 是本场首次交战时确定的狂暴时刻，未开战时省略。 */
+  | { phase: 'alive'; enrageAt?: number }
   | { phase: 'settling' }
   | { phase: 'cooldown'; nextSpawnAt: number }
 );
@@ -143,7 +144,7 @@ export function dragonLegendaryPercent(level: number): number {
 }
 
 /**
- * 20–30 级各档的生命与伤害，按「4-5 名该等级标准装备玩家约 5 分钟击杀、3 人撑不到狂暴」实测校准。
+ * 20–30 级各档的生命与伤害，按 4–5 名该等级标准装备玩家可在狂暴前击杀校准。
  * 25 级和 30 级对应玩家换装的档位，所以生命在这两级上一个台阶。
  */
 export const DRAGON_LEVEL_STATS = [

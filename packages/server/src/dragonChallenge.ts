@@ -103,9 +103,19 @@ export class DragonChallenge {
     this.status = { level, defeats: this.defeats, phase: 'alive' };
   }
 
-  /** 脱战回满血：本场贡献作废，狂暴计时重新开始。 */
-  reset(): void {
+  /** 同一场只有一个狂暴时间，供伤害结算、首次广播和重连共用。 */
+  engage(now: number): boolean {
+    if (this.status.phase !== 'alive' || this.status.enrageAt !== undefined) return false;
+    this.status = { ...this.status, enrageAt: now + ANCIENT_DRAGON.enrageMs };
+    return true;
+  }
+
+  /** 返回首领栏是否需要同步。单纯路过、没有开战时无需广播。 */
+  reset(): boolean {
     this.damage.clear();
+    if (this.status.phase !== 'alive' || this.status.enrageAt === undefined) return false;
+    this.status = { level: this.status.level, defeats: this.defeats, phase: 'alive' };
+    return true;
   }
 
   /** 本窗口已经被击败：等到下一个刷新钟点。 */

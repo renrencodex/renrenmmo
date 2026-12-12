@@ -315,12 +315,8 @@ export class World {
   private boss?: Monster;
   /** 下一次固定钟点刷新的世界时间；到点移除旧龙并刷新。 */
   private dragonNextSpawnAt = 0;
-  /** 本场开战时间（首次受伤），0 表示还没开打；超过狂暴时间后伤害翻倍。 */
-  private dragonFightStartAt = 0;
   /** 最近一次有玩家在仇恨范围内的时间；超过脱战时间就回满血。 */
-  private dragonLastEngagedAt = 0;
-  /** 狂暴后的下一次回血时间。 */
-  private dragonRegenAt = 0;
+  private dragonLastEngagedAt: number | null = null;
   /** 本轮刷新是否已经预告过。 */
   private dragonWarned = false;
   readonly interactions: WorldInteractions;
@@ -2286,7 +2282,7 @@ export class World {
     this.monsters.splice(this.monsters.indexOf(boss), 1);
     this.boss = undefined;
     this.dragon.reset();
-    this.dragonFightStartAt = this.dragonLastEngagedAt = this.dragonRegenAt = 0;
+    this.dragonLastEngagedAt = null;
   }
 
   /** 脱战回满血：本场贡献和仇恨作废，狂暴计时重新开始。 */
@@ -2295,8 +2291,8 @@ export class World {
     boss.hp = boss.maxHp;
     boss.targetId = 0;
     clearThreat(boss);
-    this.dragon.reset();
-    this.dragonFightStartAt = this.dragonLastEngagedAt = this.dragonRegenAt = 0;
+    this.dragonLastEngagedAt = null;
+    if (this.dragon.reset()) this.broadcastAll({ t: 'bossStatus', status: this.dragon.status });
     if (amount > 0) this.broadcastNear(boss.id, { t: 'heal', id: boss.id, amount });
   }
 
@@ -2558,15 +2554,6 @@ export class World {
     const boss = this.boss;
     if (!boss || boss.dead || !boss.inWorld) return;
     const scale = this.dragonEnraged(now) ? ANCIENT_DRAGON.enrageMultiplier : 1;
-    if (scale > 1 && now >= this.dragonRegenAt) {
-      // 狂暴后每秒回血：伤害翻倍只是压人，真正封死击杀的是回复。
-      this.dragonRegenAt = now + 1000;
-      const amount = Math.min(boss.maxHp - boss.hp, Math.round(boss.maxHp * ANCIENT_DRAGON.enrageRegenPerSecond));
-      if (amount > 0) {
-        boss.hp += amount;
-        this.broadcastNear(boss.id, { t: 'heal', id: boss.id, amount });
-      }
-    }
     if (boss.bossCast && now >= boss.bossCast.resolvesAt) {
       this.resolveBossCast(boss, boss.bossCast, now, scale);
       boss.bossCast = null;
@@ -2581,8 +2568,7 @@ export class World {
       this.monsterTargetChanged(boss, previous);
     }
     if (!target) {
-      // 脱战：仇恨范围内连续一段时间没有玩家就回满血，单人不能靠风筝磨死。
-      if (this.dragonLastEngagedAt > 0 && now - this.dragonLastEngagedAt >= ANCIENT_DRAGON.resetMs) {
+      if (this.dragonLastEngagedAt !== null && now - this.dragonLastEngagedAt >= ANCIENT_DRAGON.resetMs) {
         this.resetDragonFight(boss);
       }
       return;
@@ -2607,12 +2593,14 @@ export class World {
 
   /** 开战超过狂暴时间后伤害翻倍。 */
   private dragonEnraged(now: number): boolean {
-    return this.dragonFightStartAt > 0 && now - this.dragonFightStartAt >= ANCIENT_DRAGON.enrageMs;
+    const status = this.dragon.status;
+    return status.phase === 'alive' && status.enrageAt !== undefined && now >= status.enrageAt;
   }
 
   /** 巨龙挨打或出手都算交战：第一次交战开始狂暴计时。 */
   private engageDragon(now: number): void {
-    if (this.dragonFightStartAt === 0) this.dragonFightStartAt = now;
+    if (!this.boss || this.boss.hp <= 0) return;
+    if (this.dragon.engage(now)) this.broadcastAll({ t: 'bossStatus', status: this.dragon.status });
     this.dragonLastEngagedAt = now;
   }
 
@@ -3259,6 +3247,7 @@ export class World {
     if (attacker.kind === 'monster') {
       this.addDamageThreat(attacker, source, dealt, now);
       if (attacker === this.boss) {
+        this.engageDragon(now);
         this.dragon.hit(source.characterId, dealt, now, onDragonChapter(source));
       } else {
         const previous = attacker.contributions.get(source.id);
@@ -3308,6 +3297,7 @@ export class World {
     if (target.kind === 'monster') {
       this.addDamageThreat(target, attacker, dealt, now);
       if (target === this.boss) {
+        this.engageDragon(now);
         this.dragon.hit(attacker.characterId, dealt, now, onDragonChapter(attacker));
       } else {
         const previous = target.contributions.get(attacker.id);
