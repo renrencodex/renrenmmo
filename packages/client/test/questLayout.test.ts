@@ -44,7 +44,7 @@ it('目标栏和首领提示占用上方时从中间空位排布，不挤到目�
   expectClear(questPlacement(bounds, 145, 140, { left: 511, top: 140.15 }, obstacles), bounds, obstacles);
 });
 
-it('键盘出现后按可视高度与聊天实际边界避让，不保留已隐藏的换弹栏占位', () => {
+it('键盘出现后按可视高度与聊天实际边界避让，不保留已隐藏栏位的占位', () => {
   const bounds = rect(11, 11, 822, 141);
   const obstacles = [rect(11, 11, 196, 73), rect(732, 11, 101, 101), rect(297, 4, 250, 36), rect(11, 105, 650, 50)];
   const layout = questPlacement(bounds, 145, 140, { left: 688, top: 125 }, [...obstacles, rect(0, 0, 0, 0)]);

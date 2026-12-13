@@ -43,9 +43,7 @@ console.table(routes.flatMap(route => [5, 10, 15, 20, 25, 30].flatMap(level => [
   return { 路线: route, 等级: level, 强化: enhance, 击败: r.won, 耗时: r.seconds, 护甲: r.armor,
     净失血: r.hpLost, 净耗蓝: +r.manaSpent.toFixed(1), 消耗徽记: r.sigils, 恢复: +r.recovery.toFixed(1) };
 }))));
-console.log('额外检查，28 级魔铳空弹匣进场与提前装填');
-console.table([true, false].map(cold => ({ 空弹匣: cold, ...encounter('mage_pistol', 28, 0, cold) })));
-console.log('主手持续普攻每秒伤害，按服务器步长计算，含换弹，不计等级与技能。强化成本为从 +0 起的期望总额。');
+console.log('主手持续普攻每秒伤害，按服务器步长计算，只受攻击间隔限制，不计等级与技能。强化成本为从 +0 起的期望总额。');
 console.table(Object.values(ITEMS).filter(d => d.weapon).map(d => ({
   名称: d.name, 等级: d.requiredLevel, 功勋: MERIT_OFFERS.find(o => o.id === d.id)?.cost ?? '—',
   ...Object.fromEntries([0, 5, 8, 10].map(e => ['伤害+' + e, +regularDps(d.id, e).toFixed(2)])),

@@ -1,6 +1,6 @@
 import type { CharacterClass } from './classes';
 import { ATTACK_RANGE, CLIENT_ATTACK_RANGE, CLIENT_HOLD_RANGE, CLIENT_PISTOL_HOLD_RANGE, CLIENT_PISTOL_RANGE,
-  CLIENT_STAFF_HOLD_RANGE, CLIENT_STAFF_RANGE, ENHANCE_EARLY_MAX, ENHANCE_MAX, EQUIPMENT_DROP_TIERS, PISTOL_MAGAZINE_SIZE, PISTOL_RANGE, PISTOL_RELOAD_MS,
+  CLIENT_STAFF_HOLD_RANGE, CLIENT_STAFF_RANGE, ENHANCE_EARLY_MAX, ENHANCE_MAX, EQUIPMENT_DROP_TIERS, PISTOL_RANGE,
   PLAYER_ATTACK_DAMAGE, PLAYER_ATTACK_INTERVAL_MS, POTION_HEAL, REGEN_PER_SECOND, SET_SPELL_POWER_CAP, STAFF_RANGE,
   STAFF_STILL_MS } from './constants';
 import { AFFIX_CAPS, BASE_CRIT_DAMAGE, BASE_CRIT_RATE, affixValue, readAffixList } from './affixes';
@@ -127,8 +127,7 @@ export interface ItemDef {
   readonly maxAffixes?: 1;
   readonly material?: ArmorMaterial;
   readonly weapon?: { readonly kind: WeaponKind; readonly damage: number; readonly interval: number;
-    readonly range?: number; readonly magazineSize?: number; readonly reloadMs?: number;
-    readonly brokenMonsterBonus?: number };
+    readonly range?: number; readonly brokenMonsterBonus?: number };
   readonly mageWeapon?: MageWeaponSpec;
   readonly staffWeapon?: StaffWeaponSpec;
   readonly armor?: number;
@@ -181,29 +180,28 @@ function defineItems(): Record<ItemId, ItemDef> {
     sellPrice: 25,
   });
   add('apprentice_pistol', '初星魔铳', { slot: 'mainHand', classOnly: 'mage', discardable: false, tier: 1,
-    weapon: { kind: 'pistol', damage: 6, interval: 750, range: PISTOL_RANGE, magazineSize: PISTOL_MAGAZINE_SIZE, reloadMs: 1800 },
+    weapon: { kind: 'pistol', damage: 6, interval: 750, range: PISTOL_RANGE },
     mageWeapon: { spellPower: .02, manaRegen: .5,
       overcharge: { shots: 3, damage: .08, mana: 2 } },
     description: '导师授予的初星魔铳，仅法师可装备。普通射击积攒星火，满 3 层后强化下一发伤害法术。不能出售或丢弃。' });
   const magePistols = [
-    { name: '霜语魔铳', level: 5, damage: 10, reloadMs: 1750, quality: 'fine' as Quality,
+    { name: '霜语魔铳', level: 5, damage: 10, quality: 'fine' as Quality,
       spellPower: .03, manaRegen: .5, overcharge: { shots: 3, damage: .10, mana: 3, frostMs: 500 } },
-    { name: '流萤魔铳', level: 10, damage: 14, reloadMs: 1700, quality: 'fine' as Quality,
+    { name: '流萤魔铳', level: 10, damage: 14, quality: 'fine' as Quality,
       spellPower: .04, manaRegen: 1, overcharge: { shots: 3, damage: .12, mana: 4, critRate: .05 } },
-    { name: '裂界魔铳', level: 15, damage: 18, reloadMs: 1650, quality: 'rare' as Quality,
+    { name: '裂界魔铳', level: 15, damage: 18, quality: 'rare' as Quality,
       spellPower: .05, manaRegen: 1, overcharge: { shots: 3, damage: .14, mana: 5, burstRadius: .25 } },
-    { name: '月幕魔铳', level: 20, damage: 22, reloadMs: 1600, quality: 'rare' as Quality,
+    { name: '月幕魔铳', level: 20, damage: 22, quality: 'rare' as Quality,
       spellPower: .06, manaRegen: 1.5, shieldSpellPower: .04, overcharge: { shots: 3, damage: .16, mana: 6 } },
-    { name: '曜龙魔铳', level: 25, damage: 23, reloadMs: 1500, quality: 'rare' as Quality,
+    { name: '曜龙魔铳', level: 25, damage: 23, quality: 'rare' as Quality,
       spellPower: .07, manaRegen: 1.5, overcharge: { shots: 3, damage: .18, mana: 8, lowHpDouble: true } },
-    { name: '终焰魔铳', level: 30, damage: 27, reloadMs: 1400, quality: 'rare' as Quality,
+    { name: '终焰魔铳', level: 30, damage: 27, quality: 'rare' as Quality,
       spellPower: .09, manaRegen: 2, overcharge: { shots: 3, damage: .22, mana: 10, critRate: .10, killMana: 5 } },
   ] as const;
   magePistols.forEach((spec, i) => add(`mage_pistol_${(i + 2) as 2 | 3 | 4 | 5 | 6 | 7}`, spec.name, {
     tier: i + 2, craftLevel: spec.level, quality: spec.quality, slot: 'mainHand', classOnly: 'mage',
     sellPrice: [30, 50, 80, 110, 150, 200][i], discardable: true,
-    weapon: { kind: 'pistol', damage: spec.damage, interval: spec.level >= 25 ? 700 : 750, range: PISTOL_RANGE,
-      magazineSize: PISTOL_MAGAZINE_SIZE, reloadMs: spec.reloadMs },
+    weapon: { kind: 'pistol', damage: spec.damage, interval: spec.level >= 25 ? 700 : 750, range: PISTOL_RANGE },
     mageWeapon: { spellPower: spec.spellPower, manaRegen: spec.manaRegen,
       ...('shieldSpellPower' in spec ? { shieldSpellPower: spec.shieldSpellPower } : {}),
       overcharge: spec.overcharge },
@@ -211,7 +209,7 @@ function defineItems(): Record<ItemId, ItemDef> {
   }));
   const staffs = [
     { name: '初星法杖', level: 1, damage: 11, interval: 1250, quality: 'common' as Quality, spellPower: .04, manaRegen: .5,
-      stillSpellPower: .03, spellRange: 1, sellPrice: 15 },
+      stillSpellPower: .03, spellRange: 1, buyPrice: 80, sellPrice: 15 },
     { name: '霜语法杖', level: 5, damage: 14, interval: 1200, quality: 'fine' as Quality, spellPower: .06, manaRegen: .75,
       stillSpellPower: .04, spellRange: 1, sellPrice: 30 },
     { name: '流萤法杖', level: 10, damage: 18, interval: 1150, quality: 'fine' as Quality, spellPower: .08, manaRegen: 1,
@@ -227,34 +225,33 @@ function defineItems(): Record<ItemId, ItemDef> {
   ] as const;
   staffs.forEach((spec, i) => add(`mage_staff_${(i + 1) as 1 | 2 | 3 | 4 | 5 | 6 | 7}`, spec.name, {
     tier: i + 1, craftLevel: spec.level, quality: spec.quality, slot: 'mainHand', classOnly: 'mage',
+    ...('buyPrice' in spec ? { buyPrice: spec.buyPrice } : {}),
     sellPrice: spec.sellPrice, discardable: true,
     weapon: { kind: 'staff', damage: spec.damage, interval: spec.interval, range: STAFF_RANGE },
     staffWeapon: { spellPower: spec.spellPower, manaRegen: spec.manaRegen,
       stillSpellPower: spec.stillSpellPower, stillMs: STAFF_STILL_MS, spellRange: spec.spellRange },
-    description: '法师双手法杖。普通攻击发射 12 米星辉弹，无需换弹；站定 1.5 秒获得星穹共鸣，提高法术伤害与射程。',
+    description: '法师双手法杖。普通攻击发射 12 米星辉弹，无需装填；站定 1.5 秒获得星穹共鸣，提高法术伤害与射程。',
   }));
   add('mana_potion', '法力药水', { manaRestore: 40, buyPrice: 20, sellPrice: 6, description: '恢复 40 点法力，仅法师可用；与生命补给共用 5 秒冷却。' });
   add('greater_mana_potion', '强效法力药水', { quality: 'fine', manaRestore: 80, buyPrice: 45, sellPrice: 14, description: '恢复 80 点法力，仅法师可用；与生命补给共用 5 秒冷却。' });
   add('pistol_1', '工坊手枪', {
     slot: 'mainHand',
-    weapon: { kind: 'pistol', damage: 9, interval: 800, range: PISTOL_RANGE,
-      magazineSize: PISTOL_MAGAZINE_SIZE, reloadMs: PISTOL_RELOAD_MS },
+    weapon: { kind: 'pistol', damage: 9, interval: 800, range: PISTOL_RANGE },
     buyPrice: 120, sellPrice: 30,
-    description: '双手持握的工坊火器。无限备弹，弹匣打空后站定换弹；不能同时装备盾牌。',
+    description: '双手持握的工坊火器。无限弹药，连续射击只受攻击间隔限制；不能同时装备盾牌。',
   });
   const pistols = [
-    { name: '巡路手枪', level: 5, damage: 13, interval: 800, reloadMs: 1900, quality: 'common' },
-    { name: '护卫手枪', level: 10, damage: 18, interval: 800, reloadMs: 1850, quality: 'fine' },
-    { name: '哨卫短铳', level: 15, damage: 22, interval: 800, reloadMs: 1800, quality: 'fine' },
-    { name: '守誓手铳', level: 20, damage: 27, interval: 800, reloadMs: 1750, quality: 'rare' },
-    { name: '斥候快铳', level: 25, damage: 28, interval: 750, reloadMs: 1400, quality: 'rare' },
-    { name: '裂隙重铳', level: 30, damage: 39, interval: 850, reloadMs: 1650, quality: 'rare' },
+    { name: '巡路手枪', level: 5, damage: 13, interval: 800, quality: 'common' },
+    { name: '护卫手枪', level: 10, damage: 18, interval: 800, quality: 'fine' },
+    { name: '哨卫短铳', level: 15, damage: 22, interval: 800, quality: 'fine' },
+    { name: '守誓手铳', level: 20, damage: 27, interval: 800, quality: 'rare' },
+    { name: '斥候快铳', level: 25, damage: 28, interval: 750, quality: 'rare' },
+    { name: '裂隙重铳', level: 30, damage: 39, interval: 850, quality: 'rare' },
   ] as const;
   pistols.forEach((spec, i) => add(`pistol_${(i + 2) as 2 | 3 | 4 | 5 | 6 | 7}`, spec.name, {
     tier: i + 2, craftLevel: spec.level, quality: spec.quality, slot: 'mainHand', sellPrice: 40 + i * 22,
-    weapon: { kind: 'pistol', damage: spec.damage, interval: spec.interval, range: PISTOL_RANGE,
-      magazineSize: PISTOL_MAGAZINE_SIZE, reloadMs: spec.reloadMs },
-    description: '双手持握的工坊火器。无限备弹，站定换弹；不能同时装备盾牌。',
+    weapon: { kind: 'pistol', damage: spec.damage, interval: spec.interval, range: PISTOL_RANGE },
+    description: '双手持握的工坊火器。无限弹药，连续射击只受攻击间隔限制；不能同时装备盾牌。',
   }));
   const weapons = {
     blade: ['巡路短剑', '细钢佩剑', '碧纹长剑', '赤焰军刀', '霜星之刃'],
@@ -450,7 +447,7 @@ function defineItems(): Record<ItemId, ItemDef> {
   add('dragon_axe', '断翼龙斧', { ...dragon, slot: 'mainHand', weapon: { kind: 'axe', damage: MELEE_BONUS.axe[7], interval: 900, brokenMonsterBonus: .1 } });
   add('dragon_hammer', '封印雷锤', { ...dragon, slot: 'mainHand', weapon: { kind: 'hammer', damage: MELEE_BONUS.hammer[7], interval: 1100 } });
   add('dragon_pistol', '龙息手铳', { ...dragon, slot: 'mainHand', weapon: { kind: 'pistol', damage: 41, interval: 800,
-    range: PISTOL_RANGE, magazineSize: PISTOL_MAGAZINE_SIZE, reloadMs: 1500 } });
+    range: PISTOL_RANGE } });
   add('dragon_shield', '南境守护之盾', { ...dragon, slot: 'offHand', armor: 40 });
   add('dragon_plate', '余烬龙鳞胸铠', { ...dragon, slot: 'chest', material: 'plate', armor: 68 });
   return table;

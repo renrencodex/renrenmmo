@@ -166,8 +166,8 @@ export function buildItemTooltip(
     stats.push({ label: '攻击力', value: `+${attackDamage(item, enhance) - PLAYER_ATTACK_DAMAGE}` });
     stats.push({ label: '攻击间隔', value: `${number(def.weapon.interval / 1000, 2)} 秒` });
     if (def.weapon.range) stats.push({ label: '射程', value: `${def.weapon.range} 米` });
-    if (def.weapon.magazineSize) stats.push({ label: '弹匣', value: `${def.weapon.magazineSize} 发 · 无限备用弹药` });
-    if (def.weapon.reloadMs) stats.push({ label: '换弹时间', value: `${def.weapon.reloadMs / 1000} 秒` });
+    if (def.weapon.kind === 'pistol') stats.push({ label: '弹药', value: '无限 · 无需换弹' });
+    if (def.weapon.kind === 'staff') stats.push({ label: '射击', value: '星辉弹 · 无需装填' });
     if (def.weapon.kind === 'staff') stats.push({ label: '双手', value: '占用主手，装备时清空副手' });
   }
   if (def.armor) stats.push({ label: '护甲', value: `+${Math.round(def.armor * (1 + bonus.armor))}` });

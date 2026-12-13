@@ -1,9 +1,9 @@
 import { monsterPopulation } from './monsters';
 
 /** 面向玩家显示的游戏版本；README 中的版本号必须同步。 */
-export const GAME_VERSION = '0.27.1';
+export const GAME_VERSION = '0.28.0';
 /** 入场协议单独版本化，更新战斗消息不能重置以地图版本为键的宝箱。 */
-export const GAME_PROTOCOL_VERSION = 36;
+export const GAME_PROTOCOL_VERSION = 37;
 
 // ---- 铁匠强化 ----
 export const ENHANCE_MAX = 10;
@@ -110,8 +110,6 @@ export const AUTO_ATTACK_MANUAL_GRACE_MS = 1000;
 export const PISTOL_RANGE = 10;
 export const CLIENT_PISTOL_RANGE = 9.5;
 export const CLIENT_PISTOL_HOLD_RANGE = 9.8;
-export const PISTOL_MAGAZINE_SIZE = 8;
-export const PISTOL_RELOAD_MS = 2000;
 /** 跑动射击在全部战斗加成结算后按此倍率折算，近战不受影响。 */
 export const MOVING_PISTOL_DAMAGE_MULTIPLIER = 0.8;
 /** 玩家倒地后过这么久在出生点复活。 */
@@ -310,6 +308,8 @@ export const BATTLE_SIGIL_DROP_CHANCE = 0.35;
 /** 一瓶治疗药水回复的血量，以及两次喝药之间的最短间隔。 */
 export const POTION_HEAL = 40;
 export const POTION_COOLDOWN_MS = 5000;
+/** 使用补给后的短硬直，期间不能射击或施法；不再和换弹时间绑定。 */
+export const ITEM_USE_LOCKOUT_MS = 800;
 /** 在己方新手村修改一次造型后，要等这么久才能再次保存。 */
 export const APPEARANCE_CHANGE_COOLDOWN_MS = 10000;
 

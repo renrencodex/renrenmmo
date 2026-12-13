@@ -240,7 +240,6 @@ wss.on('connection', (ws) => {
       case 'attack': if (id !== null) world.attackInput(id, msg.pressed, now, msg.direction); break;
       case 'skill': if (id !== null) world.useSkill(id, msg.skill, now, msg.direction); break;
       case 'cancelCast': if (id !== null) world.cancelCast(id, now, msg.castId); break;
-      case 'reload': if (id !== null) world.reload(id, now); break;
       case 'use': if (id !== null) world.useItem(id, msg.item, now, msg.index); break;
       case 'equip': if (id !== null) world.equip(id, msg.item, msg.index); break;
       case 'unequip': if (id !== null) world.unequip(id, msg.slot, msg.item); break;

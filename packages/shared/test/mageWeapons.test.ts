@@ -4,19 +4,26 @@ import {
   combatStats,
   equipmentWithItem,
   ITEMS,
-  PISTOL_MAGAZINE_SIZE,
   PLAYER_ATTACK_DAMAGE,
   rollMageWeaponDrop,
 } from '../src';
 import type { EnhanceMap, Equipment } from '../src';
 
 describe('法师七阶武器', () => {
-  it('七阶魔铳统一沿用 8 发弹匣', () => {
+  it('七阶魔铳都不写弹匣与换弹字段，射击只受攻击间隔限制', () => {
     for (const item of ['apprentice_pistol', 'mage_pistol_2', 'mage_pistol_3', 'mage_pistol_4',
       'mage_pistol_5', 'mage_pistol_6', 'mage_pistol_7'] as const) {
-      expect(ITEMS[item].weapon?.magazineSize).toBe(PISTOL_MAGAZINE_SIZE);
+      const weapon = ITEMS[item].weapon!;
+      expect(weapon.kind).toBe('pistol');
+      expect('magazineSize' in weapon).toBe(false);
+      expect('reloadMs' in weapon).toBe(false);
     }
-    expect(PISTOL_MAGAZINE_SIZE).toBe(8);
+  });
+  it('商人只上架初星法杖，高阶法杖仍靠掉落和功勋兑换', () => {
+    expect(ITEMS.mage_staff_1.buyPrice).toBe(80);
+    expect(ITEMS.mage_staff_1.sellPrice).toBeLessThan(ITEMS.mage_staff_1.buyPrice!);
+    for (const item of ['mage_staff_2', 'mage_staff_3', 'mage_staff_4', 'mage_staff_5', 'mage_staff_6', 'mage_staff_7'] as const)
+      expect(ITEMS[item].buyPrice).toBeUndefined();
   });
   it('魔铳与法杖都是双手主手，装备法杖会清空副手', () => {
     const gear: Equipment = { mainHand: 'sword', offHand: 'shield_1' };

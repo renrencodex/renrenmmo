@@ -16,8 +16,6 @@ const MIN_REPEAT_MS = 45;
 const MIX: Record<SoundId, { gain: number; jitter: number }> = {
   spellCast: { gain: .32, jitter: .025 }, spellImpact: { gain: .4, jitter: .03 }, shieldBreak: { gain: .28, jitter: .015 },
   gunshot: { gain: .58, jitter: .018 },
-  reloadStart: { gain: .3, jitter: .012 },
-  reloadEnd: { gain: .34, jitter: .012 },
   chestUnlock: { gain: .3, jitter: .02 },
   chestOpen: { gain: .4, jitter: .02 },
   forge: { gain: .4, jitter: .03 },

@@ -38,22 +38,18 @@ describe('聊天连接的发送缓冲', () => {
     expect(messages).toEqual([{ t: 'monsterTarget', id: 5, targetId: null }]);
   });
 
-  it('积压丢掉射击表现时仍按顺序交付弹量与换弹完成状态', async () => {
+  it('积压丢掉射击表现时仍按顺序交付星火状态', async () => {
     const packets: string[] = [];
     const ws = { readyState: WebSocket.OPEN, bufferedAmount: 2 << 20, send: (data: unknown) => packets.push(String(data)), terminate() {} };
     const conn = createConnection(ws, undefined, undefined, true);
-    conn.send({ t: 'firearmState', rounds: 0, reloadUntil: null });
+    conn.send({ t: 'firearmState', charge: 1, chargeUntil: 9000 });
     conn.send({ t: 'hit', from: 1, to: 2, damage: 20, shot: { origin: { x: 0, z: 0 }, target: { x: 8, z: 0 }, interval: 800 } });
     conn.send({ t: 'attackMiss', id: 1, direction: { x: 1, z: 0 }, shot: { interval: 800 } });
-    conn.send({ t: 'reloadPose', id: 1, until: 2000 });
-    conn.send({ t: 'firearmState', rounds: 8, reloadUntil: null });
-    conn.send({ t: 'reloadPose', id: 1, until: null, completed: true });
+    conn.send({ t: 'firearmState', charge: 2, chargeUntil: 9000 });
     await new Promise<void>(resolve => setImmediate(resolve));
     expect(packets.flatMap(decodeServerPacket)).toEqual([
-      { t: 'firearmState', rounds: 0, reloadUntil: null },
-      { t: 'reloadPose', id: 1, until: 2000 },
-      { t: 'firearmState', rounds: 8, reloadUntil: null },
-      { t: 'reloadPose', id: 1, until: null, completed: true },
+      { t: 'firearmState', charge: 1, chargeUntil: 9000 },
+      { t: 'firearmState', charge: 2, chargeUntil: 9000 },
     ]);
   });
 
@@ -62,12 +58,12 @@ describe('聊天连接的发送缓冲', () => {
     const connections = packets.map((out, id) => {
       const conn = createConnection({ readyState: WebSocket.OPEN, bufferedAmount: 0,
         send: (data: string | Uint8Array) => out.push(data), terminate() {} }, undefined, undefined, true);
-      conn.send({ t: 'reloadPose', id, until: 2000 });
+      conn.send({ t: 'restPose', id, at: { x: 1, z: 2 } });
       return conn;
     });
     const frame = new Uint8Array([1, 2]);
     connections[299].sendSnapshot!(frame);
-    expect(decodeServerPacket(packets[299][0] as string)).toEqual([{ t: 'reloadPose', id: 299, until: 2000 }]);
+    expect(decodeServerPacket(packets[299][0] as string)).toEqual([{ t: 'restPose', id: 299, at: { x: 1, z: 2 } }]);
     expect(packets[299][1]).toBe(frame);
     await new Promise<void>(resolve => setImmediate(resolve));
     const sent = () => packets.filter(out => out.length > 0).length;
@@ -77,7 +73,7 @@ describe('聊天连接的发送缓冲', () => {
     expect(sent()).toBe(300);
     for (const [id, out] of packets.entries()) {
       expect(out).toHaveLength(id === 299 ? 2 : 1);
-      expect(decodeServerPacket(out[0] as string)).toEqual([{ t: 'reloadPose', id, until: 2000 }]);
+      expect(decodeServerPacket(out[0] as string)).toEqual([{ t: 'restPose', id, at: { x: 1, z: 2 } }]);
     }
   });
   it('同一轮的可靠消息一起发，在二进制快照前提交，慢连接也不会丢掉后续离场消息', async () => {

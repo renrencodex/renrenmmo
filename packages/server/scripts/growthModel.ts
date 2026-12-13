@@ -37,14 +37,14 @@ export function plannedEnhance(level: number): number {
 }
 
 /** 真实战斗使用同一份 World、AI 和技能冷却。固定随机数，不计暴击，回合开始时生命与法力充足。 */
-export function encounter(route: Route, level: number, enhance = plannedEnhance(level), coldStart = false, sigilBudget = 20) {
+export function encounter(route: Route, level: number, enhance = plannedEnhance(level), sigilBudget = 20) {
   const { classId, equipment } = loadout(route, level);
   const equipmentEnhance = Object.fromEntries(Object.keys(equipment).map(slot => [slot, enhance]));
-  return fightWithGear(level, classId, equipment, equipmentEnhance, sigilBudget, coldStart);
+  return fightWithGear(level, classId, equipment, equipmentEnhance, sigilBudget);
 }
 
 export function fightWithGear(level: number, classId: CharacterClass, equipment: Equipment,
-  equipmentEnhance: EnhanceMap, sigilBudget: number, coldStart = false) {
+  equipmentEnhance: EnhanceMap, sigilBudget: number) {
   const stats = combatStats(equipment, {}, equipmentEnhance);
   const noProc = () => .999;
   const world = new World(emptyMap(128), noProc, undefined, undefined, noProc, noProc, noProc,
@@ -57,8 +57,8 @@ export function fightWithGear(level: number, classId: CharacterClass, equipment:
       classId, characterId: 1, faction: 'stonewatch', appearance: defaultAppearance('male'),
       xp: totalXpForLevel(level), equipment, equipmentEnhance,
     });
-  // 持续练级时会在赶路期间完成首轮自动装填。另测刚进场的空弹匣。
-  const approach = coldStart ? 0 : 2000;
+  // 持续练级时先走 2 秒接近目标。枪械没有装填，进场即可射击。
+  const approach = 2000;
   if (approach) {
     world.tick(TICK_MS);
     world.tick(approach);
@@ -93,7 +93,7 @@ export function fightWithGear(level: number, classId: CharacterClass, equipment:
   const manaSpent = maxMana(classId, level) - p.mana;
   const recovery = REGEN_DELAY_MS / 1000 + Math.max(hpLost / stats.regen, manaSpent / (MAGE.idleRegen + stats.mage.manaRegen));
   return { won: world.getMonster(target)!.dead, seconds: ms / 1000, recovery, hpLost, manaSpent, sigils, potions,
-    armor: stats.armor, damage: stats.damage, spells: world.stats.spellsCompleted, reloads: world.stats.reloadsCompleted };
+    armor: stats.armor, damage: stats.damage, spells: world.stats.spellsCompleted };
 }
 
 /** 寻怪、往返、拾取、交付按三个阶段估算，脱战回复和赶路重叠。 */
@@ -107,7 +107,7 @@ export function routeEconomy(route: Route, sigilBudget = 20) {
     const level = index + 1;
     const enhance = plannedEnhance(level);
     for (const item of Object.values(loadout(route, level).equipment)) upgrades.set(item, enhance);
-    const fight = encounter(route, level, enhance, false, sigilBudget);
+    const fight = encounter(route, level, enhance, sigilBudget);
     if (!fight.won) throw new Error(`${route} 未能击败 ${level} 级目标`);
     return fight;
   });
@@ -221,11 +221,11 @@ export function expectedCost(item: ItemId, target: number): number {
   return total;
 }
 
-// 连续普攻只在服务器 tick 结算。最后一击的冷却结束后才开始换弹，两段要分别向上取整。
+// 连续普攻只在服务器 tick 结算，冷却向上取整到 tick。
 export function regularDps(id: ItemId, enhance = 0, level = 1): number {
   const weapon = ITEMS[id].weapon!;
   const ticks = (ms: number) => Math.ceil(ms / TICK_MS) * TICK_MS;
-  const cycle = ticks(weapon.interval) + (weapon.magazineSize ? ticks(weapon.reloadMs!) / weapon.magazineSize : 0);
+  const cycle = ticks(weapon.interval);
   const stats = combatStats({ mainHand: id }, {}, { mainHand: enhance });
   return levelDamage(stats.damage, level) * 1000 / cycle;
 }

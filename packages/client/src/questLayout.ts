@@ -113,7 +113,7 @@ export class QuestTrackerLayout {
     const occupied: QuestRect[] = [];
     for (const element of this.obstacles) {
       const rect = element.getBoundingClientRect();
-      // 键盘会隐藏整个动作栏；仅检查换弹控件自身的 hidden 无法识别这种情况。
+      // 键盘会隐藏整个动作栏；只检查控件自身的 hidden 无法识别这种情况。
       if (rect.width > 0 && rect.height > 0 && getComputedStyle(element).visibility !== 'hidden') occupied.push(rect);
     }
     const layout = questPlacement(bounds, width, parseFloat(css.getPropertyValue('--quest-max-height')),

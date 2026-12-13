@@ -249,7 +249,7 @@ export class Game {
   private readonly combatFeedback = new CombatFeedback();
   private readonly skillEffects: SkillEffects;
   private readonly mageEffects: MageEffects;
-  private firearm: FirearmState = { rounds: 0, reloadUntil: null };
+  private firearm: FirearmState = { charge: 0, chargeUntil: null };
   private readonly muzzle = new THREE.Vector3();
   private readonly shotTarget = new THREE.Vector3();
   private readonly telegraphs: BossTelegraphs;
@@ -450,7 +450,6 @@ export class Game {
     this.hud.onUsePotion = (item = 'potion', index) => this.usePotion(item, index);
     this.hud.onSkill = skill => this.useSkill(skill);
     this.hud.onCancelCast = () => this.cancelMageCast();
-    this.hud.onReload = () => this.reload();
     this.hud.onMouseAttack = slot => this.pulseMouseAttack(slot);
     this.hud.onDuel = msg => {
       const sent = this.net.send(msg);
@@ -693,19 +692,8 @@ export class Game {
         this.onAttackMiss(msg.id, msg.direction, msg.shot);
         break;
       case 'firearmState':
-        this.firearm = { rounds: msg.rounds, reloadUntil: msg.reloadUntil,
-          charge: msg.charge ?? 0, chargeUntil: msg.chargeUntil ?? null };
-        this.selfView?.setReload(msg.reloadUntil, this.net.serverNow());
+        this.firearm = { charge: msg.charge ?? 0, chargeUntil: msg.chargeUntil ?? null };
         break;
-      case 'reloadPose': {
-        const view = this.viewOf(msg.id);
-        view?.setReload(msg.until, this.net.serverNow());
-        if (view && (msg.until !== null || msg.completed)) {
-          const at = view.root.position;
-          this.playAt(msg.completed ? 'reloadEnd' : 'reloadStart', at.x, at.z, msg.id === this.selfId);
-        }
-        break;
-      }
       case 'heal':
         this.onHeal(msg.id, msg.amount, msg.source);
         break;
@@ -905,7 +893,6 @@ export class Game {
     this.skillEffects.dispose();
     this.mageEffects.dispose();
     this.combatFeedback?.dispose();
-    this.hud.onReload = null;
     this.hud.onCancelCast = null;
     this.hud.onDuel = null;
     this.hud.duelAvailability = null;
@@ -962,7 +949,6 @@ export class Game {
       this.relics.faction = info.faction; this.relics.level = info.level;
       this.showCarrier(info.id, info.relicUntil ?? 0);
       this.selfView.setEquipment(info.equipment ?? {});
-      this.selfView.setReload(info.reloadUntil ?? null, this.net.serverNow());
       this.selfView.place(info.x, info.z);
       this.rig.snapTo(info.x, info.z);
       this.hud.show();
@@ -1009,7 +995,6 @@ export class Game {
     remote.view.place(info.x, info.z);
     remote.view.setHp(info.hp);
     remote.view.setEquipment(info.equipment ?? {});
-    remote.view.setReload(info.reloadUntil ?? null, this.net.serverNow());
     if (info.cast) this.telegraphs.set(info.id, info.cast);
     // 进入视野时已经死了的，直接显示倒地的样子，不再播一遍倒下的过程。
     this.setRemoteDead(remote, info.state === STATE_DEAD, true);
@@ -1547,10 +1532,6 @@ export class Game {
     else if (ev.code === 'Space' && !this.hud.panelOpen && !this.selfDead) {
       ev.preventDefault(); this.useSkill(this.spaceAction);
     }
-    else if ((ev.key === 'r' || ev.key === 'R') && !this.hud.panelOpen) {
-      ev.preventDefault();
-      this.reload();
-    }
     else if (ev.key === 'b' || ev.key === 'B') this.hud.toggleBag();
     else if (ev.key === 'm' || ev.key === 'M') { ev.preventDefault(); this.hud.toggleMap(); }
     else if (ev.key === 'Escape') {
@@ -1573,10 +1554,6 @@ export class Game {
     if (!targetId || targetId === this.selfId && this.selfDead || this.remotes.get(targetId)?.dead) return undefined;
     const position = this.viewOf(targetId)?.root.position;
     return position ? Math.atan2(position.x - x, position.z - z) : undefined;
-  }
-
-  private reload(): void {
-    if (!this.selfDead && isPistol(this.equipment)) this.net.send({ t: 'reload' });
   }
 
   // ---- 输入 ----
@@ -2389,7 +2366,7 @@ export class Game {
     this.floating.update(dt);
     this.sparks.update(dt);
     this.firearmEffects.update(dt);
-    this.hud.setFirearm(this.firearm, this.net.serverNow(), this.local.moving);
+    this.hud.setFirearm(this.firearm);
     this.telegraphs.update(this.net.serverNow());
     this.updateBossStatus();
     this.rig.update(display.x, display.z, dt);

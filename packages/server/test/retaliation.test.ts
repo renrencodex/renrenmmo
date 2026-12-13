@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defaultAppearance, emptyMap, generateMap, PISTOL_RELOAD_MS, villagePosition } from '@mmo/shared';
+import { defaultAppearance, emptyMap, generateMap, villagePosition } from '@mmo/shared';
 import type { Equipment, GameMap, ServerMsg } from '@mmo/shared';
 import { World } from '../src/world';
 import type { WorldCompute } from '../src/compute';
@@ -73,15 +73,13 @@ describe('权威受击反击提示', () => {
     expect(hints(messages)).toEqual([]);
   });
 
-  it('手枪换弹期间可以提示选敌，但选敌和受伤不打断装填', () => {
+  it('手枪连续射击期间仍提示选敌，选敌和受伤不打断射击', () => {
     const { world, id, monster, messages } = setup(100, { mainHand: 'pistol_1' });
-    expect(world.reload(id, 0)).toBe(true);
-    world.tick(50);
-    expect(hints(messages)).toHaveLength(1);
     world.setTarget(id, monster, 1);
-    expect(messages.filter(msg => msg.t === 'firearmState').at(-1)?.reloadUntil).toBe(PISTOL_RELOAD_MS);
-    world.tick(PISTOL_RELOAD_MS);
+    world.tick(0);
     expect(messages).toContainEqual(expect.objectContaining({ t: 'hit', from: id, to: monster, shot: expect.any(Object) }));
+    world.tick(800);
+    expect(messages.filter(msg => msg.t === 'hit' && msg.from === id).length).toBeGreaterThanOrEqual(2);
   });
 
   it('同一实体重连对齐新客户端序号，不沿用旧连接的目标', () => {

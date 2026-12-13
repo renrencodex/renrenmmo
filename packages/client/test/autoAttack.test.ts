@@ -130,7 +130,7 @@ function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
   Object.assign(game, {
     duelSession: new DuelSession(),
     relics: { busy: false, panel: { mode: null }, interrupt: vi.fn(), select: vi.fn(() => false) }, autoAttack: auto, keyboard: new KeyboardMovement(), local, pathfinder, map, equipment, villages: [], selfFaction: 'stonewatch', selfName: '测试角色',
-    selfId: 1, selfView: { root: { rotation: { y: 0 }, position: self }, setReload: vi.fn(), turnTo: vi.fn(),
+    selfId: 1, selfView: { root: { rotation: { y: 0 }, position: self }, turnTo: vi.fn(),
       setCombatPose: vi.fn(), startJumpPrediction: vi.fn(), cancelJumpPrediction: vi.fn(),
       startDodgePrediction: vi.fn(), cancelDodgePrediction: vi.fn() },
     selfDead: false, selfRestAt: null, selectedId: 0, targetSeq: 0, spaceAction: 'dodge',
@@ -140,7 +140,7 @@ function gameSetup(equipment: Equipment = { mainHand: 'pistol_1' }) {
     hud, portraits: { queue: { bind: vi.fn() } }, ring: { show: vi.fn(), hide: vi.fn() },
     marker: { show: vi.fn(), hide: vi.fn() }, rig: { yawDegrees: 0 },
     net: { send: (msg: ClientMsg) => { messages.push(msg); return true; }, serverNow },
-    firearm: { rounds: 8, reloadUntil: null },
+    firearm: { charge: 0, chargeUntil: null },
   });
   const call = (method: string, ...args: unknown[]) => Reflect.get(game, method).apply(game, args);
   return { game, map, local, auto, remote, messages, hud, serverNow, call };

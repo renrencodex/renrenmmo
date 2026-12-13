@@ -40,15 +40,12 @@ describe('法师的权威战斗与资源', () => {
     expect(a.messages.at(-1)).toMatchObject({ reason: 'cooldown' });
   });
 
-  it('魔铳装填保留星火，重连与切换主手清空星火', () => {
+  it('星火只在本次连接保留，重连与切换主手都会清空', () => {
     const s = setup();
-    s.p.firearm.rounds = 0;
-    s.p.firearm.reloadUntil = 2000;
     s.p.firearm.charge = 3;
     s.p.firearm.chargeUntil = 9000;
-    s.world['updateFirearm'](s.p, 2000);
-    expect(s.p.firearm).toMatchObject({ rounds: 8, reloadUntil: null, charge: 3, chargeUntil: 9000 });
-    expect(s.messages).toContainEqual(expect.objectContaining({ t: 'firearmState', rounds: 8, charge: 3 }));
+    expect('rounds' in s.p.firearm).toBe(false);
+    expect('reloadUntil' in s.p.firearm).toBe(false);
     s.world.disconnect(s.id, 2100);
     expect(s.p.firearm.charge).toBe(0);
     s.world.reconnect(s.id, { send: m => s.messages.push(m) }, 2200);
@@ -59,21 +56,20 @@ describe('法师的权威战斗与资源', () => {
     expect(s.p.firearm.charge).toBe(0);
     expect(s.messages.filter(m => m.t === 'firearmState').at(-1)).toMatchObject({ charge: 0, chargeUntil: null });
   });
-  it('空弹匣也可立即施法，扣法力不扣子弹，并延后普通攻击', () => {
+  it('枪械无需弹药也可立即施法，扣法力不扣弹药，并延后普通攻击', () => {
     const s = setup(15), before = s.p.mana;
     s.p.nextAttackAt = 1500;
     expect(s.world.useSkill(s.id, 'fireBolt', 0)).toBe(true);
-    expect(s.p.mana).toBe(before - 15); expect(s.p.firearm.rounds).toBe(0);
+    expect(s.p.mana).toBe(before - 15);
     expect(s.p.nextAttackAt).toBe(1500);
     expect(hit(s.messages, 'fireBolt')).toMatchObject({ damage: Math.round(levelDamage(s.p.stats.damage, 15) * 1.6) });
     expect(s.world.useSkill(s.id, 'frostBolt', 799)).toBe(false);
     expect(s.world.useSkill(s.id, 'frostBolt', 800)).toBe(true);
   });
-  it('移动单体法术降低伤害，不改变法力与冷却，换弹被已接受法术取消', () => {
+  it('移动单体法术降低伤害，不改变法力与冷却', () => {
     const s = setup();
-    s.p.moving = true; s.p.firearm.reloadUntil = 2000;
+    s.p.moving = true;
     expect(s.world.useSkill(s.id, 'fireBolt', 0)).toBe(true);
-    expect(s.p.firearm.reloadUntil).toBeNull();
     expect(hit(s.messages, 'fireBolt')).toMatchObject({ damage: Math.round(levelDamage(s.p.stats.damage, 15) * 1.6 * .8) });
     expect(s.p.skillCooldowns.fireBolt).toBe(6000);
   });
@@ -155,7 +151,6 @@ describe('法师的权威战斗与资源', () => {
     for (const change of ['death', 'leave', 'evade'] as const) {
       const s = setup();
       s.world.setTarget(s.id, s.monster, 2, false, manual);
-      s.p.firearm.rounds = 8;
       const nearby = s.world.spawnMonster(86, 80.5, 'demon', 30);
       const other = s.world['monstersById'].get(nearby)!;
       const mana = s.p.mana;
@@ -183,7 +178,6 @@ describe('法师的权威战斗与资源', () => {
       expect(other.hp).toBeLessThan(other.maxHp);
       expect(s.p.mana).toBe(mana - 35);
       expect(s.p.skillCooldowns.arcaneBurst).toBe(cast.until + 18000);
-      expect(s.p.firearm.rounds).toBe(8);
       expect(s.p.mageCast).toBeUndefined();
       // 完成后普通选敌仍会清理失效目标，不留下永久自动攻击。
       s.world['playerAttack'](s.p, cast.until);
@@ -269,11 +263,10 @@ describe('法师的权威战斗与资源', () => {
       { characterId: 9, classId: 'mage', faction: 'stonewatch', appearance: defaultAppearance('male') });
     expect(s.world.equip(staff, 'mage_staff_1')).toBe(true);
   });
-  it('法杖普通攻击不消耗弹药，移动时伤害八折，站定共鸣提高法术伤害', () => {    const s = setup(30);
+  it('法杖普通攻击无需弹药，移动时伤害八折，站定共鸣提高法术伤害', () => {    const s = setup(30);
     Object.assign(s.p.equipment, { mainHand: 'mage_staff_7' });
     Object.assign(s.p.publishedEquipment, { mainHand: 'mage_staff_7' });
     s.p.stats = combatStats(s.p.equipment);
-    s.p.firearm.rounds = 0;
     s.world.setTarget(s.id, s.monster, 1, false, true);
     s.m.hp = s.m.maxHp;
     s.world['playerAttack'](s.p, 0);
@@ -281,8 +274,6 @@ describe('法师的权威战斗与资源', () => {
     expect(staffHit).toBeDefined();
     expect(staffHit?.damage).toBeGreaterThan(0);
     expect(s.m.hp).toBeLessThan(s.m.maxHp);
-    expect(s.p.firearm.rounds).toBe(0);
-    expect(s.p.firearm.reloadUntil).toBeNull();
 
     const damageAt = (still: boolean): number => {
       const t = setup(30);

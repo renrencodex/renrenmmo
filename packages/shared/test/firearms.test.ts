@@ -6,14 +6,17 @@ import {
 import type { AffixMap, Bag, Equipment } from '../src/index';
 
 describe('手枪规则与互斥换装', () => {
-  it('射程保留客户端余量，商店可购买且不混入野外随机掉落或打造', () => {
+  it('枪械不再写弹匣与换弹字段，商店可购买且不混入野外随机掉落或打造', () => {
     const ranged = attackProfile({ mainHand: 'pistol_1' }), melee = attackProfile({ mainHand: 'sword' });
     expect(ranged.stopRange).toBeLessThan(ranged.holdRange);
     expect(ranged.holdRange).toBeLessThan(ranged.range);
     expect(melee.range).toBe(2);
     expect(ranged.range).toBe(10);
-    for (const item of ['apprentice_pistol', 'pistol_1', 'pistol_2', 'pistol_3', 'pistol_4', 'pistol_5', 'pistol_6', 'pistol_7', 'dragon_pistol'] as const)
-      expect(ITEMS[item].weapon?.magazineSize, item).toBe(8);
+    for (const item of ['apprentice_pistol', 'pistol_1', 'pistol_2', 'pistol_3', 'pistol_4', 'pistol_5', 'pistol_6', 'pistol_7', 'dragon_pistol'] as const) {
+      const weapon = ITEMS[item].weapon!;
+      expect('magazineSize' in weapon, item).toBe(false);
+      expect('reloadMs' in weapon, item).toBe(false);
+    }
     expect(ITEMS.pistol_1.buyPrice).toBe(120);
     expect(FIELD_LOOT).not.toContain('pistol_1');
     expect(ITEMS.mage_pistol_2.classOnly).toBe('mage');
@@ -50,8 +53,8 @@ describe('手枪规则与互斥换装', () => {
     expect(gear).toEqual({ mainHand: 'pistol_1' });
   });
 
-  it('换弹意图不接受客户端上报弹量，协议版本可区分旧客户端', () => {
-    expect(decodeClientMsg(JSON.stringify({ t: 'reload' }))).toEqual({ t: 'reload' });
+  it('换弹意图已从协议删除，旧客户端不能提交弹量', () => {
+    expect(decodeClientMsg(JSON.stringify({ t: 'reload' }))).toBeNull();
     for (const fields of [{ rounds: 8 }, { reloadUntil: 0 }, { damage: 999 }])
       expect(decodeClientMsg(JSON.stringify({ t: 'reload', ...fields }))).toBeNull();
     for (const protocolVersion of [0, -1, '1', 1.5, Number.MAX_SAFE_INTEGER + 1])

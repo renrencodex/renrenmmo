@@ -159,25 +159,8 @@ describe('renderSound', () => {
     expect(body).toBeGreaterThan(bandPower(8000, 16000) * 10);
   });
 
-  it('换弹卡扣和落锁有分开的撞击，之间保留较轻的摩擦声', () => {
-    for (const id of ['reloadStart', 'reloadEnd'] as const) {
-      const samples = renderSound(id, RATE);
-      const first = energyBetween(samples, 0, .04);
-      const quiet = energyBetween(samples, .04, .06);
-      const friction = energyBetween(samples, .07, .11);
-      const gap = energyBetween(samples, .135, .155);
-      const latch = energyBetween(samples, .165, .19);
-      expect(first).toBeGreaterThan(quiet * 5);
-      expect(friction).toBeGreaterThan(quiet * 2);
-      expect(latch).toBeGreaterThan(gap * 5);
-      expect(samples.length / RATE).toBeLessThan(.35);
-    }
-    // 完成时的落锁比前面的插入更明确。
-    expect(loudestAt(renderSound('reloadEnd', RATE), RATE)).toBeGreaterThan(.15);
-  });
-
   it.each([22050, 48000])('枪械声在 %i Hz 下仍有余量且不会出现截断杂音', (rate) => {
-    for (const id of ['gunshot', 'reloadStart', 'reloadEnd'] as const) {
+    for (const id of ['gunshot'] as const) {
       const samples = renderSound(id, rate);
       expect(samples.every(Number.isFinite)).toBe(true);
       expect(peakOf(samples)).toBeCloseTo(.9, 5);

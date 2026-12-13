@@ -501,9 +501,6 @@ async function main(): Promise<void> {
         case 'chooseCharacter':
           void chooseCharacter(client, msg);
           break;
-        case 'reload':
-          if (client.player) world.reload(client.player.playerId, now);
-          break;
         case 'changeAppearance':
           if (client.player) world.changeAppearance(client.player.playerId, msg.appearance, now);
           break;

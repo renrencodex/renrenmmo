@@ -208,7 +208,7 @@ export class MouseSkillBar {
 
     const current = this.actions[this.selected];
     const description = current.kind === 'attack'
-      ? '普通攻击：按当前武器冷却出手；手枪射击消耗弹匣，其他武器不消耗法力或战技徽记。'
+      ? '普通攻击：按当前武器冷却出手；枪械拥有无限弹药，不需要换弹，其他武器不消耗法力或战技徽记。'
       : `${SKILLS[current.id].name}：${SKILL_DESCRIPTIONS[current.id]} ${SKILLS[current.id].manaCost ? `消耗 ${SKILLS[current.id].manaCost} 法力。` : ''}${SKILLS[current.id].cost ? `消耗 ${SKILLS[current.id].cost} 战技徽记。` : ''}`;
     body.append(header,
       uiText('action-editor-help', '鼠标左键和右键各自保存一个动作，默认都是普通攻击。点中商人、掉落物或场景交互点时优先交互。'),

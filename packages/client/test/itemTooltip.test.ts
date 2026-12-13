@@ -45,10 +45,10 @@ describe('物品属性提示数据', () => {
       expect(buildItemTooltip({ item }).stats.some(stat => stat.label === '附魔')).toBe(false);
     }
   });
-  it('手枪显示弹匣和射程，试穿比较会计入卸盾造成的护甲损失', () => {
+  it('手枪显示无限弹药和射程，试穿比较会计入卸盾造成的护甲损失', () => {
     const tooltip = buildItemTooltip({ item: 'pistol_1' }, { mainHand: 'sword', offHand: 'shield_1' });
     expect(tooltip.stats).toContainEqual({ label: '射程', value: '10 米' });
-    expect(tooltip.stats).toContainEqual({ label: '弹匣', value: '8 发 · 无限备用弹药' });
+    expect(tooltip.stats).toContainEqual({ label: '弹药', value: '无限 · 无需换弹' });
     expect(tooltip.comparisons).toContainEqual(expect.objectContaining({ label: '减伤', tone: 'bad' }));
     expect(equipmentSlotTooltipRequest('offHand', { offHand: 'shield_1' }, 'pistol_1')).toBeNull();
     expect(equipmentSlotTooltipRequest('mainHand', { mainHand: 'pistol_1' }, 'shield_1')).toBeNull();

@@ -22,7 +22,7 @@ export const SOUND_IDS = [
   'step',
   'click',
   'chestUnlock', 'chestOpen', 'forge', 'campfire',
-  'gunshot', 'reloadStart', 'reloadEnd', 'spellCast', 'spellImpact', 'shieldBreak',
+  'gunshot', 'spellCast', 'spellImpact', 'shieldBreak',
 ] as const;
 
 export type SoundId = (typeof SOUND_IDS)[number];
@@ -141,19 +141,6 @@ const RECIPES: Record<SoundId, Layer[]> = {
     { type: 'noise', pass: 'band', from: 1500, to: 700, q: .6, at: .012, duration: .207, attack: .004, decay: .035, gain: .32 },
     { type: 'noise', pass: 'low', from: 1400, to: 500, at: .04, duration: .321, attack: .012, decay: .055, gain: .16 },
     ...mechanismClick(.033, 2200, .12),
-  ],
-  // 起始和完成分开触发；移动打断后不会再响一声虚假的装填完成。
-  reloadStart: [
-    ...mechanismClick(0, 1850, .85),
-    { type: 'noise', pass: 'band', from: 1200, to: 750, q: .65, at: .055, duration: .14, attack: .022, decay: .042, gain: .28 },
-    ...mechanismClick(.165, 1100, .55),
-    { type: 'noise', pass: 'band', from: 600, q: .55, at: .185, duration: .112, attack: .012, decay: .027, gain: .12 },
-  ],
-  reloadEnd: [
-    { type: 'noise', pass: 'low', from: 900, duration: .075, attack: .002, decay: .016, gain: .65 },
-    ...mechanismClick(.012, 1400, .8),
-    { type: 'noise', pass: 'band', from: 2100, to: 1400, q: .65, at: .065, duration: .09, attack: .012, decay: .027, gain: .3 },
-    ...mechanismClick(.167, 2450, 1),
   ],
   chestUnlock: [
     { type: 'noise', pass: 'high', from: 2800, duration: .11, decay: .025, gain: .4 },

@@ -92,7 +92,7 @@ describe('装备武器', () => {
     expect(world.getPlayer(id)).toMatchObject({ items: { gold: 5, sword: 1 }, weapon: 'sword' });
     const changed: ServerMsg = { t: 'equipment', id, equipment: { mainHand: 'sword' } };
     expect(a.take()).toEqual([
-      { t: 'firearmState', rounds: 0, reloadUntil: null, charge: 0, chargeUntil: null },
+      { t: 'firearmState', charge: 0, chargeUntil: null },
       { t: 'inv', gold: 5, slots: [null, { item: 'sword', count: 1 }], equipment: { mainHand: 'sword' } }, changed,
     ]);
     expect(b.take()).toEqual([changed]);
@@ -113,7 +113,7 @@ describe('装备武器', () => {
     expect(world.getPlayer(id)).toMatchObject({ items: { sword: 2 }, weapon: null });
     const changed: ServerMsg = { t: 'equipment', id, equipment: {} };
     expect(a.take()).toEqual([
-      { t: 'firearmState', rounds: 0, reloadUntil: null, charge: 0, chargeUntil: null },
+      { t: 'firearmState', charge: 0, chargeUntil: null },
       { t: 'inv', gold: 0, slots: [{ item: 'sword', count: 1 }, { item: 'sword', count: 1 }], equipment: {} }, changed,
     ]);
     expect(b.take()).toEqual([changed]);

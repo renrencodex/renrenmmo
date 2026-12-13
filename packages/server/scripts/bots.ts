@@ -220,8 +220,6 @@ class Bot {
   unknownInSnap = 0;
   hitsDealt = 0;
   pistolShots = 0;
-  reloadsCompleted = 0;
-  private reloading = false;
   hitsTaken = 0;
   kills = 0;
   deaths = 0;
@@ -380,12 +378,6 @@ class Bot {
         if (msg.from === this.selfId && this.visible.get(msg.to)?.kind === 'player') this.pvpHits++;
         if (msg.to === this.selfId) this.hitsTaken++;
         this.lastAttacker.set(msg.to, msg.from);
-        break;
-      case 'firearmState':
-        this.reloading = msg.reloadUntil !== null;
-        break;
-      case 'reloadPose':
-        if (msg.id === this.selfId && msg.completed) this.reloadsCompleted++;
         break;
       case 'inv':
         this.slots = msg.slots;
@@ -637,7 +629,6 @@ class Bot {
       this.send({ t: 'target', id: 0 });
       return false;
     }
-    if (!this.mage && pistol && this.reloading && !this.moving) return true;
     const profile = attackProfile(gear);
     if (finder?.lineOfSight(this.x, this.z, target.x, target.z) &&
       Math.hypot(target.x - this.x, target.z - this.z) <= (this.moving ? profile.stopRange : profile.holdRange)) {
@@ -734,9 +725,9 @@ let lastSnaps = 0;
 let lastBytes = 0;
 const totals = () => bots.reduce((sum, b) => ({
   hits: sum.hits + b.hitsDealt, pvpHits: sum.pvpHits + b.pvpHits, pickups: sum.pickups + b.pickups,
-  pistolShots: sum.pistolShots + b.pistolShots, reloadsCompleted: sum.reloadsCompleted + b.reloadsCompleted,
+  pistolShots: sum.pistolShots + b.pistolShots,
   snapshots: sum.snapshots + b.snaps, chat: sum.chat + b.chatReceived,
-}), { hits: 0, pvpHits: 0, pickups: 0, snapshots: 0, chat: 0, pistolShots: 0, reloadsCompleted: 0 });
+}), { hits: 0, pvpHits: 0, pickups: 0, snapshots: 0, chat: 0, pistolShots: 0 });
 let initial = totals();
 
 console.log(`[bots] 连接 ${COUNT} 个机器人到 ${URL_WS}` + (DURATION_S > 0 ? `，运行 ${DURATION_S} 秒` : ''));
@@ -846,7 +837,7 @@ async function finish(failed = false): Promise<void> {
     fractionalManaUpdates: bots.reduce((n, b) => n + b.fractionalManaUpdates, 0),
     unknown: bots.reduce((n, b) => n + b.unknownInSnap, 0), brokenFrames: bots.reduce((n, b) => n + b.brokenFrames, 0),
     hits: final.hits - initial.hits, pvpHits: final.pvpHits - initial.pvpHits,
-    pistolShots: final.pistolShots - initial.pistolShots, reloadsCompleted: final.reloadsCompleted - initial.reloadsCompleted,
+    pistolShots: final.pistolShots - initial.pistolShots,
     pickups: final.pickups - initial.pickups, snapshots: final.snapshots - initial.snapshots, chat: final.chat - initial.chat,
     maxOtherPlayers: Math.max(0, ...bots.map(b => b.maxOtherPlayers)),
     atRally: rally ? bots.filter(b => Math.hypot(b.x - rally!.x, b.z - rally!.z) <= 16).length : 0,

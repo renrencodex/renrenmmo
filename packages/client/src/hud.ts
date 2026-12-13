@@ -139,7 +139,6 @@ export class Hud {
   onUsePotion: ((item?: ItemId, index?: number) => void) | null = null;
   onSkill: ((skill: SkillId) => void) | null = null;
   onMouseAttack: ((slot: MouseSlot) => void) | null = null;
-  onReload: (() => void) | null = null;
   onEquip: ((item: ItemId, index: number) => void) | null = null;
   onSort: (() => void) | null = null;
   onSwap: ((from: number, to: number) => void) | null = null;
@@ -186,11 +185,6 @@ export class Hud {
   private readonly weaponPower = uiText('hud-weapon-power', '');
   private readonly weaponState = uiText('hud-weapon-state', '');
   private readonly chargePips = document.createElement('span');
-  private readonly firearmPanel = document.createElement('div');
-  private readonly ammo = uiText('hud-ammo', '');
-  private readonly reloadHint = uiText('hud-reload-hint', '');
-  private readonly reloadFill = document.createElement('span');
-  private readonly reloadButton = document.createElement('button');
   private readonly xpFill = document.createElement('span');
   private readonly xpText = uiText('unit-xp-value', 'Lv.1');
   private readonly actionBar = new ActionBar();
@@ -357,21 +351,6 @@ export class Hud {
     });
     actions.append(this.bagButton, this.menuButton, this.soundButton, this.actionBar.edit);
     dock.append(weapon, this.actionBar.element, this.mouseSkills.element, actions);
-    this.firearmPanel.className = 'hud-firearm';
-    this.firearmPanel.hidden = true;
-    const ammunition = document.createElement('div');
-    ammunition.className = 'hud-ammunition';
-    const progress = document.createElement('div');
-    progress.className = 'hud-reload-progress';
-    progress.append(this.reloadFill);
-    ammunition.append(this.ammo, this.reloadHint, progress);
-    this.reloadButton.type = 'button';
-    this.reloadButton.className = 'hud-reload-button';
-    this.reloadButton.setAttribute('aria-keyshortcuts', 'R');
-    this.reloadButton.append(uiText('hud-reload-label', '换弹'), keyHint('R'));
-    this.reloadButton.onclick = () => this.onReload?.();
-    this.firearmPanel.append(ammunition, this.reloadButton);
-    dock.append(this.firearmPanel);
 
     const status = this.status;
     status.className = 'hud-status';
@@ -796,11 +775,12 @@ export class Hud {
     this.updateCooldown(performance.now());
   }
 
-  private setWeaponState(weapon: ItemId | null, charge: number, moving = false): void {
+  private setWeaponState(weapon: ItemId | null, charge: number): void {
     const def = weapon ? ITEMS[weapon] : undefined;
-    let text = '';
-    if (def?.staffWeapon) text = moving ? '星穹共鸣已中断' : `星穹共鸣 · 站定 ${(def.staffWeapon.stillMs / 1000).toFixed(1)} 秒`;
-    else if (def?.mageWeapon) text = `星火 ${Math.min(3, charge)} / 3${charge >= 3 ? ' · 下一发法术过载' : ''}`;
+    // 法杖的共鸣状态不占武器信息底行，避免底栏高度紧张时被裁切。
+    const text = def?.mageWeapon
+      ? `星火 ${Math.min(3, charge)} / 3${charge >= 3 ? ' · 下一发法术过载' : ''}`
+      : '';
     if (this.weaponState.textContent !== text) this.weaponState.textContent = text;
     this.weaponState.hidden = !text;
     this.chargePips.hidden = !def?.mageWeapon;
@@ -808,24 +788,8 @@ export class Hud {
       this.chargePips.children[index]?.classList.toggle('active', index < charge);
   }
 
-  setFirearm(state: FirearmState, now: number, moving: boolean): void {
-    const pistol = this.currentWeapon !== null && ITEMS[this.currentWeapon].weapon?.kind === 'pistol';
-    this.setWeaponState(this.currentWeapon, state.charge ?? 0, moving);
-    this.firearmPanel.hidden = !pistol;
-    if (!pistol) return;
-    const weapon = ITEMS[this.currentWeapon!].weapon!;
-    const magazineSize = weapon.magazineSize!;
-    const reloadMs = weapon.reloadMs!;
-    const reloading = state.reloadUntil !== null;
-    const left = reloading ? Math.max(0, state.reloadUntil! - now) : 0;
-    const text = `${state.rounds} / ${magazineSize} · 备用 ∞`;
-    if (this.ammo.textContent !== text) this.ammo.textContent = text;
-    const hint = this.currentHp <= 0 ? '倒地后需要重新装填'
-      : reloading ? `换弹中 ${(left / 1000).toFixed(1)} 秒` : state.rounds === 0 ? '等待自动换弹' : '移动可射击与换弹 · 跑射伤害 -20%';
-    if (this.reloadHint.textContent !== hint) this.reloadHint.textContent = hint;
-    this.reloadFill.style.width = reloading ? `${Math.round((1 - left / reloadMs) * 100)}%` : '0%';
-    this.reloadButton.disabled = this.currentHp <= 0 || reloading || state.rounds >= magazineSize;
-    this.reloadButton.setAttribute('aria-label', `手枪换弹，${text}，${hint}`);
+  setFirearm(state: FirearmState): void {
+    this.setWeaponState(this.currentWeapon, state.charge ?? 0);
   }
 
   private updateCooldown(now: number): void {

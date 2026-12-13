@@ -157,11 +157,11 @@ describe('同阵营单挑', () => {
     expect(endState(s.states())).toMatchObject({ reason: 'surrender', result: 'loss' });
   });
 
-  it('手枪、破甲与震退沿用弹药、护甲和技能消耗，结束后不再震退友方', () => {
+  it('手枪、破甲与震退沿用护甲和技能消耗，结束后不再震退友方', () => {
     const s = setup(); s.begin(); s.world.setTarget(s.a.id, s.b.id);
-    s.a.p.equipment = s.a.p.publishedEquipment = { mainHand: 'pistol_1' }; s.a.p.firearm.rounds = 8;
+    s.a.p.equipment = s.a.p.publishedEquipment = { mainHand: 'pistol_1' };
     s.world.tick(0);
-    expect(s.a.p.firearm.rounds).toBe(7); expect(s.b.p.hp).toBeLessThan(80);
+    expect(s.b.p.hp).toBeLessThan(80);
     s.a.p.equipment = s.a.p.publishedEquipment = {}; s.a.p.nextAttackAt = 0;
     expect(s.world.useSkill(s.a.id, 'armorBreak', 100)).toBe(true);
     s.world.tick(100);

@@ -88,8 +88,8 @@ export interface Player extends EntityBase {
   relicId?: string;
   relicUntil?: number;
   firearm: FirearmState;
-  /** 用药等全身动作结束后才能自动装填，避免抢占动作。 */
-  firearmBlockedUntil: number;
+  /** 使用补给后的短硬直；期间不能射击或施法。 */
+  itemUseUntil: number;
   restAt?: Point;
   readonly kind: 'player';
   conn: Connection;

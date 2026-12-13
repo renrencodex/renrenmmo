@@ -78,8 +78,6 @@ export interface CharacterInfo {
   relicUntil?: number;
   honor?: string;
   motion?: CombatMotion;
-  /** 进场时恢复装填进度，避免从头播放。 */
-  reloadUntil?: number;
   /** 服务端确认的营火朝向点；仅用于休息姿态，不参与移动。 */
   restAt?: Point;
   /** 当前攻击目标仅用于战斗朝向；伤害仍由服务器判定。 */
@@ -219,7 +217,6 @@ export function readChatText(value: unknown): string | null {
 export type ClientMsg =
   | DuelRequest
   | VillageMessage
-  | { t: 'reload' }
   | { t: 'interact'; id: string }
   | { t: 'cancelInteraction' }
   /** 铁匠强化：只能逐级强化背包里单独一格的装备，失败最多降 1 级。 */
@@ -296,7 +293,6 @@ export type ServerMsg =
   | { t: 'merit'; balance: number; earned: number }
   | { t: 'honor'; id: number; title: string }
   | ({ t: 'firearmState' } & FirearmState)
-  | { t: 'reloadPose'; id: number; until: number | null; completed?: true }
   | { t: 'restPose'; id: number; at: Point | null }
   | { t: 'combatTarget'; id: number; targetId: number }
   /** 怪物的攻击目标变了；可靠投递，targetId 为 null 表示当前没有普攻目标。 */
@@ -433,8 +429,6 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
     case 'cancelCast':
       return Object.keys(m).length === 2 && Number.isSafeInteger(m.castId) && (m.castId as number) > 0
         ? { t: 'cancelCast', castId: m.castId as number } : null;
-    case 'reload':
-      return Object.keys(m).length === 1 ? { t: 'reload' } : null;
     case 'partySync':
       return Object.keys(m).length === 1 ? { t: 'partySync' } : null;
     case 'partyCreate':

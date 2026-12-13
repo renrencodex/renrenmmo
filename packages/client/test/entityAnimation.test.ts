@@ -28,7 +28,7 @@ function fixture(creature = false) {
     Punch_Jab: 2, Punch_Cross: 2, Sword_Attack: 2, Sword_Idle: 1,
     Hit_Chest: 2, Hit_Head: 2, Hit_Shoulder_L: 2, Hit_Shoulder_R: 2, Hit_Stomach: 2,
     Pistol_Idle_Loop: 1, Pistol_Aim_Down: 1, Pistol_Aim_Neutral: 1, Pistol_Aim_Up: 1,
-    Pistol_Shoot: 2, Pistol_Reload: 2,
+    Pistol_Shoot: 2,
     GroundSit_Enter: 2, GroundSit_Idle_Loop: 2, GroundSit_Exit: 2, Interact: 2,
     Roll: 2, Kick: 2, Jump_Start: 1.3, Jump_Loop: 2, Jump_Land: 1.2,
     Death01: .25, Death02: .25,
@@ -112,7 +112,7 @@ describe('角色单次动作衔接', () => {
     expect(bone.rotation.z).toBeGreaterThanOrEqual(1);
   });
 
-  it('手枪在跑动中射击和换弹，上身动作与跑步腿部同时播放', () => {
+  it('手枪在跑动中射击，上身动作与跑步腿部同时播放', () => {
     const { view, bone, leg, current, advance } = fixture();
     view.setEquipment({ mainHand: 'pistol_1' });
     view.setPose(0, 0, true, undefined, 0);
@@ -123,13 +123,7 @@ describe('角色单次动作衔接', () => {
     advance(.3);
     expect(bone.rotation.z).toBeCloseTo(2);
     expect(leg.rotation.z).toBeCloseTo(1.5);
-    view.setReload(2000, 0);
-    expect((Reflect.get(view, 'overlay') as THREE.AnimationAction).getClip().name).toBe('Pistol_Reload_upper');
-    advance(.3);
-    expect(bone.rotation.z).toBeCloseTo(2);
-    expect(leg.rotation.z).toBeCloseTo(1.5);
-    view.setReload(null, 2000);
-    advance(.3);
+    advance(3);
     expect(current()).toBe('Jog_Left_Loop');
   });
   it('跑动改向时短暂侧倾，身体跟上后回到普通跑步', () => {
@@ -418,19 +412,13 @@ describe('角色单次动作衔接', () => {
     f.advance(2); expect(f.bone.rotation.z).toBeCloseTo(1);
   });
 
-  it('坐下、起身和交互仍能完成，换弹末帧等待可靠状态后退出', () => {
+  it('坐下、起身和交互仍能完成', () => {
     const f = fixture();
     f.view.setResting(true); f.advance(2);
     expect(f.current()).toBe('GroundSit_Idle_Loop');
     f.view.setResting(false); f.advance(2);
     expect(f.bone.rotation.z).toBeCloseTo(1);
     f.view.interact(); f.advance(2);
-    expect(f.bone.rotation.z).toBeCloseTo(1);
-    f.view.setEquipment({ mainHand: 'pistol_1' }); f.advance(.3);
-    f.view.setReload(2000, 0); f.advance(3);
-    expect(f.current()).toBe('Pistol_Reload');
-    expect(f.bone.rotation.z).toBeCloseTo(2);
-    f.view.setReload(null, 2000); f.advance(.3);
     expect(f.bone.rotation.z).toBeCloseTo(1);
   });
 

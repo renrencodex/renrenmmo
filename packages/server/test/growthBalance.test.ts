@@ -92,7 +92,7 @@ describe('成长节奏与战斗', () => {
     }
   });
 
-  it('30 级持续普攻经过两次真实换弹，龙息手铳超过裂隙重铳 +5，测算与服务器一致', () => {
+  it('30 级连续射击 17 发不停火，龙息手铳超过裂隙重铳 +5，测算与服务器一致', () => {
     const measure = (mainHand: ItemId, enhance: number) => {
       const noProc = () => .999;
       const w = new World(emptyMap(256), noProc, undefined, undefined, noProc, noProc, noProc);
@@ -103,7 +103,7 @@ describe('成长节奏与战斗', () => {
       const dummy = w['monstersById'].get(target)!;
       dummy.hp = dummy.maxHp = 100_000;
       w.setTarget(id, target);
-      // 从首发命中到第三轮首发命中，去掉进场装填时间，保留两个完整循环。
+      // 从首发命中到第 17 次命中，覆盖足够长的连续射击区间。
       const hits: { time: number; hp: number }[] = [];
       for (let time = TICK_MS; time <= 30_000 && hits.length < 17; time += TICK_MS) {
         const hp = dummy.hp;
@@ -127,7 +127,6 @@ describe('成长节奏与战斗', () => {
       expect(fight.spells).toBeGreaterThan(0);
       expect(fight.manaSpent).toBeGreaterThan(0);
     }
-    if (route === 'mage_pistol') expect(fight.reloads).toBeGreaterThan(0);
   });
 });
 

@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import {
-  MONSTERS, appearanceSeed, sameAppearance, skinToneFor, SKIN_TONES, PISTOL_RELOAD_MS,
+  MONSTERS, appearanceSeed, sameAppearance, skinToneFor, SKIN_TONES,
   JUMP_AIRBORNE_FROM_MS, JUMP_AIRBORNE_UNTIL_MS, JUMP_HEIGHT, JUMP_REPLY_GRACE_MS, SKILLS,
   AVATAR_BODY_SCALES, AVATAR_HAIR_ANCHORS, bodyAvailable, defaultAppearance, EQUIP_SLOTS, FACTION_NAMES, ITEMS,
 } from '@mmo/shared';
@@ -134,7 +134,7 @@ const TALK_SECONDS = 4.5;
 interface MotionClips { upper: Map<string, THREE.AnimationClip>; lower: Map<string, THREE.AnimationClip> }
 const motionClips = new WeakMap<CharacterModel, MotionClips>();
 
-/** 蒙皮动作按脊椎分层，腿继续跑，上身同时完成真实的攻击与换弹动作。 */
+/** 蒙皮动作按脊椎分层，腿继续跑，上身同时完成真实的攻击动作。 */
 function splitMotionClips(source: CharacterModel): MotionClips {
   const cached = motionClips.get(source);
   if (cached) return cached;
@@ -446,9 +446,6 @@ export class EntityView {
   private pistolShotsUpper: (THREE.AnimationAction | null)[] = [];
   private pistolAims: (THREE.AnimationAction | null)[] = [];
   private pistolAim = 1;
-  private pistolReload: THREE.AnimationAction | null = null;
-  private pistolReloadUpper: THREE.AnimationAction | null = null;
-  private reloadDeadline: number | null = null;
   /** 还要保持戒备姿势多久。只在拿着武器时有意义。 */
   private guardLeft = 0;
   private punchCount = 0;
@@ -464,7 +461,6 @@ export class EntityView {
   private hair: { source: CharacterModel; object: THREE.Object3D; materials: readonly THREE.MeshStandardMaterial[] } | null = null;
   private equipment: Equipment = {};
   private get weapon(): ItemId | null { return this.equipment.mainHand ?? null; }
-  private get reloadMs(): number { return this.weapon ? ITEMS[this.weapon].weapon?.reloadMs ?? PISTOL_RELOAD_MS : PISTOL_RELOAD_MS; }
   private bindPose: THREE.Object3D | null = null;
   private readonly worn = new Map<EquipSlot, WornLayer>();
   private npcOutfit: WornLayer | null = null;
@@ -881,18 +877,6 @@ export class EntityView {
         }
         this.refreshAction();
       });
-      this.pistolReload = clip('Pistol_Reload');
-      this.pistolReloadUpper = upperClip('Pistol_Reload');
-      if (this.pistolReload) {
-        this.pistolReload.setLoop(THREE.LoopOnce, 1);
-        this.pistolReload.clampWhenFinished = true;
-        this.pistolReload.setEffectiveTimeScale(this.pistolReload.getClip().duration / (this.reloadMs / 1000));
-      }
-      if (this.pistolReloadUpper) {
-        this.pistolReloadUpper.setLoop(THREE.LoopOnce, 1);
-        this.pistolReloadUpper.clampWhenFinished = true;
-        this.pistolReloadUpper.setEffectiveTimeScale(this.pistolReloadUpper.getClip().duration / (this.reloadMs / 1000));
-      }
       const deaths = CLIP_DEATHS.map(clip).filter((action) => action !== null);
       this.death = deaths.length ? deaths[Math.abs(this.animationSeed) % deaths.length] : null;
       for (const once of [
@@ -989,7 +973,7 @@ export class EntityView {
     this.runningTurn = turn;
     this.runDirection = direction;
     this.moving = moving;
-    // 起步中断休息和交谈，挥击与装填由上身骨骼继续播放。
+    // 起步中断休息和交谈，挥击与施法由上身骨骼继续播放。
     if (moving) {
       this.resting = this.sittingDown = false;
       this.transient = null;
@@ -1037,7 +1021,6 @@ export class EntityView {
     if (dead === this.dead) return;
     this.dead = dead;
     if (dead) {
-      this.reloadDeadline = null;
       this.combatPose = undefined;
       this.motionPrediction = null;
     }
@@ -1064,7 +1047,6 @@ export class EntityView {
       this.trail?.clear();
       this.punching = false;
       this.guardLeft = 0;
-      this.reloadDeadline = null;
       this.refreshAction();
     }
   }
@@ -1325,19 +1307,6 @@ export class EntityView {
     return armed;
   }
 
-  /** 换弹只由可靠状态驱动；模型晚到、重新进入视野时从当前进度继续。 */
-  setReload(until: number | null, serverNow: number): void {
-    this.reloadDeadline = until === null ? null : performance.now() + until - serverNow;
-    if (this.pistolReload) this.pistolReload.setEffectiveTimeScale(this.pistolReload.getClip().duration / (this.reloadMs / 1000));
-    if (this.pistolReloadUpper) this.pistolReloadUpper.setEffectiveTimeScale(this.pistolReloadUpper.getClip().duration / (this.reloadMs / 1000));
-    if (until !== null) {
-      this.punching = false;
-      this.transient = null;
-      this.talkLeft = 0;
-    }
-    this.refreshAction();
-  }
-
   shoot(x: number, z: number, height: number, interval: number): void {
     if (this.dead) return;
     if (this.weaponKind === 'staff') {
@@ -1352,7 +1321,6 @@ export class EntityView {
     const slope = (height - this.root.position.y - this.height * .7) / distance;
     this.pistolAim = slope < -.12 ? 0 : slope > .2 ? 2 : 1;
     this.guardLeft = GUARD_SECONDS;
-    this.reloadDeadline = null;
     this.transient = null;
     this.talkLeft = 0;
     if (!this.pistolShots.length) return;
@@ -1399,7 +1367,7 @@ export class EntityView {
 
   reactToHit(): void {
     this.setResting(false, true);
-    if (this.dead || this.moving || this.punching || this.reloadDeadline !== null || this.hitActions.length === 0) return;
+    if (this.dead || this.moving || this.punching || this.hitActions.length === 0) return;
     this.playTransient(this.hitActions[this.idleCount++ % this.hitActions.length]);
   }
 
@@ -1472,7 +1440,7 @@ export class EntityView {
   setMageCast(cast: MageCast | null, now: number): void {
     this.magePose = cast ? 'double' : null;
     this.mageDeadline = cast ? performance.now() + Math.max(0, cast.until - now) : 0;
-    if (cast) { this.transient = null; this.punching = false; this.setReload(null, now); this.turnTo(cast.center.x, cast.center.z); }
+    if (cast) { this.transient = null; this.punching = false; this.turnTo(cast.center.x, cast.center.z); }
     this.refreshAction();
   }
 
@@ -1551,7 +1519,7 @@ export class EntityView {
       if (this.talkLeft === 0) this.refreshAction();
     }
     const canVaryIdle = !this.resting && !this.dead && !this.moving && !this.punching && !this.transient && this.talkLeft === 0 &&
-      this.guardLeft <= 0 && this.weaponKind !== 'pistol' && this.reloadDeadline === null;
+      this.guardLeft <= 0 && this.weaponKind !== 'pistol';
     if (canVaryIdle) {
       this.idleElapsed += dt;
       const wait = 9 + Math.abs(this.animationSeed % 7);
@@ -1643,7 +1611,7 @@ export class EntityView {
     this.lowerRuns.clear();
     this.runningTurn = 0;
     this.runDirection = 'forward';
-    this.pistolIdle = this.pistolReload = this.pistolReloadUpper = null;
+    this.pistolIdle = null;
     this.pistolShots = [];
     this.pistolShotsUpper = [];
     this.pistolAims = [];
@@ -1671,7 +1639,6 @@ export class EntityView {
     const pistol = this.weaponKind === 'pistol';
     const standing = pistol ? (this.guardLeft > 0 ? this.pistolAims[this.pistolAim] : null) ?? this.pistolIdle ?? this.idle
       : this.weapon && this.guardLeft > 0 && this.guard ? this.guard : this.idle;
-    const reloading = pistol && this.reloadDeadline !== null && this.pistolReload;
     const combat = this.combatPose;
     let pose: THREE.AnimationAction | undefined;
     let duration = combat?.duration ?? 0;
@@ -1694,10 +1661,10 @@ export class EntityView {
         this.runningTurn < 0 ? this.runTurnLeft ?? this.run : this.runningTurn > 0 ? this.runTurnRight ?? this.run : this.run;
     const mageClip = this.magePose === 'double' ? 'Spell_Double_Idle_Loop' : 'Spell_Simple_Shoot';
     const mageAction = this.magePose && now < this.mageDeadline ? this.mageActions.get(mageClip) : undefined;
-    const upper = mageAction ? this.mageUpper.get(mageClip) ?? null : reloading ? this.pistolReloadUpper : this.punching ? this.punchUpper : null;
+    const upper = mageAction ? this.mageUpper.get(mageClip) ?? null : this.punching ? this.punchUpper : null;
     const nextOverlay = !this.dead && !pose && this.moving && run && this.lowerRuns.has(run) ? upper : null;
     const next = this.dead ? this.death : pose ? pose : nextOverlay ? this.lowerRuns.get(run!)! :
-      mageAction ? mageAction : reloading ? this.pistolReload : this.punching ? this.punch : this.transient ? this.transient :
+      mageAction ? mageAction : this.punching ? this.punch : this.transient ? this.transient :
       this.moving ? (this.walking && this.walk ? this.walk : run) : this.resting && this.restLoop ? (this.sittingDown && this.restEnter ? this.restEnter : this.restLoop) : this.talkLeft > 0 && this.talk ? this.talk : standing;
     if (next === this.current && nextOverlay === this.overlay) return;
     const previous = this.current, previousOverlay = this.overlay;
@@ -1721,14 +1688,10 @@ export class EntityView {
       previousOverlay?.fadeOut(FADE_SECONDS);
       nextOverlay?.reset().fadeIn(previousOverlay || previous ? FADE_SECONDS : 0).play();
     }
-    // 跑动开始或停止时，挥击和装填仍从同一帧接着播放。
+    // 跑动开始或停止时，挥击仍从同一帧接着播放。
     if (this.punching && this.punch && this.punchUpper) {
       if (nextOverlay === this.punchUpper && previous === this.punch) this.punchUpper.time = this.punch.time;
       if (next === this.punch && previousOverlay === this.punchUpper) this.punch.time = this.punchUpper.time;
-    }
-    if (reloading && this.pistolReload && this.pistolReloadUpper) {
-      if (nextOverlay === this.pistolReloadUpper && previous === this.pistolReload) this.pistolReloadUpper.time = this.pistolReload.time;
-      if (next === this.pistolReload && previousOverlay === this.pistolReloadUpper) this.pistolReload.time = this.pistolReloadUpper.time;
     }
     this.current = next;
     this.overlay = nextOverlay;
@@ -1738,11 +1701,6 @@ export class EntityView {
       const activeDuration = pose.getClip().duration * (combat?.skill === 'dodge' ? DODGE_ROLL_ACTIVE_FRACTION : 1);
       pose.setEffectiveTimeScale(activeDuration / (duration / 1000));
       pose.time = THREE.MathUtils.clamp(elapsed / duration, 0, 1) * activeDuration;
-      this.updateAnimation(0);
-    } else if (reloading && (nextOverlay || next)) {
-      const progress = Math.min(1, Math.max(0, 1 - (this.reloadDeadline! - performance.now()) / this.reloadMs));
-      const action = nextOverlay ?? next!;
-      action.time = progress * action.getClip().duration;
       this.updateAnimation(0);
     }
   }

@@ -182,7 +182,7 @@ export class WorldInteractions {
     const object = this.objects.get(id);
     if (!object || object.kind !== 'forge' || object.faction !== p.faction) return 'invalid';
     if (now - p.lastCombatAt < REGEN_DELAY_MS || now - p.lastPvpAt < PVP_DISCONNECT_MS) return 'combat';
-    if (p.motion || p.mageCast || p.firearm.reloadUntil !== null || p.queued || p.pathJobSeq !== null) return 'busy';
+    if (p.motion || p.mageCast || p.queued || p.pathJobSeq !== null) return 'busy';
     const problem = this.valid(p, object);
     if (problem === 'distance') return 'range';
     if (problem === 'dead' || problem === 'busy') return 'combat';

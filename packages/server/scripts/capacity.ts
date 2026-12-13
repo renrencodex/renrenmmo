@@ -90,7 +90,7 @@ async function cleanAccounts(pool: Pool, redisUrl: string): Promise<void> {
   await pool.query('DELETE FROM dev.accounts WHERE id=ANY($1::int[]) AND username=ANY($2::text[])', [[...owners], names]);
 }
 type Result = { online: number; seconds: number; unknown: number; brokenFrames: number; hits: number; pvpHits: number; fractionalManaUpdates: number;
-  pickups: number; snapshots: number; chat: number; atRally: number; maxOtherPlayers: number; pistolShots: number; reloadsCompleted: number };
+  pickups: number; snapshots: number; chat: number; atRally: number; maxOtherPlayers: number; pistolShots: number };
 async function drain(waitForDrops = false): Promise<void> {
   const deadline = Date.now() + 40_000 + (waitForDrops ? DROP_LIFETIME_MS : 0);
   while (Date.now() < deadline) {
@@ -204,14 +204,14 @@ async function stage(count: number, seconds: number, scenario: string): Promise<
       ...(values.mages ? { spellsStarted: end.spellsStarted - baseline.spellsStarted, spellsCompleted: end.spellsCompleted - baseline.spellsCompleted, spellsCancelled: end.spellsCancelled - baseline.spellsCancelled, spellHits: end.spellHits - baseline.spellHits, shieldAbsorbed: end.shieldAbsorbed - baseline.shieldAbsorbed, manaPotionsUsed: end.manaPotionsUsed - baseline.manaPotionsUsed } : {}),
       hits: sum('hits'), pvpHits: sum('pvpHits'), pickups: sum('pickups'), atRally: sum('atRally'),
       failedFlushes, fractionalManaUpdates: sum('fractionalManaUpdates'),
-      pistolShots: sum('pistolShots'), reloadsCompleted: sum('reloadsCompleted'),
+      pistolShots: sum('pistolShots'),
       peakOthers: Math.max(...results.map(r => r.maxOtherPlayers)) };
     const ok = result.seconds >= seconds && result.online === count && result.tickP95 <= 25 && result.tickP99 <= 40 &&
       result.moveP95 <= 150 && result.skipped === 0 && result.unknown === 0 && result.brokenFrames === 0 &&
       !result.slowDisconnects && !congested && result.peakOthers <= 96 && (!bandwidth || result.peakMbps < bandwidth * .7) &&
       !failedFlushes && (!values.mages || scenario === 'village' ||
         result.fractionalManaUpdates > 0 && (result.spellsCompleted ?? 0) > 0 && (result.spellHits ?? 0) > 0) &&
-      (!values.pistols || scenario === 'village' || result.pistolShots > 0 && result.reloadsCompleted > 0) &&
+      (!values.pistols || scenario === 'village' || result.pistolShots > 0) &&
       meetsScenarioGoal(result);
     const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname);
     console.log('[容量] ' + JSON.stringify({ ...result, ok, loopback,
