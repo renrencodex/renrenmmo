@@ -30,7 +30,7 @@ export function pickDropLabel(
 }
 
 /** 投影之后的点：x、y、z 都是归一化设备坐标，范围大约是 [-1, 1]。 */
-export interface ProjectedPoint {
+interface ProjectedPoint {
   x: number;
   y: number;
   z: number;

@@ -91,7 +91,8 @@ export class DuelPanel {
         ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : `${seconds} 秒`;
       this.countdown.textContent = seconds ? `邀请将在 ${seconds} 秒后失效` : '正在确认邀请是否已过期…';
     }
-    this.accept.disabled = this.waiting || seconds === 0;
+    const acceptDisabled = this.waiting || seconds === 0;
+    if (this.accept.disabled !== acceptDisabled) this.accept.disabled = acceptDisabled;
     if (state.phase === 'pending' && state.incoming && state.duelId !== this.displayedId && seconds && this.canOpen()) this.openDialog();
   }
 

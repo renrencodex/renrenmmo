@@ -33,15 +33,17 @@ export function distantPlayer(active: boolean, distance2: number, pixels: number
   return pixels > 0 && (active ? distance2 > 4 ** 2 && pixels < 60 : distance2 >= 5 ** 2 && pixels <= 48);
 }
 
-/** 优先为近处和交战目标逐帧播放动画、显示头顶信息。 */
-export function foregroundPlayers(members: CrowdMember[], low: boolean): Set<number> {
+/** 所有玩家使用完整造型。优先为近处和交战目标逐帧播放动画、显示头顶信息。 */
+export function foregroundPlayers(members: CrowdMember[], low: boolean, ultra = false): Set<number> {
   const nearest = members.filter(m => m.pinned || m.distance2 <= (low ? 24 : 36) ** 2);
   const score = (m: CrowdMember) => m.distance2 * (m.foreground ? .8 : 1);
   nearest.sort((a, b) => Number(b.pinned) - Number(a.pinned) || score(a) - score(b) || a.id - b.id);
-  return new Set(nearest.slice(0, low ? 12 : 24).map(m => m.id));
+  return new Set(nearest.slice(0, low ? 12 : ultra ? 32 : 24).map(m => m.id));
 }
 
-type PlayerView = Pick<EntityView, 'installPendingOutfit' | 'installPendingEquipment'>;
+type PlayerView = Pick<EntityView, 'installPendingOutfit' | 'installPendingEquipment'> & {
+  readonly hasPendingInstall?: boolean;
+};
 
 /** 缓存命中和异步下载走同一额度，防止一个服装包到达时全场同时绑定骨骼。 */
 export function installPlayerModels(
@@ -51,6 +53,7 @@ export function installPlayerModels(
 ): void {
   let outfitsLeft = 2, slotsLeft = low ? 2 : 4;
   function install(view: PlayerView): void {
+    if (view.hasPendingInstall === false) return;
     if (outfitsLeft > 0 && view.installPendingOutfit()) outfitsLeft--;
     if (slotsLeft > 0) slotsLeft -= view.installPendingEquipment(slotsLeft);
   }

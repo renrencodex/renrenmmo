@@ -1,13 +1,13 @@
 /**
  * 触摸按下之后，等这么久才当成“按下”。两根手指很少同时落到屏幕上，
  * 不等的话，双指缩放时先落下的那根手指会被当成点击，角色就朝那边走了。
- * 很快抬起来的轻点不用等满，抬起的那一刻就算数。
+ * 很快抬起来的轻点不用等满，抬起的那一刻就算数。70 毫秒在防误触和操作跟手之间取平衡。
  */
-export const TOUCH_PRESS_DELAY_MS = 120;
+export const TOUCH_PRESS_DELAY_MS = 70;
 /** 两指之间不到这么多像素时不算缩放，免得除出一个很大的倍数。 */
 const MIN_PINCH_DISTANCE = 12;
 
-export interface GestureHandlers {
+interface GestureHandlers {
   /** 鼠标或者一根手指按下。坐标是调用方传进来的那一套（这里用的是相对画布左上角的像素）。 */
   onPress(x: number, y: number, id: number): void;
   /** 按下之后拖动。 */

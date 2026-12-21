@@ -138,13 +138,14 @@ describe('屏幕方向键盘移动', () => {
     expect(plan?.goal).toEqual({ x: 14, z: 9 });
   });
 
-  it('直跑临近目标才续行，键盘改向立即响应，镜头和摇杆连续采样仍节流', () => {
+  it('直跑临近目标才续行，键盘改向立即响应，镜头转向 40 毫秒内跟随', () => {
     const goal = { x: 0, z: 4 }, forward = { x: 0, z: 1 };
     const turned = { x: Math.sin(.2), z: Math.cos(.2) };
     expect(shouldRefreshKeyboardGoal(goal, forward, 1000, { x: 0, z: 1 }, forward, 1100)).toBe(false);
     expect(shouldRefreshKeyboardGoal(goal, forward, 1000, { x: 0, z: 2.6 }, forward, 1149)).toBe(false);
     expect(shouldRefreshKeyboardGoal(goal, forward, 1000, { x: 0, z: 2.6 }, forward, 1150)).toBe(true);
-    expect(shouldRefreshKeyboardGoal(goal, forward, 1000, { x: 0, z: 1 }, turned, 1100)).toBe(false);
+    expect(shouldRefreshKeyboardGoal(goal, forward, 1000, { x: 0, z: 1 }, turned, 1039)).toBe(false);
+    expect(shouldRefreshKeyboardGoal(goal, forward, 1000, { x: 0, z: 1 }, turned, 1040)).toBe(true);
     expect(shouldRefreshKeyboardGoal(goal, forward, 1000, { x: 0, z: 1 }, turned, 1100, true)).toBe(true);
     expect(shouldRefreshKeyboardGoal(goal, forward, 1000, { x: 0, z: 1 }, forward, 1100, true)).toBe(false);
     expect(shouldRefreshKeyboardGoal(null, forward, 1000, { x: 0, z: 1 }, { x: 0, z: -1 }, 1001, true)).toBe(true);

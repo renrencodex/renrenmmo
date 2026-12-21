@@ -1,12 +1,6 @@
 import { Color, Vector4 } from 'three';
 import type { MeshStandardMaterial } from 'three';
 
-/** 保留底图明暗。独立材质在蒙皮前取得局部坐标，纹饰随衣料一起移动。 */
-export function militaryTint(base: number): [number, number, number] {
-  const color = new Color(base);
-  return [color.r, color.g, color.b];
-}
-
 export function militaryFabric(material: MeshStandardMaterial, style: { base: number; trim: number; stripes: number },
   tier: number, slot: string): void {
   const base = new Color(style.base), trim = new Color(style.trim);

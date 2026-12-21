@@ -1,7 +1,7 @@
 import { SelectState } from './selectState';
 import type { SelectOption } from './selectState';
 
-export type SelectInputMode = 'mouse' | 'touch' | 'keyboard';
+type SelectInputMode = 'mouse' | 'touch' | 'keyboard';
 export type { SelectOption } from './selectState';
 
 let nextId = 0;

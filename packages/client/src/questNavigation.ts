@@ -7,7 +7,7 @@ const LEG_LENGTH = CLIENT_MOVE_DISTANCE - 1;
 const ARRIVAL_DISTANCE = .25;
 type Move = (x: number, z: number) => boolean;
 export type NavigationProblem = 'unreachable' | 'rejected' | 'interrupted';
-export type NavigationResult = 'idle' | 'moving' | 'arrived' | NavigationProblem;
+type NavigationResult = 'idle' | 'moving' | 'arrived' | NavigationProblem;
 
 export const NAVIGATION_PROBLEMS: Record<NavigationProblem, string> = {
   unreachable: '暂时找不到前往该地点的路线，请靠近后重试。',

@@ -1,5 +1,6 @@
 import { SERVER_PORT } from '@mmo/shared';
 import { availableParallelism } from 'node:os';
+import { DEFAULT_MAP_SEED } from '@mmo/shared';
 import { PATH_BATCH } from './compute';
 
 export interface Config {
@@ -49,7 +50,7 @@ export function loadConfig(): Config {
     host: process.env.HOST || undefined,
     staticDir: process.env.STATIC_DIR || undefined,
     adminSocket: process.env.RENRENMMO_ADMIN_SOCKET || undefined,
-    mapSeed: Number(process.env.MAP_SEED) || 20261127,
+    mapSeed: Number(process.env.MAP_SEED) || DEFAULT_MAP_SEED,
     maxPlayers: Number(process.env.MAX_PLAYERS) || 2000,
     pathWorkers: integer('PATH_WORKERS', cores >= 8 ? 4 : 2, 0, 8),
     pathBatch: integer('PATH_BATCH_SIZE', PATH_BATCH, 1, 32),

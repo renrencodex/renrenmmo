@@ -49,4 +49,30 @@ describe('创建 WebGL 2 画布', () => {
     expect(() => getGameContext({ getContext } as unknown as HTMLCanvasElement, true)).toThrow(WebGLContextError);
     expect(getContext).toHaveBeenCalledTimes(2);
   });
+
+  it('触屏设备首选单采样上下文，降低高像素比下的填充开销', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: coarse)' }));
+    try {
+      const getContext = vi.fn().mockReturnValue(gl);
+      expect(getGameContext({ getContext } as unknown as HTMLCanvasElement, false)).toBe(gl);
+      expect(getContext).toHaveBeenCalledExactlyOnceWith('webgl2', { alpha: false, antialias: false, powerPreference: 'high-performance' });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('高像素比屏幕首选单采样上下文，普通像素比电脑保留多重采样', () => {
+    vi.stubGlobal('devicePixelRatio', 1.5);
+    try {
+      const getContext = vi.fn().mockReturnValue(gl);
+      expect(getGameContext({ getContext } as unknown as HTMLCanvasElement, false)).toBe(gl);
+      expect(getContext).toHaveBeenCalledExactlyOnceWith('webgl2', { alpha: false, antialias: false, powerPreference: 'high-performance' });
+      vi.stubGlobal('devicePixelRatio', 1);
+      getContext.mockClear();
+      expect(getGameContext({ getContext } as unknown as HTMLCanvasElement, false)).toBe(gl);
+      expect(getContext).toHaveBeenCalledExactlyOnceWith('webgl2', { alpha: false, antialias: true, powerPreference: 'high-performance' });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

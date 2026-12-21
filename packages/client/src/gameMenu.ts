@@ -4,7 +4,7 @@ import type { CameraRig } from './camera';
 import { DEFAULT_SETTINGS, VOLUME_KEYS, VOLUME_LABELS } from './settings';
 import type { ControlMode, GameSettings, HudScale, QualityMode, SpaceAction } from './settings';
 import { factionCrest, uiIcon } from './ui';
-import { setPortraitImage } from './portraits';
+import { setPortraitImage } from './portraitImage';
 import { PasswordForm } from './passwordForm';
 
 const CAMERA_STEP = 5;
@@ -34,6 +34,8 @@ export class GameMenu {
   private readonly spaceActions: NodeListOf<HTMLInputElement>;
   private readonly controlModes: NodeListOf<HTMLInputElement>;
   private readonly controlHint: HTMLElement;
+  private readonly appearanceButton: HTMLButtonElement;
+  private readonly appearanceNote: HTMLElement;
 
   constructor(readonly element: HTMLDialogElement) {
     this.password = new PasswordForm(element.querySelector<HTMLFormElement>('#password-form')!);
@@ -73,7 +75,9 @@ export class GameMenu {
       this.button('#menu-switch').focus();
     };
     this.button('#menu-logout').onclick = () => this.onLogout?.();
-    this.button('#menu-appearance').onclick = () => this.onEditAppearance?.();
+    this.appearanceButton = this.button('#menu-appearance');
+    this.appearanceNote = element.querySelector<HTMLElement>('#menu-appearance-note')!;
+    this.appearanceButton.onclick = () => this.onEditAppearance?.();
     this.button('#menu-change-password').onclick = () => {
       this.page('password');
       this.password.focus();
@@ -188,10 +192,8 @@ export class GameMenu {
   }
 
   setAppearanceAvailability(available: boolean, note: string): void {
-    const button = this.button('#menu-appearance');
-    if (button.disabled === available) button.disabled = !available;
-    const message = this.element.querySelector('#menu-appearance-note')!;
-    if (message.textContent !== note) message.textContent = note;
+    if (this.appearanceButton.disabled === available) this.appearanceButton.disabled = !available;
+    if (this.appearanceNote.textContent !== note) this.appearanceNote.textContent = note;
   }
 
   setSettings(settings: GameSettings): void {

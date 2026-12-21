@@ -6,7 +6,7 @@ import type { SoundId } from './synth';
 export type Cue = keyof typeof cues.sfx | keyof typeof cues.events | SoundId;
 export const SONGS = cues.songs;
 export type Theme = keyof typeof SONGS;
-export type Ambience = 'night' | 'wind' | 'forest' | 'birds' | 'river' | 'fire' | 'waste' | 'rift';
+type Ambience = 'night' | 'wind' | 'forest' | 'birds' | 'river' | 'fire' | 'waste' | 'rift';
 export interface Soundscape {
   theme: Theme;
   rhythm?: 'pursuit' | 'fury';

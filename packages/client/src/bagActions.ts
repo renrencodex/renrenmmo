@@ -2,7 +2,7 @@ import { rankRequirement } from './militaryBadge';
 import { meetsRank, canEquip, canEquipClass, bagRoom, bagTotals, ITEMS, matchesEquipped, prepareEquipFromBag, sellProblem } from '@mmo/shared';
 import type { CharacterClass, AffixMap, Bag, EnhanceMap, Equipment, EquipSlot, ItemId } from '@mmo/shared';
 
-export type BagActionId = 'detail' | 'equip' | 'use' | 'sell' | 'move' | 'unequip' | 'discard' | 'shortcut';
+type BagActionId = 'detail' | 'equip' | 'use' | 'sell' | 'move' | 'unequip' | 'discard' | 'shortcut';
 export interface BagAction {
   id: BagActionId;
   label: string;

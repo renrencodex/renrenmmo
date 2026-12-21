@@ -7,8 +7,8 @@ import { uiIcon, uiText } from './ui';
 export type MouseSlot = 0 | 1;
 export type MouseAction = { kind: 'attack' } | { kind: 'skill'; id: SkillId };
 
-export const MOUSE_ACTION_ATTACK: MouseAction = { kind: 'attack' };
-export const DEFAULT_MOUSE_ACTIONS: readonly [MouseAction, MouseAction] = [MOUSE_ACTION_ATTACK, MOUSE_ACTION_ATTACK];
+const MOUSE_ACTION_ATTACK: MouseAction = { kind: 'attack' };
+const DEFAULT_MOUSE_ACTIONS: readonly [MouseAction, MouseAction] = [MOUSE_ACTION_ATTACK, MOUSE_ACTION_ATTACK];
 const MOUSE_STORAGE_PREFIX = 'renrenmmo:mouseskills:v1:';
 const slotNames = ['左键', '右键'] as const;
 
@@ -69,7 +69,10 @@ export class MouseSkillBar {
     this.render();
     if (this.editor.open) this.refreshUnlocks?.(true);
   }
-  private readonly buttons: { button: HTMLButtonElement; seconds: HTMLElement }[] = [];
+  private readonly buttons: {
+    button: HTMLButtonElement; seconds: HTMLElement;
+    unavailable: boolean; cooling: boolean; cooldown: string; ariaDisabled: string | null; reason: string | null;
+  }[] = [];
   private readonly edit = document.createElement('button');
   private actions: [MouseAction, MouseAction] = [...DEFAULT_MOUSE_ACTIONS];
   private storageKey = '';
@@ -89,7 +92,7 @@ export class MouseSkillBar {
       button.onclick = () => this.activate(slot);
       button.oncontextmenu = event => { event.preventDefault(); this.openEditor(slot); };
       const seconds = uiText('hud-skill-seconds', '');
-      this.buttons.push({ button, seconds });
+      this.buttons.push({ button, seconds, unavailable: false, cooling: false, cooldown: '', ariaDisabled: null, reason: null });
       this.element.append(button);
     }
     this.edit.type = 'button';
@@ -150,7 +153,8 @@ export class MouseSkillBar {
       }
       if (this.editor.open) this.refreshUnlocks?.(reset);
     }
-    this.buttons.forEach(({ button, seconds }, index) => {
+    this.buttons.forEach((cell, index) => {
+      const { button, seconds } = cell;
       const action = this.actions[index as MouseSlot];
       const reason = this.unavailable(action, now);
       const until = action.kind === 'skill'
@@ -158,14 +162,21 @@ export class MouseSkillBar {
         : 0;
       const left = Math.max(0, until - now);
       const duration = action.kind === 'skill' ? SKILLS[action.id].cooldownMs : 0;
-      button.classList.toggle('unavailable', !!reason);
-      button.classList.toggle('cooling', left > 0);
-      button.style.setProperty('--cooldown', duration ? `${Math.min(100, left / duration * 100)}%` : '0%');
+      const unavailable = !!reason;
+      if (cell.unavailable !== unavailable) { cell.unavailable = unavailable; button.classList.toggle('unavailable', unavailable); }
+      const cooling = left > 0;
+      if (cell.cooling !== cooling) { cell.cooling = cooling; button.classList.toggle('cooling', cooling); }
+      const cooldown = duration && left > 0 ? `${Math.min(100, left / duration * 100)}%` : '0%';
+      if (cell.cooldown !== cooldown) { cell.cooldown = cooldown; button.style.setProperty('--cooldown', cooldown); }
       const countdown = left ? String(Math.ceil(left / 1000)) : '';
       if (seconds.textContent !== countdown) seconds.textContent = countdown;
-      const title = `${slotNames[index]} · ${this.label(action)}${reason ? ` ${reason}` : ''}`;
-      if (button.title !== title) { button.title = title; button.setAttribute('aria-label', title); }
-      button.setAttribute('aria-disabled', String(!!reason));
+      if (cell.reason !== reason) {
+        cell.reason = reason;
+        const title = `${slotNames[index]} · ${this.label(action)}${reason ? ` ${reason}` : ''}`;
+        if (button.title !== title) { button.title = title; button.setAttribute('aria-label', title); }
+      }
+      const ariaDisabled = String(unavailable);
+      if (cell.ariaDisabled !== ariaDisabled) { cell.ariaDisabled = ariaDisabled; button.setAttribute('aria-disabled', ariaDisabled); }
     });
   }
 
@@ -187,11 +198,13 @@ export class MouseSkillBar {
   }
 
   private renderSlots(): void {
-    this.buttons.forEach(({ button, seconds }, index) => {
+    this.buttons.forEach((cell, index) => {
+      const { button, seconds } = cell;
       const action = this.actions[index as MouseSlot];
       button.replaceChildren(icon(action), uiText('hud-key', slotNames[index]), seconds,
         uiText('hud-action-label', this.label(action)));
       button.setAttribute('aria-keyshortcuts', index === 0 ? 'MouseLeft' : 'MouseRight');
+      cell.reason = null;
     });
   }
 

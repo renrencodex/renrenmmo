@@ -1,7 +1,7 @@
 import { EQUIPMENT_SETS, SET_FX_LABELS } from '@mmo/shared';
 import type { SetFxKind, SetId } from '@mmo/shared';
 
-export interface SetStateEffect {
+interface SetStateEffect {
   set: SetId;
   effect: SetFxKind;
   until: number;
@@ -25,6 +25,7 @@ export class SetStatusPanel {
   private state: SetStateView = { effects: [] };
   private flashUntil = 0;
   private lastSignature = '';
+  private visible = false;
 
   constructor() {
     this.element.className = 'set-status';
@@ -45,6 +46,7 @@ export class SetStatusPanel {
     this.flashRow.textContent = SET_FX_LABELS[effect] + (amount ? ` ${Math.round(amount)}` : '');
     this.flashRow.dataset.effect = effect;
     this.flashUntil = performance.now() + 1400;
+    this.visible = true;
     this.element.hidden = false;
   }
 
@@ -52,27 +54,44 @@ export class SetStatusPanel {
     this.state = { effects: [] };
     this.flashUntil = 0;
     this.flashRow.textContent = '';
+    this.visible = false;
     this.element.hidden = true;
     this.lastSignature = '';
   }
 
+  private setHidden(hidden: boolean): void {
+    if (this.visible === !hidden) return;
+    this.visible = !hidden;
+    this.element.hidden = hidden;
+  }
+
   update(now: number, serverNow: number): void {
-    const effects = this.state.effects.filter(effect => effect.until > serverNow);
-    const shield = this.state.shield;
-    const signature = `${shield ?? ''}|${effects.map(effect => `${effect.set}:${effect.effect}:${Math.ceil((effect.until - serverNow) / 1000)}`).join(',')}`;
-    if (signature !== this.lastSignature) {
-      this.lastSignature = signature;
-      this.name.textContent = effects.length ? EQUIPMENT_SETS[effects[0]!.set].name : '';
-      this.shield.textContent = shield ? `${SET_FX_LABELS.oathShield} ${Math.round(shield)}` : '';
-      this.effects.replaceChildren(...effects.map(effect => {
-        const chip = document.createElement('span');
-        chip.className = 'set-status-chip';
-        chip.dataset.set = effect.set;
-        chip.dataset.effect = effect.effect;
-        const seconds = Math.max(0, Math.ceil((effect.until - serverNow) / 1000));
-        chip.textContent = `${SET_FX_LABELS[effect.effect]} ${seconds}s`;
-        return chip;
-      }));
+    const state = this.state;
+    const shield = state.shield;
+    if (state.effects.length === 0 && shield === undefined) {
+      if (this.lastSignature !== '') {
+        this.lastSignature = '';
+        this.name.textContent = '';
+        this.shield.textContent = '';
+        this.effects.replaceChildren();
+      }
+    } else {
+      const effects = state.effects.filter(effect => effect.until > serverNow);
+      const signature = `${shield ?? ''}|${effects.map(effect => `${effect.set}:${effect.effect}:${Math.ceil((effect.until - serverNow) / 1000)}`).join(',')}`;
+      if (signature !== this.lastSignature) {
+        this.lastSignature = signature;
+        this.name.textContent = effects.length ? EQUIPMENT_SETS[effects[0]!.set].name : '';
+        this.shield.textContent = shield ? `${SET_FX_LABELS.oathShield} ${Math.round(shield)}` : '';
+        this.effects.replaceChildren(...effects.map(effect => {
+          const chip = document.createElement('span');
+          chip.className = 'set-status-chip';
+          chip.dataset.set = effect.set;
+          chip.dataset.effect = effect.effect;
+          const seconds = Math.max(0, Math.ceil((effect.until - serverNow) / 1000));
+          chip.textContent = `${SET_FX_LABELS[effect.effect]} ${seconds}s`;
+          return chip;
+        }));
+      }
     }
     // 护盾状态已含名称和剩余值，不再并排显示触发时的初始数值。
     if (this.flashRow.textContent && (now >= this.flashUntil || (shield && this.flashRow.dataset.effect === 'oathShield'))) {
@@ -80,7 +99,6 @@ export class SetStatusPanel {
       this.flashRow.dataset.effect = '';
     }
     // 重复写入 hidden 也会触发队伍和冒险日志的布局观察器。
-    const hidden = !this.name.textContent && !this.shield.textContent && !this.effects.childElementCount && !this.flashRow.textContent;
-    if (this.element.hidden !== hidden) this.element.hidden = hidden;
+    this.setHidden(!this.name.textContent && !this.shield.textContent && !this.effects.childElementCount && !this.flashRow.textContent);
   }
 }

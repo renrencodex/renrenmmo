@@ -3,8 +3,8 @@ import { MANUAL_ATTACK_KEEPALIVE_MS } from '@mmo/shared';
 import { PointerGestures } from './gestures';
 import type { VirtualJoystick } from './virtualJoystick';
 
-/** 按住不放时，每隔这么久重新发一次移动目标。 */
-const HOLD_REPEAT_MS = 150;
+/** 按住不放时，每隔这么久重新发一次移动目标；更短间隔让按住拖动时的目标跟手。 */
+const HOLD_REPEAT_MS = 100;
 const MARKER_SECONDS = 0.6;
 const YAW_PIXELS_PER_DEGREE = 4;
 const PITCH_PIXELS_PER_DEGREE = 8;
@@ -59,6 +59,10 @@ export class Input {
   private active = true;
   private hoverPending?: HoverPoint;
   private hoverActive = false;
+  private lastHoverAt = -Infinity;
+  /** 画布铺满窗口且位置固定，缓存边界盒避免每次指针移动都触发版面读取。 */
+  private bounds: DOMRect | null = null;
+  private readonly invalidateBounds = (): void => { this.bounds = null; };
   private rightClickOrigin: { x: number; y: number; at: number } | null = null;
   private readonly touchLookPointers = new Map<number, { x: number; y: number; originX: number; originY: number; active: boolean; suppressed: boolean }>();
   private readonly touchTapPointers = new Map<number, { x: number; y: number } | null>();
@@ -151,7 +155,7 @@ export class Input {
     };
     const beginAttack = (ev: PointerEvent): void => {
       if (!this.active || (ev.buttons & 1) === 0 || this.rotation) return;
-      const rect = dom.getBoundingClientRect();
+      const rect = this.rect();
       const px = ev.clientX - rect.left, py = ev.clientY - rect.top;
       if (this.mode === 'wasd') {
         if (this.leftSlotDown) return;
@@ -177,7 +181,7 @@ export class Input {
         if (this.rightSlotDown) return;
         this.releaseAttack();
         capturePointer(ev.pointerId);
-        const rect = dom.getBoundingClientRect();
+        const rect = this.rect();
         this.rightSlotDown = true;
         this.lastMouseSkillKeepaliveAt = performance.now();
         this.onMouseSkill(1, ev.clientX - rect.left, ev.clientY - rect.top);
@@ -187,7 +191,7 @@ export class Input {
       this.gestures.cancel(ev.pointerId);
       pressSource = 'mouse';
       capturePointer(ev.pointerId);
-      const rect = dom.getBoundingClientRect();
+      const rect = this.rect();
       this.gestures.down(ev.pointerId, false, ev.clientX - rect.left, ev.clientY - rect.top, performance.now());
     };
     dom.addEventListener('pointerdown', (ev) => {
@@ -234,7 +238,7 @@ export class Input {
       if (ev.pointerType !== 'mouse' && dom.ownerDocument.pointerLockElement) return;
       // 手指滑到画布外面（比如状态栏上）时，后面的事件还是发给画布。
       capturePointer(ev.pointerId);
-      const rect = dom.getBoundingClientRect();
+      const rect = this.rect();
       if (touch) this.beginTouch(ev.pointerId, ev.clientX, ev.clientY, rect);
       else this.gestures.down(ev.pointerId, false, ev.clientX - rect.left, ev.clientY - rect.top, performance.now());
     });
@@ -246,7 +250,8 @@ export class Input {
         touchLook.x = ev.clientX;
         touchLook.y = ev.clientY;
         if (touchLook.suppressed || this.gestures.isPinching) {
-          this.gestures.move(ev.pointerId, ev.clientX - dom.getBoundingClientRect().left, ev.clientY - dom.getBoundingClientRect().top);
+          const rect = this.rect();
+          this.gestures.move(ev.pointerId, ev.clientX - rect.left, ev.clientY - rect.top);
           return;
         }
         if (!touchLook.active && Math.hypot(ev.clientX - touchLook.originX, ev.clientY - touchLook.originY) > TOUCH_LOOK_SLOP_PX) {
@@ -317,7 +322,7 @@ export class Input {
       }
       if (ev.pointerType === 'mouse' && this.gestures.has(ev.pointerId) && (ev.buttons & 2) === 0) this.gestures.up(ev.pointerId);
       if (this.active && ev.buttons === 0 && (ev.pointerType === 'mouse' || ev.pointerType === 'pen')) {
-        const rect = dom.getBoundingClientRect();
+        const rect = this.rect();
         this.hoverPending = {
           px: ev.clientX - rect.left,
           py: ev.clientY - rect.top,
@@ -326,7 +331,7 @@ export class Input {
         };
       }
       if (!this.gestures.has(ev.pointerId)) return;
-      const rect = dom.getBoundingClientRect();
+      const rect = this.rect();
       this.gestures.move(ev.pointerId, ev.clientX - rect.left, ev.clientY - rect.top);
     });
     dom.addEventListener('pointerup', (ev) => {
@@ -350,7 +355,7 @@ export class Input {
         this.gestures.up(ev.pointerId);
         this.touchTapPointers.delete(ev.pointerId);
         if (tap && this.active) {
-          const rect = dom.getBoundingClientRect();
+          const rect = this.rect();
           this.tapTouch(ev.clientX - rect.left, ev.clientY - rect.top);
         }
       }
@@ -378,7 +383,7 @@ export class Input {
         if (type === 'touchend' && ev.cancelable) ev.preventDefault();
         if (touchSource === 'idle') return;
         if (touchSource === 'touch') {
-          const rect = dom.getBoundingClientRect();
+          const rect = this.rect();
           pressSource = 'touch';
           for (const contact of ev.changedTouches) {
             // 触点编号和 PointerEvent 的编号无关，分开以免松开鼠标时结束了手势。
@@ -427,6 +432,14 @@ export class Input {
       }, { passive: false });
     }
     dom.addEventListener('auxclick', (ev) => { if (ev.button === 1) ev.preventDefault(); });
+    const view = dom.ownerDocument.defaultView;
+    view?.addEventListener('resize', this.invalidateBounds);
+    view?.visualViewport?.addEventListener('resize', this.invalidateBounds);
+    dom.ownerDocument.addEventListener('scroll', this.invalidateBounds, true);
+  }
+
+  private rect(): DOMRect {
+    return this.bounds ??= this.dom.getBoundingClientRect();
   }
 
   /** 指针与锁定时的触摸后备路径共用同一套场景手势。 */
@@ -571,6 +584,10 @@ export class Input {
     this.dom.ownerDocument.removeEventListener('keydown', this.onCameraKeyDown);
     this.dom.ownerDocument.removeEventListener('keyup', this.onCameraKeyUp);
     this.dom.ownerDocument.removeEventListener('contextmenu', this.onContextMenu, true);
+    const view = this.dom.ownerDocument.defaultView;
+    view?.removeEventListener('resize', this.invalidateBounds);
+    view?.visualViewport?.removeEventListener('resize', this.invalidateBounds);
+    this.dom.ownerDocument.removeEventListener('scroll', this.invalidateBounds, true);
   }
 
   /** 是否接受点击和移动。角色死亡时关掉，缩放不受影响。 */
@@ -629,8 +646,10 @@ export class Input {
   /** 每帧调用。按住时持续朝指针位置移动。 */
   update(now: number): void {
     const hover = this.hoverPending;
-    if (hover) {
+    // 悬浮提示只需要跟随指针，不需要逐帧读取标签布局；节流到 50 毫秒仍覆盖最新位置。
+    if (hover && now - this.lastHoverAt >= 50) {
       this.hoverPending = undefined;
+      this.lastHoverAt = now;
       this.hoverActive = true;
       this.onHover(hover);
     }
@@ -687,7 +706,7 @@ export class Input {
 
   /** px、py 是相对画布左上角的像素坐标。 */
   private setPointer(px: number, py: number): void {
-    const rect = this.dom.getBoundingClientRect();
+    const rect = this.rect();
     this.ndc.set((px / rect.width) * 2 - 1, -(py / rect.height) * 2 + 1);
   }
 

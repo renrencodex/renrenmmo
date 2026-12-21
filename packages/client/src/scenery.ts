@@ -9,7 +9,8 @@ import { paintBark, paintFoliage, paintPlaster, paintRoofTiles } from './scenePa
 import { barkTrunk, broadleafCrown, pineBough } from './treeMeshes';
 import type { NatureAssets, NatureVariant } from './natureAssets';
 
-const CHUNK_SIZE = 16;
+// 更大的合批区块能明显减少每帧绘制调用，实例仍按单个包围盒裁剪，画面不变。
+const CHUNK_SIZE = 32;
 const WIND_MARGIN = .16;
 const SHADOW_MARGIN = .5;
 // 低角度光线下，边缘实例的过滤阴影也可能落进画面。整批和单个实例取同一余量。
@@ -45,6 +46,24 @@ export function clipShadowFrustum(shadow: THREE.Frustum, view: THREE.Frustum, su
     sphere.getBoundingBox(bounds).expandByScalar(WIND_MARGIN + SHADOW_MARGIN);
     return inView(view, bounds, sun);
   };
+}
+
+/** 整个包围盒都在视锥内时无需逐个实例裁剪。 */
+function insideFrustum(frustum: THREE.Frustum, bounds: THREE.Box3): boolean {
+  const { min, max } = bounds;
+  for (const plane of frustum.planes) {
+    const { x, y, z } = plane.normal;
+    const nearest = x * (x > 0 ? min.x : max.x) + y * (y > 0 ? min.y : max.y) + z * (z > 0 ? min.z : max.z) + plane.constant;
+    if (nearest < 0) return false;
+  }
+  return true;
+}
+
+/** 与 Scenery.build 保持一致：只有会投影的物件进入阴影通道，其余草花、碎石和装饰不投影。 */
+function shapeCastsShadow(shape: Shape, detail: boolean): boolean {
+  const plant = shape === 'grass' || shape === 'fern' || shape === 'bloom';
+  return shape !== 'contact' && shape !== 'glass' && shape !== 'gable' && shape !== 'valance'
+    && shape !== 'pebble' && !plant && !detail;
 }
 
 type Vec3 = [number, number, number];
@@ -199,15 +218,27 @@ export class Scenery {
     this.group.add(this.relief);
   }
 
-  private readonly batches: { mesh: THREE.InstancedMesh; bounds: THREE.Box3; clip?: InstanceClip }[] = [];
+  private readonly batches: { mesh: THREE.InstancedMesh; bounds: THREE.Box3; clip?: InstanceClip; castShadow: boolean }[] = [];
   private readonly parts = new Map<string, { shape: Shape; detail: boolean; entries: Part[] }>();
   private readonly natureBatches = new Map<string, { layer: NatureLayer; variant: NatureVariant; entries: NaturePlacement[] }>();
 
-  constructor(private readonly nature: NatureAssets | null = null) {}
+  constructor(private readonly nature: NatureAssets | null = null, private readonly batchSize = CHUNK_SIZE) {
+    this.group.userData.noLabels = true;
+    // 实例使用世界坐标，容器本身固定在原点，不需要每帧更新变换。
+    this.group.updateMatrix();
+    this.group.matrixAutoUpdate = false;
+  }
+
+  /** 区块整体离开视野时直接隐藏，省掉逐批次的视锥裁剪。 */
+  setVisible(visible: boolean): void {
+    this.group.visible = visible;
+  }
 
   add(shape: Shape, position: Vec3, size: Vec3, color: number, placement: Placement = {}): void {
     const { detail = false } = placement;
-    const key = `${shape}:${Math.floor(position[0] / CHUNK_SIZE)}:${Math.floor(position[2] / CHUNK_SIZE)}:${detail}`;
+    // 同一批景物按所属区块大小合并：主地图 32 米，外围 64 米整块合成一批，实例仍逐个按包围盒裁剪，画面不变。
+    const cell = this.batchSize;
+    const key = `${shape}:${Math.floor(position[0] / cell)}:${Math.floor(position[2] / cell)}:${detail}`;
     const part = { position, size, color, ...placement };
     const group = this.parts.get(key);
     if (group) group.entries.push(part);
@@ -218,7 +249,8 @@ export class Scenery {
   addNature(layer: NatureLayer, name: string, position: Vec3, size: Vec3, yaw: number): boolean {
     const variant = this.natureVariant(layer, name);
     if (!variant?.parts.length) return false;
-    const key = `${layer}:${Math.floor(position[0] / CHUNK_SIZE)}:${Math.floor(position[2] / CHUNK_SIZE)}:${name}`;
+    const cell = this.batchSize;
+    const key = `${layer}:${Math.floor(position[0] / cell)}:${Math.floor(position[2] / cell)}:${name}`;
     const entry = { position, size, yaw };
     const batch = this.natureBatches.get(key);
     if (batch) batch.entries.push(entry);
@@ -233,9 +265,9 @@ export class Scenery {
       const plant = shape === 'grass' || shape === 'fern' || shape === 'bloom';
       const { geometry, material } = resources.part(shape);
       const mesh = new THREE.InstancedMesh(geometry, plant ? resources.swaying(material, false) : material, entries.length);
-      mesh.castShadow = shape !== 'contact' && shape !== 'glass' && shape !== 'gable' && shape !== 'valance'
-        && shape !== 'pebble' && !plant && !detail;
-      mesh.receiveShadow = shape !== 'contact' && shape !== 'glass';
+      mesh.castShadow = shapeCastsShadow(shape, detail);
+      // 草叶与花丛不接收阴影，省去大面积透明贴图上的阴影采样。
+      mesh.receiveShadow = shape !== 'contact' && shape !== 'glass' && !plant;
       entries.forEach(({ position, size, color: tone, yaw = 0, pitch = 0, roll = 0 }, index) => {
         transform.position.set(...position);
         transform.scale.set(...size);
@@ -274,21 +306,52 @@ export class Scenery {
   }
 
   private addBatch(mesh: THREE.InstancedMesh): void {
-    mesh.computeBoundingSphere();
-    mesh.computeBoundingBox();
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    // 实例包围盒与整批范围在同一次遍历里算完，省掉 three 再逐实例求包围球和包围盒的两遍循环。
+    const box = new THREE.Box3();
+    const clip = mesh.count >= 3 ? new InstanceClip(mesh, box) : undefined;
+    if (clip) {
+      mesh.boundingBox = box;
+      const sphere = new THREE.Sphere();
+      box.getBoundingSphere(sphere);
+      // 渲染器仍按主相机和阴影通道分别检查包围球，只需留出随风摇动的距离。
+      sphere.radius += WIND_MARGIN;
+      mesh.boundingSphere = sphere;
+    } else {
+      mesh.computeBoundingBox();
+      mesh.computeBoundingSphere();
+      mesh.boundingSphere!.radius += WIND_MARGIN;
+    }
     const bounds = mesh.boundingBox!.clone().expandByScalar(clipMargin(mesh));
-    // 渲染器仍按主相机和阴影通道分别检查包围球，只需留出随风摇动的距离。
-    mesh.boundingSphere!.radius += WIND_MARGIN;
-    const clip = mesh.count >= 3 ? new InstanceClip(mesh) : undefined;
-    this.batches.push({ mesh, bounds, clip });
+    if (clip) {
+      // 移动镜头时只有少量边界实例进出视野，动态缓冲配合局部更新范围，避免每帧整批重新上传。
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.instanceColor?.setUsage(THREE.DynamicDrawUsage);
+    }
+    this.batches.push({ mesh, bounds, clip, castShadow: mesh.castShadow });
     mesh.matrixAutoUpdate = false;
     this.group.add(mesh);
   }
 
-  update(frustum: THREE.Frustum, sun: LightSlope = DEFAULT_SUN): void {
-    for (const { mesh, bounds, clip } of this.batches) {
-      const slope = mesh.castShadow ? sun : undefined;
-      mesh.visible = inView(frustum, bounds, slope) && (!clip || clip.select(frustum, mesh, slope));
+  /** 离玩家超过阴影相机覆盖范围的整批实例关闭投影，主画面仍正常显示。 */
+  update(frustum: THREE.Frustum, sun: LightSlope = DEFAULT_SUN, shadow?: { x: number; z: number; range: number }): void {
+    for (const { mesh, bounds, clip, castShadow } of this.batches) {
+      let casts = castShadow;
+      if (casts && shadow) {
+        const dx = shadow.x < bounds.min.x ? bounds.min.x - shadow.x : shadow.x > bounds.max.x ? shadow.x - bounds.max.x : 0;
+        const dz = shadow.z < bounds.min.z ? bounds.min.z - shadow.z : shadow.z > bounds.max.z ? shadow.z - bounds.max.z : 0;
+        const height = bounds.max.y - Math.min(-.05, bounds.min.y);
+        const reach = shadow.range + 2 + height * Math.max(Math.abs(sun.x), Math.abs(sun.z));
+        casts = dx * dx + dz * dz <= reach * reach;
+      }
+      mesh.castShadow = casts;
+      const slope = casts ? sun : undefined;
+      const full = clip ? insideFrustum(frustum, bounds) : false;
+      if (!full && !inView(frustum, bounds, slope)) {
+        mesh.visible = false;
+        continue;
+      }
+      mesh.visible = !clip || clip.select(frustum, mesh, slope, full);
     }
   }
 
@@ -308,40 +371,129 @@ export class Scenery {
 }
 
 /** 仅在可见名单改变时上传数据。按原先顺序压紧颜色与矩阵，始终从完整副本恢复。 */
+/** 扁平数组里的单个实例包围盒是否进入视锥，与 inView 判定一致。 */
+function boxVisible(planes: THREE.Plane[], boxes: Float32Array, o: number, sun?: LightSlope): boolean {
+  if (!sun) {
+    for (let p = 0; p < planes.length; p++) {
+      const plane = planes[p]!, n = plane.normal;
+      const x = n.x > 0 ? boxes[o + 3]! : boxes[o]!;
+      const y = n.y > 0 ? boxes[o + 4]! : boxes[o + 1]!;
+      const z = n.z > 0 ? boxes[o + 5]! : boxes[o + 2]!;
+      if (n.x * x + n.y * y + n.z * z + plane.constant < 0) return false;
+    }
+    return true;
+  }
+  const floor = Math.min(-.05, boxes[o + 1]!);
+  const height = boxes[o + 4]! - floor;
+  for (let p = 0; p < planes.length; p++) {
+    const plane = planes[p]!, n = plane.normal;
+    const x = n.x > 0 ? boxes[o + 3]! : boxes[o]!;
+    const z = n.z > 0 ? boxes[o + 5]! : boxes[o + 2]!;
+    const atFloor = n.x * x + n.z * z + floor * n.y + plane.constant;
+    if (atFloor + height * Math.max(0, n.y, -n.x * sun.x - n.z * sun.z) < 0) return false;
+  }
+  return true;
+}
+
 class InstanceClip {
   private readonly transforms: Float32Array;
   private readonly colors?: Float32Array;
-  private readonly bounds: THREE.Box3[] = [];
+  /** 每个实例 6 个浮点数：minX, minY, minZ, maxX, maxY, maxZ。 */
+  private readonly boxes: Float32Array;
+  private readonly count: number;
   private readonly visible: Int32Array;
+  private clipped = false;
 
-  constructor(mesh: THREE.InstancedMesh) {
-    this.transforms = new Float32Array(mesh.instanceMatrix.array);
+  constructor(mesh: THREE.InstancedMesh, union?: THREE.Box3) {
+    const source = mesh.instanceMatrix.array;
+    this.transforms = new Float32Array(source);
     if (mesh.instanceColor) this.colors = new Float32Array(mesh.instanceColor.array);
-    this.visible = new Int32Array(mesh.count);
-    const transform = new THREE.Matrix4();
-    for (let i=0; i<mesh.count; i++) {
+    this.count = mesh.count;
+    this.visible = new Int32Array(this.count);
+    this.boxes = new Float32Array(this.count * 6);
+    const margin = clipMargin(mesh);
+    const local = mesh.geometry.boundingBox!;
+    // 直接按矩阵元素变换局部包围盒的中心与半尺寸，结果与 Box3.applyMatrix4 一致，省去逐角点和临时对象。
+    const cx = (local.min.x + local.max.x) * .5, cy = (local.min.y + local.max.y) * .5, cz = (local.min.z + local.max.z) * .5;
+    const hx = (local.max.x - local.min.x) * .5, hy = (local.max.y - local.min.y) * .5, hz = (local.max.z - local.min.z) * .5;
+    for (let i=0; i<this.count; i++) {
       this.visible[i]=i;
-      mesh.getMatrixAt(i, transform);
-      const box = mesh.geometry.boundingBox!.clone().applyMatrix4(transform);
-      this.bounds.push(box.expandByScalar(clipMargin(mesh)));
+      const m = i * 16, o = i * 6;
+      const x = source[m]!, y = source[m + 1]!, z = source[m + 2]!;
+      const u = source[m + 4]!, v = source[m + 5]!, w = source[m + 6]!;
+      const p = source[m + 8]!, q = source[m + 9]!, r = source[m + 10]!;
+      const wx = x * cx + u * cy + p * cz + source[m + 12]!;
+      const wy = y * cx + v * cy + q * cz + source[m + 13]!;
+      const wz = z * cx + w * cy + r * cz + source[m + 14]!;
+      const ex0 = Math.abs(x) * hx + Math.abs(u) * hy + Math.abs(p) * hz;
+      const ey0 = Math.abs(y) * hx + Math.abs(v) * hy + Math.abs(q) * hz;
+      const ez0 = Math.abs(z) * hx + Math.abs(w) * hy + Math.abs(r) * hz;
+      if (union) {
+        if (wx - ex0 < union.min.x) union.min.x = wx - ex0;
+        if (wy - ey0 < union.min.y) union.min.y = wy - ey0;
+        if (wz - ez0 < union.min.z) union.min.z = wz - ez0;
+        if (wx + ex0 > union.max.x) union.max.x = wx + ex0;
+        if (wy + ey0 > union.max.y) union.max.y = wy + ey0;
+        if (wz + ez0 > union.max.z) union.max.z = wz + ez0;
+      }
+      const ex = ex0 + margin, ey = ey0 + margin, ez = ez0 + margin;
+      this.boxes[o] = wx - ex; this.boxes[o + 1] = wy - ey; this.boxes[o + 2] = wz - ez;
+      this.boxes[o + 3] = wx + ex; this.boxes[o + 4] = wy + ey; this.boxes[o + 5] = wz + ez;
     }
   }
 
-  select(frustum: THREE.Frustum, mesh: THREE.InstancedMesh, sun?: LightSlope) {
-    let count=0, changed=false;
-    for (let i=0;i<this.bounds.length;i++) {
-      if (!inView(frustum, this.bounds[i], sun)) continue;
+  select(frustum: THREE.Frustum, mesh: THREE.InstancedMesh, sun?: LightSlope, full = false) {
+    // 整批都在画面内时直接恢复完整实例，省掉逐个包围盒的裁剪和拷贝。
+    if (full) {
+      if (this.clipped) {
+        const matrix = mesh.instanceMatrix;
+        matrix.array.set(this.transforms);
+        matrix.clearUpdateRanges();
+        matrix.needsUpdate = true;
+        if (this.colors) {
+          const color = mesh.instanceColor!;
+          color.array.set(this.colors);
+          color.clearUpdateRanges();
+          color.needsUpdate = true;
+        }
+        for (let i=0;i<this.count;i++) this.visible[i]=i;
+        this.clipped = false;
+      }
+      mesh.count = this.count;
+      return true;
+    }
+    const planes = frustum.planes;
+    let count=0, first=this.count, last=-1;
+    const target = mesh.instanceMatrix.array;
+    const targetColor = mesh.instanceColor?.array;
+    for (let i=0, o=0; i<this.count; i++, o+=6) {
+      if (!boxVisible(planes, this.boxes, o, sun)) continue;
       if (this.visible[count] !== i) {
         this.visible[count] = i;
-        mesh.instanceMatrix.array.set(this.transforms.subarray(16*i,16*i+16),16*count);
-        if (this.colors) mesh.instanceColor!.array.set(this.colors.subarray(3*i,3*i+3),3*count);
-        changed = true;
+        const from = 16 * i, to = 16 * count;
+        for (let k = 0; k < 16; k++) target[to + k] = this.transforms[from + k]!;
+        if (targetColor && this.colors) {
+          const cf = 3 * i, ct = 3 * count;
+          targetColor[ct] = this.colors[cf]!; targetColor[ct + 1] = this.colors[cf + 1]!; targetColor[ct + 2] = this.colors[cf + 2]!;
+        }
+        if (count < first) first = count;
+        if (count > last) last = count;
       }
       count++;
     }
-    if (changed) {
-      mesh.instanceMatrix.needsUpdate = true;
-      if (this.colors) mesh.instanceColor!.needsUpdate = true;
+    if (last >= first) {
+      // 只上传发生变化的实例区间，镜头移动时通常只有边界上的少量实例。
+      const matrix = mesh.instanceMatrix;
+      matrix.addUpdateRange(first * 16, (last - first + 1) * 16);
+      matrix.needsUpdate = true;
+      if (this.colors) {
+        const color = mesh.instanceColor!;
+        color.addUpdateRange(first * 3, (last - first + 1) * 3);
+        color.needsUpdate = true;
+      }
+      this.clipped = true;
+    } else if (count !== this.count) {
+      this.clipped = true;
     }
     mesh.count = count;
     return count > 0;

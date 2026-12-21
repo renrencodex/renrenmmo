@@ -18,12 +18,13 @@ import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
 import type { WorldReflections } from './daylight';
 import { loadItemModel } from './drops';
+import { freezeTransforms } from './staticObject';
 import { uiText } from './ui';
 import { StoryDialog } from './storyDialog';
 import { NAVIGATION_PROBLEMS, QuestNavigation } from './questNavigation';
 import type { NavigationProblem } from './questNavigation';
 
-export interface QuestLandmark extends Point {
+interface QuestLandmark extends Point {
   pickId: number;
   kind: 'mentor' | 'board' | 'officer' | 'clue';
   mesh: THREE.Object3D;
@@ -123,9 +124,16 @@ export class QuestView {
   private readonly navigationNotice = document.createElement('p');
   private readonly navigation: QuestNavigation;
   private state: QuestSnapshot | null = null;
+  private offerButtons: HTMLButtonElement[] = [];
+  private weeklyButtons: HTMLButtonElement[] = [];
+  private activeRowButtons: HTMLButtonElement[][] = [];
   private nearMentor = false;
   private nearBoard = false;
   private nearOfficer = false;
+  private nearX = NaN;
+  private nearZ = NaN;
+  private nearDead = false;
+  private actionSignature = '';
   private disposed = false;
   private mineVisit?: { object: import('@mmo/shared').WorldObject; arrived: () => void };
   navigateMine(object: import('@mmo/shared').WorldObject, arrived: () => void): void {
@@ -175,6 +183,8 @@ export class QuestView {
     label.position.y = 2.2;
     this.board.add(label);
     this.group.add(this.board);
+    this.group.updateMatrix();
+    this.group.matrixAutoUpdate = false;
     scene.add(this.group);
     this.landmarks = [
       { ...this.mentorPoint, pickId: -20, kind: 'mentor', mesh: this.mentor.root },
@@ -190,6 +200,7 @@ export class QuestView {
       const clue = storyClue(site.clue === 'patrol' ? 0 : 1)!;
       const label2 = document.createElement('span'); label2.className = 'landmark-sign story-landmark'; label2.textContent = clue.name;
       const text = new WorldLabel(label2); text.position.y = 1.1; root.add(text);
+      freezeTransforms(root);
       this.group.add(root);
       this.landmarks.push({ ...site, site, pickId: -22 - this.landmarks.length, kind: 'clue', mesh: root });
       const load = async (item: typeof clue.model, height: number, dx = 0) => {
@@ -200,7 +211,7 @@ export class QuestView {
         box.setFromObject(model);
         model.position.set(dx - (box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
         model.traverse(child => { if (child instanceof THREE.Mesh) { child.castShadow = true; child.receiveShadow = true; } });
-        reflections?.lightItem(model); root.add(model);
+        reflections?.lightItem(model); root.add(model); freezeTransforms(model);
       };
       void load(clue.model, site.clue === 'water' ? .55 : .3);
       if (site.clue === 'water') void load('bottle', .3, .5);
@@ -331,14 +342,19 @@ export class QuestView {
 
   update(x: number, z: number, _now: number, dead: boolean, dt: number, moving = false): void {
     this.x = x; this.z = z; this.moving = moving;
-    this.mentor.update(dt);
-    this.officer.update(dt);
-    this.nearMentor = !dead && distance(this.mentorPoint, x, z) <= CLIENT_QUEST_INTERACTION_RANGE &&
-      this.canReach(x, z, this.mentorPoint);
-    this.nearBoard = !dead && distance(this.boardPoint, x, z) <= CLIENT_QUEST_INTERACTION_RANGE &&
-      this.canReach(x, z, this.boardPoint);
-    this.nearOfficer = !dead && distance(this.officerPoint, x, z) <= CLIENT_WEEKLY_RANGE &&
-      this.canReach(x, z, this.officerPoint);
+    // 导师和悬赏官离角色很远时看不到，暂停骨骼动画，靠近后再恢复。
+    if (distance(this.mentorPoint, x, z) < 70) this.mentor.update(dt);
+    if (distance(this.officerPoint, x, z) < 70) this.officer.update(dt);
+    // 位置几乎没变时复用视线检查结果，站定时不必每帧为三个 NPC 各查一次寻路视线。
+    if (dead !== this.nearDead || !(Math.abs(x - this.nearX) <= 0.05 && Math.abs(z - this.nearZ) <= 0.05)) {
+      this.nearDead = dead; this.nearX = x; this.nearZ = z;
+      this.nearMentor = !dead && distance(this.mentorPoint, x, z) <= CLIENT_QUEST_INTERACTION_RANGE &&
+        this.canReach(x, z, this.mentorPoint);
+      this.nearBoard = !dead && distance(this.boardPoint, x, z) <= CLIENT_QUEST_INTERACTION_RANGE &&
+        this.canReach(x, z, this.boardPoint);
+      this.nearOfficer = !dead && distance(this.officerPoint, x, z) <= CLIENT_WEEKLY_RANGE &&
+        this.canReach(x, z, this.officerPoint);
+    }
     if (dead) this.interrupt();
     else if (this.dialog.open && this.dialog.field) {
       const anchor = this.dialog.anchor ?? this.mentorPoint;
@@ -369,7 +385,8 @@ export class QuestView {
       }
       else if (result !== 'moving' && result !== 'idle') this.navigationFailed(result);
     }
-    this.renderActions();
+    const actionKey = `${this.nearMentor ? 1 : 0}${this.nearBoard ? 1 : 0}${this.nearOfficer ? 1 : 0}${this.moving ? 1 : 0}`;
+    if (actionKey !== this.actionSignature) this.renderActions();
     const next = this.mineVisit ? `正在前往${this.mineVisit.object.name} · ${Math.ceil(distance(this.mineVisit.object.at,x,z))} 米` : this.pendingVisit ? `正在前往${this.pendingVisit.kind === 'mentor' ? '导师' : this.pendingVisit.kind === 'board' ? '告示牌' : this.pendingVisit.kind === 'officer' ? '悬赏官' : '调查点'} · ` +
       `${Math.ceil(distance(this.pendingVisit, x, z))} 米 · 点地面可取消` :
       this.nearMentor ? '导师就在身边' : this.nearBoard ? '可在告示牌管理委托' : this.nearOfficer ? '可在悬赏官处管理本周悬赏' :
@@ -389,6 +406,7 @@ export class QuestView {
       this.weeklyBoard = null; this.weeklyMine = false; this.weekly.hidden = true;
       this.active.replaceChildren();
       this.offers.replaceChildren();
+      this.offerButtons = []; this.weeklyButtons = []; this.activeRowButtons = [];
       return;
     }
     const chapter = STORY_CHAPTERS[state.storyChapter];
@@ -407,6 +425,7 @@ export class QuestView {
 
     this.renderWeekly(state);
     this.active.replaceChildren();
+    this.activeRowButtons = [];
     if (!state.active.length) this.active.textContent = '当前没有进行中的委托';
     for (const progress of state.active) {
       const offer = state.offers[progress.slot];
@@ -428,9 +447,11 @@ export class QuestView {
       abandon.onclick = () => this.send({ t: 'contract', action: 'abandon', offerId: offer.id });
       row.append(text, turnIn, abandon);
       this.active.append(row);
+      this.activeRowButtons.push([turnIn, abandon]);
     }
 
     this.offers.replaceChildren();
+    this.offerButtons = [];
     for (const offer of state.offers) {
       const active = state.active.some((entry) => entry.offerId === offer.id);
       const row = document.createElement('div');
@@ -446,6 +467,7 @@ export class QuestView {
       accept.onclick = () => this.send({ t: 'contract', action: 'accept', offerId: offer.id });
       row.append(text, accept);
       this.offers.append(row);
+      this.offerButtons.push(accept);
     }
     this.renderActions();
     this.updateMarkers();
@@ -569,6 +591,7 @@ export class QuestView {
     this.weeklyBoard = board;
     this.weeklyMine = mine.childElementCount > 0;
     this.weekly.replaceChildren(head, mine, board);
+    this.weeklyButtons = Array.from(this.weekly.querySelectorAll<HTMLButtonElement>('button[data-weekly-action]'));
   }
 
   private weeklyDoneRow(text: string): HTMLElement {
@@ -586,34 +609,46 @@ export class QuestView {
 
   private renderActions(): void {
     const state = this.state;
+    this.actionSignature = `${this.nearMentor ? 1 : 0}${this.nearBoard ? 1 : 0}${this.nearOfficer ? 1 : 0}${this.moving ? 1 : 0}`;
     const chapter = state && STORY_CHAPTERS[state.storyChapter];
-    this.storyButton.hidden = !chapter;
-    this.storyButton.disabled = false;
-    this.storyButton.textContent = state && storyReady(state) ? '回导师处交付' : '与导师交谈';
+    const storyHidden = !chapter;
+    if (this.storyButton.hidden !== storyHidden) this.storyButton.hidden = storyHidden;
+    if (this.storyButton.disabled) this.storyButton.disabled = false;
+    const storyText = state && storyReady(state) ? '回导师处交付' : '与导师交谈';
+    if (this.storyButton.textContent !== storyText) this.storyButton.textContent = storyText;
     const clue = state && storyClue(state.storyChapter);
-    this.inspectButton.hidden = !clue || !state?.storyAccepted || state.storyClues.includes(clue.id);
-    this.storyButton.title = this.nearMentor && !this.moving ? '站定后与导师交谈' : '走到本村导师附近';
-    const offerButtons = this.offers.querySelectorAll<HTMLButtonElement>('button');
-    offerButtons.forEach((button, index) => {
+    const inspectHidden = !clue || !state?.storyAccepted || state.storyClues.includes(clue.id);
+    if (this.inspectButton.hidden !== inspectHidden) this.inspectButton.hidden = inspectHidden;
+    const storyTitle = this.nearMentor && !this.moving ? '站定后与导师交谈' : '走到本村导师附近';
+    if (this.storyButton.title !== storyTitle) this.storyButton.title = storyTitle;
+    for (let index = 0; index < this.offerButtons.length; index++) {
+      const button = this.offerButtons[index]!;
       const offer = state?.offers[index];
       const accepted = offer ? state?.active.some((entry) => entry.offerId === offer.id) : false;
-      button.disabled = !this.nearBoard || !offer || accepted || (state?.active.length ?? 0) >= MAX_ACTIVE_CONTRACTS;
-    });
+      const disabled = !this.nearBoard || !offer || accepted || (state?.active.length ?? 0) >= MAX_ACTIVE_CONTRACTS;
+      if (button.disabled !== disabled) button.disabled = disabled;
+    }
     // 远离悬赏官时只留自己的条目，一条都没有就整块收起；板面只在悬赏官身边展开。
-    if (this.weeklyBoard) this.weeklyBoard.hidden = !this.nearOfficer;
-    this.weekly.hidden = !this.nearOfficer && !this.weeklyMine;
-    this.weekly.querySelectorAll<HTMLButtonElement>('button[data-weekly-action]').forEach((button) => {
-      button.disabled = !this.nearOfficer || this.moving || button.dataset.ready !== '1';
-    });
-    const activeRows = this.active.querySelectorAll<HTMLElement>('.quest-row');
-    activeRows.forEach((row, index) => {
+    if (this.weeklyBoard) {
+      const hidden = !this.nearOfficer;
+      if (this.weeklyBoard.hidden !== hidden) this.weeklyBoard.hidden = hidden;
+    }
+    const weeklyHidden = !this.nearOfficer && !this.weeklyMine;
+    if (this.weekly.hidden !== weeklyHidden) this.weekly.hidden = weeklyHidden;
+    for (const button of this.weeklyButtons) {
+      const disabled = !this.nearOfficer || this.moving || button.dataset.ready !== '1';
+      if (button.disabled !== disabled) button.disabled = disabled;
+    }
+    for (let index = 0; index < this.activeRowButtons.length; index++) {
       const progress = state?.active[index];
       const offer = progress && state?.offers[progress.slot];
-      for (const button of row.querySelectorAll<HTMLButtonElement>('button')) {
-        button.disabled = !this.nearBoard || !progress || !offer ||
+      const buttons = this.activeRowButtons[index]!;
+      for (const button of buttons) {
+        const disabled = !this.nearBoard || !progress || !offer ||
           (button.dataset.action === 'turnIn' && progress.count < offer.required);
+        if (button.disabled !== disabled) button.disabled = disabled;
       }
-    });
+    }
   }
 
   private updateMarkers(): void {

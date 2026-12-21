@@ -35,7 +35,8 @@ export class LandscapeChunks {
     }
   }
 
-  update(frustum: THREE.Frustum, local: Point, sun: LightSlope = DEFAULT_SUN): void {
+  update(frustum: THREE.Frustum, local: Point, sun: LightSlope = DEFAULT_SUN,
+    shadow?: { x: number; z: number; range: number }): void {
     const x = local.x / OUTER_CHUNK_SIZE, z = local.z / OUTER_CHUNK_SIZE;
     let next: Chunk | undefined;
     let nextVisible = false;
@@ -52,10 +53,15 @@ export class LandscapeChunks {
       box.max.z -= Math.min(0, sun.z) * height;
       const visible = frustum.intersectsBox(box);
       if (chunk.scenery) {
-        if (!visible && range > 2.5) {
-          chunk.scenery.dispose();
-          chunk.scenery = undefined;
-        } else chunk.scenery.update(frustum, sun);
+        if (!visible) {
+          if (range > 2.5) {
+            chunk.scenery.dispose();
+            chunk.scenery = undefined;
+          } else chunk.scenery.setVisible(false);
+        } else {
+          chunk.scenery.setVisible(true);
+          chunk.scenery.update(frustum, sun, shadow);
+        }
         continue;
       }
       if (!visible && range > 1.5) continue;
@@ -69,7 +75,7 @@ export class LandscapeChunks {
     // 保留每帧最多构建一个新区块的预算。
     if (next) {
       next.scenery = this.load(next.x, next.z);
-      next.scenery.update(frustum, sun);
+      next.scenery.update(frustum, sun, shadow);
     }
   }
 

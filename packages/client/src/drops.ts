@@ -386,6 +386,7 @@ export class DropView {
   private disposed = false;
 
   constructor(readonly info: DropInfo, assets: ItemAssets, reflections: WorldReflections) {
+    this.body.userData.noLabels = true;
     this.x = info.x;
     this.z = info.z;
     this.item = info.item;

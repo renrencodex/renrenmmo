@@ -60,7 +60,9 @@ export class SkillEffects {
   private readonly freeBursts: Burst[] = [];
   private readonly freeParticles: Particle[] = [];
   private readonly batch: SkillParticles;
-  private enhanced = new Set<number>();
+  private readonly enhanced = new Set<number>();
+  private readonly candidates: number[] = [];
+  private readonly activeOwners = new Set<number>();
   private selfId = 0;
   private selectedId = 0;
   private attackerId = 0;
@@ -162,31 +164,50 @@ export class SkillEffects {
   update(now: number, camera: THREE.Camera, selfId: number, selectedId: number, attackerId: number, low: boolean): void {
     if (this.disposed) return;
     this.selfId = selfId; this.selectedId = selectedId; this.attackerId = attackerId; this.low = low;
-    const candidates: number[] = [];
+    const activeOwners = this.activeOwners;
+    activeOwners.clear();
+    for (const id of this.trails.keys()) activeOwners.add(id);
+    for (const burst of this.bursts) activeOwners.add(burst.owner);
+    for (const particle of this.particles) activeOwners.add(particle.owner);
+    const candidates = this.candidates;
+    candidates.length = 0;
     for (const [id, entry] of this.actors) {
       if (!entry.actor.alive || !entry.actor.root.parent) entry.effects.clear();
       for (const [skill, until] of entry.effects) if (until <= now) entry.effects.delete(skill);
-      if (this.trails.has(id) || entry.effects.size || this.bursts.some(b => b.owner === id) || this.particles.some(p => p.owner === id))
-        candidates.push(id);
+      if (activeOwners.has(id) || entry.effects.size) candidates.push(id);
     }
     candidates.sort((a, b) => this.compare(a, b));
-    this.enhanced = new Set(candidates.filter(id => id !== selfId &&
-      (this.priority(id) > 0 || this.distance(id) <= (low ? 24 : 36) ** 2)).slice(0, low ? 4 : 8));
-    this.enhanced.add(selfId);
-    this.bursts.sort((a, b) => this.compare(a.owner, b.owner) || b.at - a.at);
+    const enhanced = this.enhanced;
+    enhanced.clear();
+    const limit = low ? 4 : 8;
+    const range = (low ? 24 : 36) ** 2;
+    let chosen = 0;
+    for (const id of candidates) {
+      if (chosen >= limit) break;
+      if (id !== selfId && (this.priority(id) > 0 || this.distance(id) <= range)) { enhanced.add(id); chosen++; }
+    }
+    enhanced.add(selfId);
+    if (this.bursts.length > 1) this.bursts.sort((a, b) => this.compare(a.owner, b.owner) || b.at - a.at);
     while (this.bursts.length > (low ? 12 : MAX_BURSTS)) this.freeBursts.push(this.bursts.pop()!);
-    this.particles.sort((a, b) => this.compare(a.owner, b.owner) || b.at - a.at);
+    if (this.particles.length > 1) this.particles.sort((a, b) => this.compare(a.owner, b.owner) || b.at - a.at);
     while (this.particles.length > (low ? 96 : MAX_PARTICLES)) this.freeParticles.push(this.particles.pop()!);
 
     for (const [id, trail] of this.trails) {
       const entry = this.actors.get(id);
       if (!entry?.actor.alive || !entry.actor.root.parent || now >= trail.motion.until + 250) { this.trails.delete(id); continue; }
-      if (!this.enhanced.has(id) && !this.priority(id)) continue;
+      if (!enhanced.has(id) && !this.priority(id)) continue;
       if (now < trail.motion.until && now >= trail.next) {
         trail.points.push({ at: now, point: entry.actor.root.position.clone() });
         trail.next = now + (low ? 70 : 35);
       }
-      trail.points = trail.points.filter(p => now - p.at < 250).slice(-12);
+      const points = trail.points;
+      let kept = 0;
+      for (let i = 0; i < points.length; i++) {
+        const point = points[i]!;
+        if (now - point.at < 250) points[kept++] = point;
+      }
+      if (kept < points.length) points.length = kept;
+      if (points.length > 12) points.splice(0, points.length - 12);
     }
     this.batch.begin(camera);
     this.drawnParticles = 0;
@@ -226,7 +247,7 @@ export class SkillEffects {
         this.freeParticles.push(...this.particles.splice(i, 1));
       }
     }
-    this.particles.sort((a, b) => this.compare(a.owner, b.owner) || b.at - a.at);
+    if (this.particles.length > 1) this.particles.sort((a, b) => this.compare(a.owner, b.owner) || b.at - a.at);
     for (const particle of this.particles) {
       if (!this.enhanced.has(particle.owner) && !this.priority(particle.owner)) continue;
       const age = (now - particle.at) / 1000;

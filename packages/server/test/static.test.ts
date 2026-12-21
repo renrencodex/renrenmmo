@@ -95,6 +95,15 @@ describe('静态文件', () => {
     expect(await res.text()).toBe(SCRIPT);
   });
 
+  it('支持 brotli 的客户端优先收到更小的 br 内容', async () => {
+    const res = await fetch(`${base}/assets/index-abc123.js`, { headers: { 'accept-encoding': 'gzip, br' } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-encoding')).toBe('br');
+    expect(res.headers.get('vary')).toContain('accept-encoding');
+    expect(Number(res.headers.get('content-length'))).toBeLessThan(SCRIPT.length / 2);
+    expect(await res.text()).toBe(SCRIPT);
+  });
+
   it('子目录里的文件按扩展名返回类型；压缩后没有变小的文件不压缩', async () => {
     const res = await fetch(`${base}/models/robot.glb`, { headers: { 'accept-encoding': 'gzip' } });
     expect(res.status).toBe(200);

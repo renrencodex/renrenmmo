@@ -76,6 +76,11 @@ export class BowEffects {
     this.selectedId = selectedId;
   }
 
+  get hasActive(): boolean {
+    for (const arrow of this.arrows) if (arrow.hit && arrow.draw) return true;
+    return false;
+  }
+
   private priority({ from, to }: BowImpact): number {
     if (from === this.selfId) return 3;
     if (from === this.selectedId) return 2;
@@ -123,6 +128,9 @@ export class BowEffects {
   }
 
   update(batch: SkillParticles, low: boolean, now: number): void {
+    let any = false;
+    for (const a of this.arrows) if (a.hit && a.draw) { any = true; break; }
+    if (!any) return;
     let count = 0;
     // 每帧按当前锁定对象分配画面额度。未画出的箭也要按时锁定弹道和播放松弦声。
     for (let rank = 3; rank >= 0; --rank) for (const a of this.arrows) {

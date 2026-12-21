@@ -22,7 +22,10 @@ export class CombatFeedback {
   update(camera: PerspectiveCamera, now: number, width: number, height: number): void {
     this.camera = camera;
     const age = now - this.started;
-    if (!this.enabled || this.reduced.matches || age < 0 || age >= 140) { this.clear(); return; }
+    if (!this.enabled || this.reduced.matches || age < 0 || age >= 140) {
+      if (this.started !== -Infinity) this.clear();
+      return;
+    }
     const fade = (1 - age / 140) ** 2;
     camera.setViewOffset(width, height, Math.sin(age * .09) * 2 * fade, Math.sin(age * .13) * fade, width, height);
     this.flash.style.opacity = String(.04 * fade);

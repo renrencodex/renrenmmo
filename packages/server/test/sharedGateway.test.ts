@@ -40,7 +40,7 @@ it('原端口支持 HTTP 和 WebSocket，网关线程重启后仍能访问同一
   const body = Buffer.from('游戏入口');
   const handler = createHttpHandler({
     auth, stats: histograms => ({ histograms }),
-    staticFiles: new Map([['/', { body, gzip: gzipSync(body), type: 'text/html', etag: '"v1"', immutable: false }]]),
+    staticFiles: new Map([['/', { body, gzip: gzipSync(body), br: null, type: 'text/html', etag: '"v1"', immutable: false }]]),
   });
   const server = createServer(handler).listen(0, '127.0.0.1');
   await once(server, 'listening');

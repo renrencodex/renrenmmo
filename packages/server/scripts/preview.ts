@@ -7,12 +7,14 @@
  * 可以在地址后加参数换阵营、职业和等级：?faction=tidebound&class=mage&level=25
  */
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import { WebSocketServer } from 'ws';
 import {
-  CLASS_SERIES, ARMOR_SERIES, STARTING_ITEMS, isCharacterClass, CHAT_VERSION, decodeClientMsg, defaultAppearance, GAME_PROTOCOL_VERSION, generateMap, MAP_LAYOUT_VERSION,
+  CLASS_SERIES, ARMOR_SERIES, STARTING_ITEMS, isCharacterClass, CHAT_VERSION, decodeClientMsg, defaultAppearance, DEFAULT_MAP_SEED, GAME_PROTOCOL_VERSION, generateMap, MAP_LAYOUT_VERSION,
   MAX_LEVEL, MONSTER_COUNT, MONSTERS, readQuestState, TICK_MS, totalXpForLevel, villagePosition,
 } from '@mmo/shared';
 import type { CharacterClass, Faction } from '@mmo/shared';
@@ -21,7 +23,7 @@ import { createConnection } from '../src/connection';
 
 const DIST = fileURLToPath(new URL('../../client/dist', import.meta.url));
 const PORT = Number(process.env.PREVIEW_PORT ?? 8791);
-const SEED = Number(process.env.PREVIEW_SEED ?? 20261127);
+const SEED = Number(process.env.PREVIEW_SEED ?? DEFAULT_MAP_SEED);
 
 const map = generateMap(SEED);
 const world = World.withRandomDrops(map);
@@ -46,6 +48,39 @@ const MIME: Record<string, string> = {
   '.json': 'application/json; charset=utf-8', '.webp': 'image/webp', '.png': 'image/png', '.glb': 'model/gltf-binary',
   '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
 };
+const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.map', '.txt', '.svg', '.glb']);
+const CACHE_LIMIT = 128 * 1024 * 1024;
+const gzipAsync = promisify(gzip);
+interface CachedFile { size: number; mtimeMs: number; type: string; etag: string; raw: Buffer; gz: Buffer | null }
+const fileCache = new Map<string, CachedFile>();
+let cachedBytes = 0;
+
+/** 预览服务从磁盘读取构建产物，按 mtime/size 缓存原始内容与 gzip 结果，刷新页面时走 ETag 304。 */
+async function loadStatic(file: string): Promise<CachedFile> {
+  const info = await stat(file);
+  const hit = fileCache.get(file);
+  if (hit && hit.size === info.size && hit.mtimeMs === info.mtimeMs) {
+    fileCache.delete(file);
+    fileCache.set(file, hit);
+    return hit;
+  }
+  const raw = await readFile(file);
+  const ext = extname(file);
+  const gz = COMPRESSIBLE.has(ext) ? await gzipAsync(raw, { level: ext === '.glb' ? 6 : 9 }) : null;
+  const entry: CachedFile = {
+    size: info.size, mtimeMs: info.mtimeMs, type: MIME[ext] ?? 'application/octet-stream',
+    etag: `"${info.size.toString(16)}-${Math.floor(info.mtimeMs).toString(16)}"`, raw, gz,
+  };
+  if (hit) cachedBytes -= hit.raw.length + (hit.gz?.length ?? 0);
+  fileCache.set(file, entry);
+  cachedBytes += raw.length + (gz?.length ?? 0);
+  while (cachedBytes > CACHE_LIMIT && fileCache.size > 1) {
+    const [oldPath, old] = fileCache.entries().next().value!;
+    fileCache.delete(oldPath);
+    cachedBytes -= old.raw.length + (old.gz?.length ?? 0);
+  }
+  return entry;
+}
 
 /** 调试接口只操作最近一次仍然连着的玩家；带 id 参数时操作指定的那个。 */
 function player(id?: string | null): any {
@@ -195,9 +230,24 @@ const server = createServer(async (req, res) => {
   const file = normalize(join(DIST, path === '/' ? 'index.html' : path));
   if (!file.startsWith(DIST)) { res.writeHead(403); res.end(); return; }
   try {
-    const data = await readFile(file);
-    res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
-    res.end(data);
+    const entry = await loadStatic(file);
+    const headers: Record<string, string> = {
+      'content-type': entry.type,
+      'etag': entry.etag,
+      'cache-control': path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+    };
+    if (entry.gz) headers.vary = 'accept-encoding';
+    if (req.headers['if-none-match'] === entry.etag) {
+      res.writeHead(304, headers);
+      res.end();
+      return;
+    }
+    const useGzip = entry.gz !== null && /\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''));
+    const body = useGzip ? entry.gz! : entry.raw;
+    if (useGzip) headers['content-encoding'] = 'gzip';
+    headers['content-length'] = String(body.length);
+    res.writeHead(200, headers);
+    res.end(req.method === 'HEAD' ? undefined : body);
   } catch {
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
     res.end(path === '/' || path === '/index.html'

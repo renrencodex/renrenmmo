@@ -137,11 +137,11 @@ export const soilFinish = `
   groundRoughness -= .10*tracks + .083*silt;
 `;
 
-export const meadowColors = [0x819844,0x93a64e,0xb3ae5d,0x9eb054] as const;
-export const fernColors = [0x587335,0x456634,0x728a40,0x839244] as const;
-export const reedColors = [0x738849,0x678450,0xa3a76a,0x95a251] as const;
-export const heathColors = [0x9d7640,0xbaa35c,0xb99555,0xaa8a51] as const;
-export const bloomColors = [0xffce54,0xfff8d6,0xc4a2ee,0xe78e94] as const;
+const meadowColors = [0x819844,0x93a64e,0xb3ae5d,0x9eb054] as const;
+const fernColors = [0x587335,0x456634,0x728a40,0x839244] as const;
+const reedColors = [0x738849,0x678450,0xa3a76a,0x95a251] as const;
+const heathColors = [0x9d7640,0xbaa35c,0xb99555,0xaa8a51] as const;
+const bloomColors = [0xffce54,0xfff8d6,0xc4a2ee,0xe78e94] as const;
 
 // 同一簇用相近颜色。两层频率随风掠过，根部在地表保持不动。
 // 变形在实例的世界坐标中完成，随机旋转的树干不会各自朝不同方向摆动。

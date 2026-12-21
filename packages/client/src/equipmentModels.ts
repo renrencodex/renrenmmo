@@ -1,9 +1,8 @@
 import { ARMOR_SERIES, EQUIPMENT_SETS, MILITARY_STYLES, ITEMS } from '@mmo/shared';
 import type { ArmorSlot, AvatarModel, DragonLegendary, EquipSlot, ItemId } from '@mmo/shared';
-import { militaryTint } from './militaryFabric';
+import { militaryTint } from './militaryTint';
 import catalog from './outfitCatalog.json';
 
-export type OutfitStyle = 'peasant' | 'ranger' | 'wizard' | 'knight' | 'mail';
 // 名字兼容旧模型与 NPC；玩家将这些分区显示为原素材皮肤，而不是纯色衣服。
 export const BASE_BODY_LAYERS = ['Shirt', 'UpperSleeves', 'LowerSleeves', 'Hands', 'Pants', 'Boots'] as const;
 export type BodyLayer = typeof BASE_BODY_LAYERS[number];
@@ -12,13 +11,13 @@ export const COVERED_LAYERS: Partial<Record<EquipSlot, readonly BodyLayer[]>> = 
   chest: ['Shirt'], hands: ['UpperSleeves', 'LowerSleeves', 'Hands'], legs: ['Pants'], feet: ['Boots'],
 };
 
-export interface ItemModelRef {
+interface ItemModelRef {
   readonly file: string;
   /** 必须整组加载的服装节点；掉落、图标与穿戴使用同一套组合。 */
   readonly parts?: readonly string[];
 }
 
-export interface WornModelRef extends ItemModelRef {
+interface WornModelRef extends ItemModelRef {
   readonly parts: readonly string[];
   readonly covers: readonly BodyLayer[];
 }

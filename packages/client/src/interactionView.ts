@@ -14,6 +14,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { WorldLabel } from './worldLabels';
 import { HarvestFx } from './harvestFx';
 import { assembleVein, exposedSeam, seamPoint, silverOre, veinBed, veinGem, veinStyle } from './isleOre';
+import { freezeTransforms } from './staticObject';
 import { bagTotals, CLIENT_WORK_STANCE_RANGE, MINES, riverBank, MINING_MS, CLIENT_INTERACTION_RANGE, INTERACTION_RANGE, CHESTS, ENHANCE_ERRORS, ITEMS, RUNE_ERRORS, canEquipClass, enhanceCost, prepareEnhance } from '@mmo/shared';
 import type {
   CampAction, Pickaxe, SmithAction,
@@ -202,6 +203,8 @@ export class InteractionView {
     for (const [i, object] of (map.sites?.objects ?? []).entries()) {
       const root = new THREE.Group();
       root.position.set(object.x, 0, object.z);
+      root.updateMatrix();
+      root.matrixAutoUpdate = false;
       scene.add(root);
       const label = document.createElement('span');
       label.className = 'landmark-sign';
@@ -249,6 +252,7 @@ export class InteractionView {
       if (!t.ore) {
         const style = veinStyle[kind];
         t.ore = new THREE.Group();
+        t.ore.userData.noLabels = true;
         t.ore.scale.setScalar(style.scale);
         const bed = veinBed(t.object);
         t.ore.position.set(bed.x - t.object.x, bed.height * style.height, bed.z - t.object.z);
@@ -260,8 +264,10 @@ export class InteractionView {
       }
       const part = refined ? assembleVein(scene, kind === 'core') : crystal ? veinGem(scene) : scene.clone();
       t.ore.add(part);
+      freezeTransforms(t.ore);
       if (!crystal) {
         t.seam = exposedSeam(scene,t.object);
+        t.seam.root.userData.noLabels = true;
         t.seam.update(performance.now(), this.states.get(t.object.id)?.phase === 'cooldown');
         this.resources.push(t.seam.root);
         t.root.add(t.seam.root);
@@ -299,6 +305,7 @@ export class InteractionView {
       if (o.kind==='hearth') {
         if (t.block) continue;
         t.block=splittingBlock(o,log,bundle);
+        t.block.root.userData.noLabels = true;
         t.root.add(t.block.root);
         this.trackScenery(t.block.root);
       } else if (!t.tree) {
@@ -312,6 +319,7 @@ export class InteractionView {
           crown.add(mesh);
         }
         t.tree=timberTree(o,crown,log);
+        t.tree.root.userData.noLabels = true;
         t.root.add(t.tree.root);
         this.trackScenery(t.tree.root,true);
         t.tree.update(performance.now(),this.states.get(o.id)?.phase==='cooldown');
@@ -401,12 +409,13 @@ export class InteractionView {
               Infinity,
               0.95,
             );
+            model.userData.noLabels = true;
             t.root.add(model);
             if (t.object.kind === 'chest') {
               t.mixer = new THREE.AnimationMixer(model);
               t.clips = gltf.animations.filter((a) => a.name.startsWith(t.object.model + ':'));
               this.animate(t, true);
-            }
+            } else freezeTransforms(model);
           }
         const add = (
           name: string,
@@ -909,13 +918,16 @@ export class InteractionView {
     this.reduced = reduced;
     this.fragments.update(frame,reduced);
     this.effects.update(x,z,dt,reduced,this.burning,lamps);
-    if (performance.now() >= this.noticeUntil) this.notice.hidden = true;
+    if (performance.now() >= this.noticeUntil && !this.notice.hidden) this.notice.hidden = true;
     for (const t of this.targets) {
       const distance = Math.hypot(t.object.x - x, t.object.z - z);
       const near = distance < 48;
       // 远处同样可见箱盖。仅名称和点选限距，开合完成后无需再推进混合器。
       t.marker.visible = near;
-      if (t.object.mine || t.tree || t.block) t.marker.element.style.visibility = this.selected?.id === t.object.id ? 'hidden' : '';
+      if (t.object.mine || t.tree || t.block) {
+        const visibility = this.selected?.id === t.object.id ? 'hidden' : '';
+        if (t.marker.element.style.visibility !== visibility) t.marker.element.style.visibility = visibility;
+      }
       if (t.action?.isRunning()) t.mixer?.update(dt);
       const s = this.states.get(t.object.id);
       if (t.object.mine && s?.phase === 'cooldown' && s.until <= now) s.phase = 'ready';
@@ -972,24 +984,27 @@ export class InteractionView {
       this.hud.clearForgeReturn();
       this.returningFromBag = false;
     }
-    this.prompt.hidden = this.forgePanel.open || (this.returningFromBag && this.hud.panelOpen);
+    const promptHidden = this.forgePanel.open || (this.returningFromBag && this.hud.panelOpen);
+    if (this.prompt.hidden !== promptHidden) this.prompt.hidden = promptHidden;
     const chest = this.states.get(o.id),
       working = this.state?.objectId === o.id;
     const stage = this.approachStage(o, near, moving);
-    this.action.hidden=false;
-    this.split.hidden=this.ignite.hidden=true;
+    if (this.action.hidden !== false) this.action.hidden = false;
+    if (this.split.hidden !== true) this.split.hidden = true;
+    if (this.ignite.hidden !== true) this.ignite.hidden = true;
     if (o.kind==='timber' || o.kind==='hearth') {
       this.forestPrompt(o, chest, working, stage, moving, now);
       return;
     }
-    this.action.disabled =
-      stage !== null ||
+    const disabled = stage !== null ||
       (o.kind === 'forge' ? faction !== o.faction :
         this.pending || !!this.state || (!!o.mine && (moving || (!!chest && chest.phase !== 'ready') || (MINES[o.mine].steel && this.pickaxe !== 'steel'))) || (o.kind === 'chest' && (!chest || chest.phase !== 'ready')));
-    this.action.textContent =
-      o.mine ? '采矿（4 秒）' : o.kind === 'forge' ? '铁匠工坊' : o.kind === 'campfire' ? '休息' : '开启（3 秒）';
-    this.progress.hidden = !working || (this.state?.phase !== 'opening' && this.state?.phase !== 'mining');
-    if (!this.progress.hidden) this.progress.value = 1 - Math.max(0, this.state!.until - now) / (o.mine ? MINING_MS : 3000);
+    if (this.action.disabled !== disabled) this.action.disabled = disabled;
+    const actionText = o.mine ? '采矿（4 秒）' : o.kind === 'forge' ? '铁匠工坊' : o.kind === 'campfire' ? '休息' : '开启（3 秒）';
+    if (this.action.textContent !== actionText) this.action.textContent = actionText;
+    const progressHidden = !working || (this.state?.phase !== 'opening' && this.state?.phase !== 'mining');
+    if (this.progress.hidden !== progressHidden) this.progress.hidden = progressHidden;
+    if (!progressHidden) this.progress.value = 1 - Math.max(0, this.state!.until - now) / (o.mine ? MINING_MS : 3000);
     if (performance.now() < this.lastUi) return;
     this.hint.textContent = stage
       ? this.approachHint(stage, distance)
@@ -1034,24 +1049,30 @@ export class InteractionView {
     let text:string;
     if (o.kind==='hearth') {
       const {wood_log=0,firewood=0}=bagTotals(this.bag);
-      this.action.hidden=!active;
-      this.action.disabled=busy || !active;
-      this.action.textContent='休息';
-      this.split.hidden=false;
-      this.split.disabled=busy || !wood_log;
-      this.ignite.hidden=active;
-      this.ignite.disabled=busy || !firewood || node?.phase!=='ready';
+      const actionHidden = !active;
+      if (this.action.hidden !== actionHidden) this.action.hidden = actionHidden;
+      const actionDisabled = busy || !active;
+      if (this.action.disabled !== actionDisabled) this.action.disabled = actionDisabled;
+      if (this.action.textContent !== '休息') this.action.textContent = '休息';
+      if (this.split.hidden !== false) this.split.hidden = false;
+      const splitDisabled = busy || !wood_log;
+      if (this.split.disabled !== splitDisabled) this.split.disabled = splitDisabled;
+      if (this.ignite.hidden !== active) this.ignite.hidden = active;
+      const igniteDisabled = busy || !firewood || node?.phase!=='ready';
+      if (this.ignite.disabled !== igniteDisabled) this.ignite.disabled = igniteDisabled;
       text = active ? '剩余 '+mineTime(node.until-now)+' · 双方可休息，每秒回复 2% 生命及装备加成。'
         : '原木 ×1 可劈成木柴 ×2，点火持续 10 分钟。';
       text += ' 持有原木 '+wood_log+'，木柴 '+firewood+'。';
     } else {
-      this.action.disabled=busy || node?.phase!=='ready';
-      this.action.textContent='伐木（4 秒）';
+      const disabled = busy || node?.phase!=='ready';
+      if (this.action.disabled !== disabled) this.action.disabled = disabled;
+      if (this.action.textContent !== '伐木（4 秒）') this.action.textContent = '伐木（4 秒）';
       text = active ? '树桩 · '+mineTime(node.until-now)+' 后长成' : node?.phase==='ready'
         ? '自带青铜伐木斧，获得原木 ×1。双方共享，10 分钟后长成。' : '已有玩家在伐木';
     }
-    this.progress.hidden=!working || (this.state?.phase!=='chopping' && this.state?.phase!=='splitting');
-    if (!this.progress.hidden) this.progress.value=1-Math.max(0,this.state!.until-now)/MINING_MS;
+    const progressHidden = !working || (this.state?.phase!=='chopping' && this.state?.phase!=='splitting');
+    if (this.progress.hidden !== progressHidden) this.progress.hidden = progressHidden;
+    if (!progressHidden) this.progress.value=1-Math.max(0,this.state!.until-now)/MINING_MS;
     if (performance.now()<this.lastUi) return;
     if (stage) text=this.approachHint(stage);
     if (working) {

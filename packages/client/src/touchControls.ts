@@ -27,7 +27,7 @@ export class TouchControls {
     const button = control(id, id === 'dodge' ? '翻滚' : '跳跃', actionIcons[id]);
     const seconds = uiText('hud-skill-seconds', '');
     button.append(seconds);
-    return { id, button, seconds };
+    return { id, button, seconds, cooling: false, cooldown: '' };
   });
   private readonly pressed = new Map<number, HTMLButtonElement>();
   private attackPointer: number | null = null;
@@ -128,15 +128,20 @@ export class TouchControls {
 
   update(state: ActionAvailability, now: number): void {
     if (!this.media.matches) return;
-    for (const { button, id, seconds } of this.skills) {
+    for (const entry of this.skills) {
+      const { button, id, seconds } = entry;
       const reason = unavailableSkill(id, state.classId ?? 'adventurer', state, now);
       const left = Math.max(0, (state.cooldowns[id] ?? 0) - now);
       const text = left ? String(Math.ceil(left / 1000)) : '';
       if (seconds.textContent !== text) seconds.textContent = text;
       if (button.disabled !== !!reason) button.disabled = !!reason;
       if (button.title !== reason) button.title = reason;
-      button.classList.toggle('cooling', left > 0);
-      if (left) button.style.setProperty('--cooldown', Math.min(100, left / SKILLS[id].cooldownMs * 100) + '%');
+      const cooling = left > 0;
+      if (entry.cooling !== cooling) { entry.cooling = cooling; button.classList.toggle('cooling', cooling); }
+      if (left) {
+        const cooldown = Math.min(100, left / SKILLS[id].cooldownMs * 100) + '%';
+        if (entry.cooldown !== cooldown) { entry.cooldown = cooldown; button.style.setProperty('--cooldown', cooldown); }
+      }
     }
   }
 

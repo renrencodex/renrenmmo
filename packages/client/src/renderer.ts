@@ -26,11 +26,24 @@ export function renderWorld(renderer: Pick<WebGLRenderer, 'render'>, labels: Pic
 export class WebGLContextError extends Error {
   constructor() {
     super('浏览器暂时无法创建 WebGL 2 画布。请关闭其他游戏标签页后重试，或用系统浏览器打开。');
+    this.name = 'WebGLContextError';
   }
 }
 
+function coarsePointer(): boolean {
+  return typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+}
+
+/** 触屏或高像素比屏幕：像素已经足够密，关闭多重采样可省下大量填充带宽。 */
+function singleSample(): boolean {
+  return coarsePointer() || (typeof devicePixelRatio === 'number' && devicePixelRatio > 1.1);
+}
+
 export function getGameContext(canvas: HTMLCanvasElement, alpha: boolean): WebGL2RenderingContext {
-  const preferred: WebGLContextAttributes = { alpha, antialias: true, powerPreference: alpha ? 'default' : 'high-performance' };
+  // 不使用 desynchronized：内嵌 WebView/混合显卡下低延迟交换链可能停留在旧帧，导致地面等大面积内容不刷新。
+  const preferred: WebGLContextAttributes = {
+    alpha, antialias: !singleSample(), powerPreference: alpha ? 'default' : 'high-performance',
+  };
   // 有些手机只接受默认 GPU 和不带多重采样的画布。直接取上下文，避免 Three.js 探测成功后仍抛错。
   for (const attributes of [preferred, { alpha, antialias: false, powerPreference: 'default' } as const]) {
     try {

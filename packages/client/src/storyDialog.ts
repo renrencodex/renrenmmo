@@ -4,7 +4,7 @@ import type { Hud } from './hud';
 import { factionCrest, uiIcon } from './ui';
 import { GameSelect } from './gameSelect';
 
-export type StoryDialogMode = 'mentor' | 'clue' | 'review' | 'debrief';
+type StoryDialogMode = 'mentor' | 'clue' | 'review' | 'debrief';
 
 /** 当前章只展示已发现线索，后续章节的真相只在完成后的回顾中出现。 */
 export function storyReview(state: QuestSnapshot, faction: Faction, chapter: number): readonly string[] {

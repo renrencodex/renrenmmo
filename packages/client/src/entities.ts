@@ -24,7 +24,7 @@ import type { ItemAssets, ItemModel } from './drops';
 import { BASE_BODY_LAYERS, npcOutfitRef, wornModelRef } from './equipmentModels';
 import type { BodyLayer } from './equipmentModels';
 import { bestSetGlow, SetGlow } from './setVisuals';
-import { tintOutfitMaterial } from './outfitMaterials';
+import { outfitTintKey, tintOutfitMaterial } from './outfitMaterials';
 import { loadModelSource } from './modelSources';
 import { ModelSubscriptions } from './modelSubscriptions';
 import { bindPlayerBody } from './bodyBatch';
@@ -32,7 +32,9 @@ import { optimizeCharacterShader } from './characterShader';
 import { CrowdAnimation, distantPlayer } from './crowd';
 import { PlayerLod } from './playerLod';
 import { setSimpleShadow, type CrowdShadows } from './crowdShadows';
-import { disposeSkeletons, equipmentBindings, equipmentSkin } from './skinnedEquipment';
+import { canonicalizeSkins, disposeSkeletons, disposeUnusedSkeletons, equipmentBindings, mergeSkinnedGeometry, plainGeometry, shareSkeletons, skeletonsIn } from './skinnedEquipment';
+import type { SkinCanonical } from './skinnedEquipment';
+import outfitCatalog from './outfitCatalog.json';
 import { factionCrest } from './ui';
 import { WeaponTrail } from './meleeEffects';
 import { handScale, motionStyle, quiverTransform, STAFF_BOLT_MS, WeaponMotions } from './weaponMotions';
@@ -52,7 +54,7 @@ import { createShieldMount, ShieldGripPose } from './shieldGrip';
 import type { WorldReflections } from './daylight';
 
 /** 一个人物模型：骨骼、网格和它自带的动作。同一个模型的所有角色共用几何体和动作数据。 */
-export interface CharacterModel {
+interface CharacterModel {
   scene: THREE.Object3D;
   animations: THREE.AnimationClip[];
   /** 站立时的身高。 */
@@ -74,7 +76,7 @@ interface WornSource {
 interface WornLayer { parts: THREE.Object3D[]; covers: readonly BodyLayer[] }
 
 /** 创建一个角色的显示对象需要的信息。 */
-export interface EntityViewInfo {
+interface EntityViewInfo {
   classId?: import('@mmo/shared').CharacterClass;
   id: number;
   /** npc 是不会动、不能打的角色（商人、导师）。它不是服务器下发的实体，只在客户端有。 */
@@ -95,8 +97,14 @@ const LABEL_GAP = 0.45;
 const inverseFacing = new THREE.Quaternion();
 const projectedSpeaker = new THREE.Vector3();
 const FADE_SECONDS = 0.15;
+/** 起步、停步、翻滚和落地接续用的快速过渡。 */
+const QUICK_FADE_SECONDS = 0.08;
+/** 跑动中换向的过渡时长。 */
+const RUN_SWAP_FADE_SECONDS = 0.12;
 const TURN_SHARPNESS = 14;
-const RUN_TURN_SHARPNESS = 21;
+const RUN_TURN_SHARPNESS = 28;
+/** 大角度转身的最高角速度（弧度/秒），避免 180° 掉头时身体瞬间弹过去。 */
+const MAX_RUN_TURN_RATE = 15;
 /** 锁敌时在每个 90° 扇区两侧各留 6° 的换向余量。 */
 const RUN_DIRECTION_COS = Math.cos((45 + 6) * Math.PI / 180);
 const RUN_BEARING = { forward: 0, backward: Math.PI, left: Math.PI / 2, right: -Math.PI / 2 };
@@ -249,6 +257,8 @@ export class CharacterAssets {
   private readonly loader = new GLTFLoader();
   private readonly pending = new Map<string, Promise<CharacterModel | null>>();
   private readonly ready = new Map<string, CharacterModel>();
+  /** 同一性别的服装包换算到同一套绑定空间，穿戴不同套装的部件也能共用骨架。 */
+  private readonly skinReferences = new Map<string, SkinCanonical>();
   private readonly watchedFiles = new ModelSubscriptions<string, CharacterModel>(file => this.loadFile(file));
 
   loadWeaponMotions(appearance: Appearance, style: MotionStyle): Promise<CharacterModel | null> {
@@ -363,6 +373,12 @@ export class CharacterAssets {
     const existing = this.pending.get(file);
     if (existing) return existing;
     const loading = loadModel(this.loader, file).then((model) => {
+      if (file.startsWith(`${outfitCatalog.directory}/`)) {
+        const gender = file.includes('female_') ? 'female' : 'male';
+        const reference = this.skinReferences.get(gender);
+        const canonical = canonicalizeSkins(model.scene, reference);
+        if (canonical && !reference) this.skinReferences.set(gender, canonical);
+      }
       this.ready.set(file, model);
       return model;
     }).catch((err: unknown) => {
@@ -391,6 +407,8 @@ export class EntityView {
   portrait: AvatarModel;
   /** 角色的身高，点选和飘字用它确定位置。 */
   height = FALLBACK_HEIGHT;
+  private shownHp = NaN;
+  private shownMaxHp = NaN;
   get headY(): number { return this.root.position.y + this.height; }
   private readonly label: WorldLabel;
   private readonly labelName: Text;
@@ -541,6 +559,11 @@ export class EntityView {
   private bindPose: THREE.Object3D | null = null;
   private readonly worn = new Map<EquipSlot, WornLayer>();
   private npcOutfit: WornLayer | null = null;
+  private readonly skinnedSources = new Map<EquipSlot, { item: ItemId; source: WornSource }>();
+  private npcOutfitSource: WornSource | null = null;
+  private wornRender: THREE.Group | null = null;
+  private readonly wornMaterials = new Map<string, THREE.MeshStandardMaterial>();
+  private readonly wornSkeletons: { skeleton: THREE.Skeleton; bones: readonly THREE.Bone[]; inverses: readonly THREE.Matrix4[] }[] = [];
   private readonly equipmentRequests: Partial<Record<EquipSlot, number>> = {};
   private readonly stopEquipmentLoads: Partial<Record<EquipSlot, (() => void) | undefined>> = {};
   private readonly pendingEquipment = new Map<EquipSlot, () => void>();
@@ -582,6 +605,11 @@ export class EntityView {
   private stopModelLoad?: () => void;
   private readonly animationSeed: number;
   private yaw = 0;
+  private labelUpX = NaN;
+  private labelUpY = NaN;
+  private labelUpZ = NaN;
+  private labelYaw = NaN;
+  private labelHeight = NaN;
   private targetYaw = 0;
 
   constructor(
@@ -759,6 +787,11 @@ export class EntityView {
     }
   }
 
+  /** 远端角色没有待挂载内容时，逐帧扫描可以直接跳过方法调用。 */
+  get hasPendingInstall(): boolean {
+    return this.pendingOutfit !== null || this.pendingEquipment.size > 0;
+  }
+
   /** 身体就绪即可显示；同一身体只替换已下载的新发型，沿用骨架、装备和动作。 */
   installPendingOutfit(): boolean {
     if (!this.pendingOutfit) return false;
@@ -780,6 +813,7 @@ export class EntityView {
       return;
     }
     const model = cloneSkinned(source.scene);
+    shareSkeletons(model);
     const look = creatureLook(this.monsterKind!, this.level);
     model.scale.multiplyScalar(look.scale);
     this.height = source.height * look.scale;
@@ -808,6 +842,7 @@ export class EntityView {
         };
       }
     });
+    model.userData.noLabels = true;
     this.root.add(model);
     this.model = model;
     const mixer = new THREE.AnimationMixer(model);
@@ -843,7 +878,8 @@ export class EntityView {
     object.traverse((child) => {
       const mesh = child as THREE.Mesh;
       if (!mesh.isMesh || Array.isArray(mesh.material)) return;
-      mesh.castShadow = true;
+      // 眼球在头部内部、眉毛小于阴影贴图的一个像素，进入阴影通道也不会产生可见投影，直接跳过。
+      mesh.castShadow = mesh.name !== 'Eyes' && mesh.name !== 'Eyebrows';
       mesh.receiveShadow = true;
       let copy = copies.get(mesh.material);
       if (!copy) {
@@ -898,6 +934,7 @@ export class EntityView {
     this.height = (source?.height ?? FALLBACK_HEIGHT) * look.size;
     if (outfit && source) {
       const model = cloneSkinned(source.scene);
+      shareSkeletons(model);
       model.scale.setScalar(look.size);
       // 同一身体的各分区共用原 UV 和完整皮肤贴图，内衣图案也来自这张素材。
       // 只改玩家实例的材质，NPC 和缓存中的源模型继续保留原配色。
@@ -911,6 +948,7 @@ export class EntityView {
       });
       this.applyBodyMaterials(model, skinMap);
       if (this.player) this.bodyBatch = bindPlayerBody(model, this.remotePlayer);
+      model.userData.noLabels = true;
       this.root.add(model);
       this.model = model;
       this.shadowDirty = true;
@@ -1071,6 +1109,7 @@ export class EntityView {
       const nose = new THREE.Mesh(noseGeometry, material);
       nose.position.set(0, FALLBACK_HEIGHT * 0.75, 0.45);
       this.fallback = new THREE.Group();
+      this.fallback.userData.noLabels = true;
       this.fallback.add(body, nose);
       this.fallback.scale.setScalar(look.size);
       this.root.add(this.fallback);
@@ -1139,8 +1178,13 @@ export class EntityView {
     this.root.position.z = z;
     const diff = Math.atan2(Math.sin(this.targetYaw - this.yaw), Math.cos(this.targetYaw - this.yaw));
     // 急转头时仍保持跑动，由身体朝向平滑跟上；小幅转弯用素材里的侧倾动作。
-    const turn: -1 | 0 | 1 = this.player && moving && combatFacing === undefined && Math.abs(diff) >= 0.16 && Math.abs(diff) <= 1.6
-      ? diff > 0 ? 1 : -1 : 0;
+    // 侧倾进入/退出留出滞回，避免在阈值附近反复切换动作导致一帧一换的抖动。
+    let turn: -1 | 0 | 1 = 0;
+    if (this.player && moving && combatFacing === undefined && Math.abs(diff) <= 1.6) {
+      const sign: -1 | 1 = diff > 0 ? 1 : -1;
+      if (Math.abs(diff) >= 0.22) turn = sign;
+      else if (this.runningTurn === sign && Math.abs(diff) >= 0.1) turn = sign;
+    }
     if (moving === this.moving && turn === this.runningTurn && direction === this.runDirection) return;
     this.runningTurn = turn;
     this.runDirection = direction;
@@ -1163,6 +1207,10 @@ export class EntityView {
   }
 
   setHp(hp: number): void {
+    // 快照每份都会带血量，值没变时不重复写血条宽度。
+    if (hp === this.shownHp && this.maxHp === this.shownMaxHp) return;
+    this.shownHp = hp;
+    this.shownMaxHp = this.maxHp;
     const ratio = this.maxHp > 0 ? Math.min(1, Math.max(0, hp / this.maxHp)) : 0;
     this.hpFill.style.width = `${Math.round(ratio * 100)}%`;
   }
@@ -1408,9 +1456,10 @@ export class EntityView {
   }
 
   private attachSkinnedEquipment(slot: EquipSlot, item: ItemId, source: WornSource): void {
-    const layer = this.createSkinnedLayer(source, item);
-    if (!layer) return;
-    this.worn.set(slot, layer);
+    if (!this.model || !equipmentBindings(this.model, source.model.scene, source.parts)) return;
+    this.skinnedSources.set(slot, { item, source });
+    this.worn.set(slot, { parts: [], covers: source.covers });
+    this.rebuildWorn();
     this.refreshBaseLayers();
     this.refreshSetGlow();
   }
@@ -1420,7 +1469,10 @@ export class EntityView {
     const install = (source: WornSource | null) => {
       if (!source || this.disposed || !this.model || this.npcOutfit || revision !== this.loadRevision) return;
       // 整套衣物都能绑定后才遮盖身体，不能因裤装或袖子缺失而留下空洞。
-      this.npcOutfit = this.createSkinnedLayer(source);
+      if (!equipmentBindings(this.model, source.model.scene, source.parts)) return;
+      this.npcOutfitSource = source;
+      this.npcOutfit = { parts: [], covers: source.covers };
+      this.rebuildWorn();
       this.refreshBaseLayers();
     };
     const cached = this.assets.cachedNpcOutfit(this.appearance.model);
@@ -1428,63 +1480,179 @@ export class EntityView {
     else void this.assets.loadNpcOutfit(this.appearance.model).then(install);
   }
 
-  private createSkinnedLayer(source: WornSource, item?: ItemId): WornLayer | null {
+  /**
+   * 把所有已穿戴的蒙皮服装分区按「骨架 + 材质」合并成一个渲染组：
+   * 同一角色的整套防具、不同槽位里染色相同的部件都会并成一个网格，主画面和阴影通道都只画一次。
+   * 每个装备槽位仍保留独立分组，便于换装、卸装和调试时按物品名定位。
+   */
+  private rebuildWorn(): void {
     const target = this.model;
-    if (!target) return null;
-    const bindings = equipmentBindings(target, source.model.scene, source.parts);
-    if (!bindings) return null;
-    // loadModel 已更新静态服装源的世界矩阵。绑定时显式提供原绑定矩阵，无需重算整个人物。
-    const group = new THREE.Group();
-    group.name = item ? `item_${item}` : 'npc_outfit';
-    for (const binding of bindings) {
-      const { original } = binding;
-      const sourceMaterials = Array.isArray(original.material) ? original.material : [original.material];
-      const materials = sourceMaterials.map(entry => {
-        const material = (entry as THREE.MeshStandardMaterial).clone();
-        tintOutfitMaterial(material, item, this.look.colors.Skin ?? 0xffffff);
-        this.reflections?.surfaces.outfit(material, original.geometry);
+    if (!target) return;
+    this.disposeWornRender();
+    target.updateMatrixWorld(true);
+    const root = new THREE.Group();
+    root.name = 'worn_outfit';
+    target.add(root);
+    this.wornRender = root;
+    const used = new Set<THREE.MeshStandardMaterial>();
+    const materialFor = (entry: THREE.Material, item: ItemId | undefined, geometry: THREE.BufferGeometry) => {
+      const source = entry as THREE.MeshStandardMaterial;
+      const skinTint = this.look.colors.Skin ?? 0xffffff;
+      const key = `${source.uuid}|${outfitTintKey(source, item, skinTint)}`;
+      let material = this.wornMaterials.get(key);
+      if (!material) {
+        material = source.clone();
+        tintOutfitMaterial(material, item, skinTint);
         this.reflections?.light(material);
         optimizeCharacterShader(material);
         material.userData.entityOutfit = true;
         material.userData.entityEquipment = !!item;
         this.ownedMaterials.push({ material, color: material.color.clone(), emissive: material.emissive.clone() });
-        return material;
-      });
+        this.wornMaterials.set(key, material);
+      }
+      // 表面细节绑定对同一材质重复调用是幂等的。
+      this.reflections?.surfaces.outfit(material, geometry);
+      used.add(material);
+      return material;
+    };
+    const usedSkeletons = new Set<THREE.Skeleton>();
+    const skeletonFor = (bones: THREE.Bone[], inverses: THREE.Matrix4[]) => {
+      for (const entry of this.wornSkeletons) {
+        if (entry.bones.length !== bones.length || entry.inverses.length !== inverses.length) continue;
+        let same = true;
+        for (let i = 0; i < bones.length; i++) if (entry.bones[i] !== bones[i]) { same = false; break; }
+        if (!same) continue;
+        for (let i = 0; i < inverses.length && same; i++) {
+          const a = entry.inverses[i]!.elements, b = inverses[i]!.elements;
+          for (let k = 0; k < 16; k++) if (Math.abs(a[k]! - b[k]!) > 1e-4) { same = false; break; }
+        }
+        if (same) { usedSkeletons.add(entry.skeleton); return entry.skeleton; }
+      }
       // 服装与人物的骨骼名字和顺序一致。沿用服装的逆绑定矩阵、换成当前人物的骨头，
       // 常规服装会自然适配健壮和少年体型，同时完整复用人物动作。
-      const { geometry, skeleton } = equipmentSkin(binding);
-      const mesh = new THREE.SkinnedMesh(geometry, Array.isArray(original.material) ? materials : materials[0]!);
-      mesh.name = original.name;
-      original.matrixWorld.decompose(mesh.position, mesh.quaternion, mesh.scale);
-      mesh.updateMatrix();
-      mesh.matrixAutoUpdate = false;
-      mesh.bindMode = original.bindMode;
-      mesh.bind(skeleton, original.bindMatrix.clone());
+      // 同一角色身上骨骼顺序和逆绑定矩阵一致的网格共用一个骨架，每帧只更新一次骨骼贴图。
+      const skeleton = new THREE.Skeleton(bones, inverses.map(matrix => matrix.clone()));
+      this.wornSkeletons.push({ skeleton, bones: [...bones], inverses });
+      usedSkeletons.add(skeleton);
+      return skeleton;
+    };
+    const identity = new THREE.Matrix4();
+    // 同一骨架、同一材质、同一绑定空间的分区合并成一个蒙皮网格（整套防具、护臂与手套、整套便服）。
+    const mergeGroups = new Map<string, { skeleton: THREE.Skeleton; material: THREE.MeshStandardMaterial; group: THREE.Group; originals: THREE.SkinnedMesh[]; geometries: THREE.BufferGeometry[] }>();
+    const descriptors: { item?: ItemId; source: WornSource }[] = [];
+    for (const slot of EQUIP_SLOTS) {
+      const worn = this.skinnedSources.get(slot);
+      if (worn) descriptors.push(worn);
+    }
+    if (this.npcOutfitSource) descriptors.push({ source: this.npcOutfitSource });
+    for (const { item, source } of descriptors) {
+      const bindings = equipmentBindings(target, source.model.scene, source.parts);
+      if (!bindings) continue;
+      source.model.scene.updateMatrixWorld(true);
+      const group = new THREE.Group();
+      group.name = item ? `item_${item}` : 'npc_outfit';
+      root.add(group);
+      for (const { original, bones } of bindings) {
+        const sourceMaterials = Array.isArray(original.material) ? original.material : [original.material];
+        const materials = sourceMaterials.map(entry => materialFor(entry, item, original.geometry));
+        const skeleton = skeletonFor(bones, original.skeleton.boneInverses);
+        if (Array.isArray(original.material) || original.bindMode !== 'attached' ||
+          !original.matrixWorld.equals(identity) || !original.bindMatrix.equals(identity)) {
+          this.addWornMesh(group, original, original.geometry, Array.isArray(original.material) ? materials : materials[0]!, skeleton);
+          continue;
+        }
+        const plain = plainGeometry(original.geometry);
+        if (!plain) {
+          this.addWornMesh(group, original, original.geometry, materials[0]!, skeleton);
+          continue;
+        }
+        const key = `${skeleton.uuid}|${materials[0]!.uuid}`;
+        const existing = mergeGroups.get(key);
+        if (existing) { existing.originals.push(original); existing.geometries.push(plain); }
+        else mergeGroups.set(key, { skeleton, material: materials[0]!, group, originals: [original], geometries: [plain] });
+      }
+    }
+    for (const { skeleton, material, group, originals, geometries } of mergeGroups.values()) {
+      if (geometries.length === 1) {
+        const original = originals[0]!;
+        this.addWornMesh(group, original, original.geometry, material, skeleton);
+        continue;
+      }
+      const merged = mergeSkinnedGeometry(geometries);
+      if (!merged) {
+        for (const original of originals) this.addWornMesh(group, original, original.geometry, material, skeleton);
+        continue;
+      }
+      merged.computeBoundingSphere();
+      const mesh = new THREE.SkinnedMesh(merged, material);
+      mesh.name = originals[0]!.name;
+      mesh.bind(skeleton, identity.clone());
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       mesh.boundingSphere = CULLING_SPHERE;
+      mesh.userData.ownedGeometry = true;
       group.add(mesh);
     }
-    target.add(group);
-    return { parts: [group], covers: source.covers };
+    // 不再使用的骨架和克隆材质随装备卸下一起释放。
+    for (let i = this.wornSkeletons.length - 1; i >= 0; i--) {
+      if (usedSkeletons.has(this.wornSkeletons[i]!.skeleton)) continue;
+      this.wornSkeletons[i]!.skeleton.dispose();
+      this.wornSkeletons.splice(i, 1);
+    }
+    for (const [key, material] of this.wornMaterials) {
+      if (used.has(material)) continue;
+      this.wornMaterials.delete(key);
+      this.releaseMaterial(material);
+    }
+  }
+
+  private addWornMesh(group: THREE.Group, original: THREE.SkinnedMesh, geometry: THREE.BufferGeometry,
+    material: THREE.Material | THREE.Material[], skeleton: THREE.Skeleton): void {
+    const mesh = new THREE.SkinnedMesh(geometry, material);
+    mesh.name = original.name;
+    original.matrixWorld.decompose(mesh.position, mesh.quaternion, mesh.scale);
+    mesh.bindMode = original.bindMode;
+    mesh.bind(skeleton, original.bindMatrix.clone());
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.boundingSphere = CULLING_SPHERE;
+    group.add(mesh);
+  }
+
+  private disposeWornRender(): void {
+    if (!this.wornRender) return;
+    this.wornRender.traverse(child => {
+      const mesh = child as THREE.Mesh;
+      if (mesh.isMesh && mesh.userData.ownedGeometry) mesh.geometry.dispose();
+    });
+    this.wornRender.removeFromParent();
+    this.wornRender.clear();
+    this.wornRender = null;
   }
 
   private removeWorn(slot: EquipSlot): void {
     for (const part of this.worn.get(slot)?.parts ?? []) {
-      disposeSkeletons(part);
+      // 非蒙皮挂件（盾牌、旧式部件）直接移除；蒙皮服装在下方统一重建。
+      const skeletons = skeletonsIn(part);
+      const released = new Set<THREE.Material>();
       part.traverse(child => {
         const mesh = child as THREE.Mesh;
         if (!mesh.isMesh) return;
+        if (mesh.userData.ownedGeometry) mesh.geometry.dispose();
         const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         for (const material of materials) {
           const owned = material as THREE.MeshStandardMaterial;
-          if (!owned.userData.entityEquipment) continue;
+          if (!owned.userData.entityEquipment || released.has(owned)) continue;
+          released.add(owned);
           this.releaseMaterial(owned);
         }
       });
       part.removeFromParent();
+      // 骨架可能和身体或其它装备共用，等没有网格再引用它时才释放。
+      disposeUnusedSkeletons(skeletons, this.root);
     }
     this.worn.delete(slot);
+    if (this.skinnedSources.delete(slot)) this.rebuildWorn();
     this.refreshBaseLayers();
   }
 
@@ -1703,6 +1871,7 @@ export class EntityView {
     void loadWorkTool(pose.tool).then(tool => {
       if (this.disposed || this.work !== pose) return;
       tool.name = 'MiningTool';
+      tool.userData.noLabels = true;
       tool.visible = false;
       this.root.add(tool);
       this.shadowDirty = true;
@@ -1851,14 +2020,25 @@ export class EntityView {
     this.playTransient(this.castAction);
   }
 
-  update(dt: number, screenUp = THREE.Object3D.DEFAULT_UP, frameTime = performance.now()): void {
+  /** 正在移动、出手或播放一次性动作；这些变化需要刷新阴影图。 */
+  get activeMotion(): boolean {
+    return this.moving || this.punching || this.combatPose !== undefined || this.transient !== null ||
+      this.resting || this.talkLeft > 0 || this.flashLeft > 0;
+  }
+
+  /** 出手、受击或施法姿态：比日常走动更显眼，阴影需要逐帧更新。 */
+  get combatMotion(): boolean {
+    return this.punching || this.combatPose !== undefined || this.magePose !== null || this.flashLeft > 0;
+  }
+
+  update(dt: number, screenUp = THREE.Object3D.DEFAULT_UP, frameTime = performance.now(), animate = true): void {
     this.enchantEffect?.update(dt);
-    if (this.magePose && (this.dead || performance.now() >= this.mageDeadline || this.combatPose)) {
+    if (this.magePose && (this.dead || frameTime >= this.mageDeadline || this.combatPose)) {
       this.magePose = null; this.refreshAction();
     }
     this.setGlow?.update(dt);
     if (this.combatPose) {
-      const now = performance.now();
+      const now = frameTime;
       const awaitingMotion = this.motionPrediction === this.combatPose.skill &&
         now < this.combatPose.until + JUMP_REPLY_GRACE_MS;
       const awaitingRun = this.combatPose.skill === 'dodge' && this.motionPrediction !== 'dodge' &&
@@ -1890,16 +2070,24 @@ export class EntityView {
     }
     if (!this.foreground) this.label.visible = !!this.speech?.active;
     if (!this.dead) {
-      // 沿最短的方向转向目标朝向。
+      // 沿最短的方向转向目标朝向。小角度跟手，大角度限制角速度，掉头时身体不会瞬移。
       const diff = Math.atan2(Math.sin(this.targetYaw - this.yaw), Math.cos(this.targetYaw - this.yaw));
       const sharpness = this.player && this.moving && !this.combatPose ? RUN_TURN_SHARPNESS : TURN_SHARPNESS;
-      this.yaw += diff * (1 - Math.exp(-sharpness * dt));
+      const step = diff * (1 - Math.exp(-sharpness * dt));
+      const limit = this.player && this.moving && !this.combatPose ? MAX_RUN_TURN_RATE * dt : Infinity;
+      this.yaw += THREE.MathUtils.clamp(step, -limit, limit);
       this.root.rotation.y = this.yaw;
     }
     // 从头顶沿屏幕向上留空。标签挂在角色身上，要抵消角色转身，否则俯视时血条会转到身体前面。
-    inverseFacing.copy(this.root.quaternion).invert();
-    this.label.position.copy(screenUp).multiplyScalar(LABEL_GAP).applyQuaternion(inverseFacing);
-    this.label.position.y += this.height;
+    // 屏幕上方、朝向和身高都没变时局部偏移不变，省掉每帧的四元数运算。
+    if (this.labelUpX !== screenUp.x || this.labelUpY !== screenUp.y || this.labelUpZ !== screenUp.z ||
+      this.labelYaw !== this.yaw || this.labelHeight !== this.height) {
+      this.labelUpX = screenUp.x; this.labelUpY = screenUp.y; this.labelUpZ = screenUp.z;
+      this.labelYaw = this.yaw; this.labelHeight = this.height;
+      inverseFacing.copy(this.root.quaternion).invert();
+      this.label.position.copy(screenUp).multiplyScalar(LABEL_GAP).applyQuaternion(inverseFacing);
+      this.label.position.y += this.height;
+    }
     if (this.flashLeft > 0) {
       this.flashLeft = Math.max(0, this.flashLeft - dt);
       const strength = this.flashLeft / FLASH_SECONDS;
@@ -1913,6 +2101,8 @@ export class EntityView {
       this.talkLeft = Math.max(0, this.talkLeft - dt);
       if (this.talkLeft === 0) this.refreshAction();
     }
+    // 镜头外且超出阴影范围的远端角色不推进骨骼混合，重新入画时再继续。
+    if (!animate) return;
     const canVaryIdle = !this.resting && !this.dead && !this.moving && !this.punching && !this.transient && this.talkLeft === 0 &&
       this.guardLeft <= 0 && this.weaponKind !== 'pistol' && !this.heldMotions && !this.magePose && this.reloadDeadline === null;
     if (canVaryIdle) {
@@ -1932,7 +2122,7 @@ export class EntityView {
     // 主循环截断超过 100ms 的帧。倒地是一次性动作，慢帧按实际经过时间追上，
     // 跨过触地时仍显示一次接触姿势。只推进动画，不改变位置或复活时间。
     if (this.deathStartedAt !== undefined && this.death && this.current === this.death) {
-      const elapsed = (performance.now() - this.deathStartedAt) / 1000;
+      const elapsed = (frameTime - this.deathStartedAt) / 1000;
       const limit = this.death.time < this.deathContactTime ? this.deathContactTime : this.death.getClip().duration;
       dt = Math.max(dt, Math.min(limit, elapsed) - this.death.time);
     }
@@ -2000,10 +2190,22 @@ export class EntityView {
     this.trail = null;
     this.worn.clear();
     this.npcOutfit = null;
+    this.skinnedSources.clear();
+    this.npcOutfitSource = null;
+    this.disposeWornRender();
+    for (const { skeleton } of this.wornSkeletons) skeleton.dispose();
+    this.wornSkeletons.length = 0;
+    this.wornMaterials.clear();
     this.bindPose = null;
     this.bodyBatch?.dispose();
     this.bodyBatch = undefined;
-    if (this.model) disposeSkeletons(this.model);
+    if (this.model) {
+      disposeSkeletons(this.model);
+      this.model.traverse(child => {
+        const mesh = child as THREE.Mesh;
+        if (mesh.isMesh && mesh.userData.ownedGeometry) mesh.geometry.dispose();
+      });
+    }
     this.model?.removeFromParent();
     this.model = null;
     this.fallback?.removeFromParent();
@@ -2123,8 +2325,10 @@ export class EntityView {
     }
     const rollToRun = previous === roll && this.moving && toRun;
     const startOrStop = this.player && ((toRun && previous === standing) || (wasRunning && next === standing));
+    const runSwap = wasRunning && toRun && !startOrStop;
     const fade = rollToRun ? DODGE_RUN_FADE_SECONDS : next === roll || previous === roll ||
-      startOrStop || (toRun && previous === this.combatActions.get(JUMP_LANDING.clip)) ? .08 : FADE_SECONDS;
+      startOrStop || (toRun && previous === this.combatActions.get(JUMP_LANDING.clip)) ? QUICK_FADE_SECONDS
+      : runSwap ? RUN_SWAP_FADE_SECONDS : FADE_SECONDS;
     this.motionSets.get('two-hand')?.blendGrip(previous, axe && !nextOverlay ? next : null, fade);
     if (previous !== next) {
       previous?.fadeOut(fade);

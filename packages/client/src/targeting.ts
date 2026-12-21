@@ -11,7 +11,7 @@ const REORDER_DISTANCE = 1;
  */
 const MELEE_PROFILE = attackProfile({});
 
-export interface SelfState extends Point {
+interface SelfState extends Point {
   moving: boolean;
 }
 

@@ -26,7 +26,7 @@ export const NATURE_PLANTS = [
   'Grass_Common_Short', 'Grass_Common_Tall', 'Grass_Wide_Short', 'Grass_Wispy_Short',
 ] as const;
 
-export interface NaturePart {
+interface NaturePart {
   geometry: THREE.BufferGeometry;
   material: THREE.Material | THREE.Material[];
   castsShadow: boolean;

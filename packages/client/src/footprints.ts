@@ -128,6 +128,7 @@ export class Footprints {
   private budget = HIGH;
   private now = 0;
   private local = true;
+  private emitted = false;
 
   constructor(private readonly map: GameMap, private readonly layers: Uint8Array,
     private readonly reserved: ReadonlySet<number>, private readonly atlas?: THREE.Texture) {
@@ -159,6 +160,9 @@ export class Footprints {
 
   onStep?: (x: number, z: number, boots: boolean, landing: boolean) => void;
   private soundedAt = -Infinity;
+  private lastPaint = 0;
+  private lastCount = -1;
+  private matricesDirty = true;
 
   private readonly emit: Stamp = (x, z, yaw, side, boots, scale, landing = false) => {
     // 双脚落地只响一次。石板、桥面和缺图模式都要在足印材质过滤之前通知。
@@ -180,6 +184,8 @@ export class Footprints {
       for (let i = 1; i < this.budget.count; i++) if (this.slots[i].birth < slot.birth) slot = this.slots[i];
     }
     if (!slot) return;
+    this.emitted = true;
+    this.matricesDirty = true;
     slot.local = this.local;
     slot.birth = this.now;
     slot.duration = surface.ms;
@@ -193,6 +199,7 @@ export class Footprints {
     if (!self) { this.clear(); return; }
     this.now = now;
     this.local = true;
+    this.emitted = false;
     self.sampleFeet(now, this.emit);
     if (!this.atlas) return;
     this.local = false;
@@ -211,22 +218,46 @@ export class Footprints {
       this.nearby[i] = actor;
     }
     for (const actor of this.nearby) actor.sampleFeet(now, this.emit);
+    // 没有可见脚印也没有新印迹时，不必每帧扫描全部槽位。
+    if (!this.emitted && !this.mesh.visible) return;
+    // 印迹淡出很慢，没有新印迹时按约 30 Hz 刷新透明度即可，矩阵只在集合变化时重写。
+    if (!this.emitted && now - this.lastPaint < 33) return;
+    this.lastPaint = now;
     let count = 0;
     for (let i = 0; i < this.budget.count; i++) {
       const slot = this.slots[i];
       if (!slot.duration || now >= slot.birth + slot.duration) continue;
       const fade = THREE.MathUtils.smoothstep((now - slot.birth) / slot.duration, .32, 1);
-      this.stamp.setXYZ(count, slot.side, Number(slot.boots), slot.strength * (1 - fade));
-      this.mesh.setMatrixAt(count++, slot.matrix);
+      this.stamp.setXYZ(count++, slot.side, Number(slot.boots), slot.strength * (1 - fade));
     }
     this.mesh.visible = count > 0;
     this.mesh.count = count;
-    if (count) this.stamp.needsUpdate = this.mesh.instanceMatrix.needsUpdate = true;
+    const rewrite = this.matricesDirty || count !== this.lastCount;
+    this.lastCount = count;
+    this.matricesDirty = false;
+    let active = 0;
+    if (rewrite && count) {
+      for (let i = 0; i < this.budget.count; i++) {
+        const slot = this.slots[i];
+        if (!slot.duration || now >= slot.birth + slot.duration) continue;
+        this.mesh.setMatrixAt(active++, slot.matrix);
+      }
+    }
+    if (count) {
+      this.stamp.addUpdateRange(0, count * 3);
+      this.stamp.needsUpdate = true;
+      if (rewrite) {
+        this.mesh.instanceMatrix.addUpdateRange(0, count * 16);
+        this.mesh.instanceMatrix.needsUpdate = true;
+      }
+    }
   }
 
   clear(): void {
     for (const slot of this.slots) slot.duration = 0;
     this.nearby.length = this.mesh.count = 0;
+    this.lastCount = -1;
+    this.matricesDirty = true;
     this.mesh.visible = false;
   }
 

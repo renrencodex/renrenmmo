@@ -14,6 +14,7 @@ import { veinBed } from './isleOre';
 import { riverDetails, type RiverDetail } from './isleSurface';
 import { createTerrain } from './terrain';
 import { VillageBuildings } from './villageBuildings';
+import { freezeTransforms } from './staticObject';
 import type { SurfaceDetails } from './surfaceDetails';
 import type { LandscapeTextures, TerrainLayerData } from './terrain';
 import type { NatureAssets } from './natureAssets';
@@ -123,13 +124,15 @@ export function createLandscape(map: GameMap, textures: LandscapeTextures, natur
   }
   group.add(...standards);
   scenery.build(resources);
+  // 地表、装饰、建筑占位和路牌都不会移动，统一冻结局部与世界矩阵计算。
+  freezeTransforms(group);
 
   const expansion = map.expansion;
   const harvestable = new Set(map.sites?.objects.filter(o=>o.kind==='timber')
     .map(o=>Math.floor(o.z)*map.size+Math.floor(o.x)));
   const outer = expansion && new LandscapeChunks(map.size, (cx, cz) => {
     const key = chunkKey(cx, cz);
-    const chunk = new Scenery(nature);
+    const chunk = new Scenery(nature, chunkSize);
     const rand = mulberry32(map.seed ^ Math.imul(cx + 1, 0x17a445) ^ Math.imul(cz + 1, 0x9e3779b9));
     for (const obstacle of outerObstacles.get(key) ?? []) {
       if (obstacle.kind === 'tree') {
@@ -171,7 +174,7 @@ export function createLandscape(map: GameMap, textures: LandscapeTextures, natur
       }
     },
     update(camera: THREE.Camera, seconds: number, local: Point, dt: number, light?: ValleyLight,
-      sites?: ReadonlyMap<THREE.Object3D, THREE.Box3>) {
+      sites?: ReadonlyMap<THREE.Object3D, THREE.Box3>, shadowRange?: number) {
       resources.windTime.value = seconds;
       resources.focus.set(local.x, 1.1, local.z);
       surface.time.value = seconds;
@@ -179,11 +182,12 @@ export function createLandscape(map: GameMap, textures: LandscapeTextures, natur
       camera.updateMatrixWorld();
       frustum.setFromProjectionMatrix(viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
       light?.reflect(surface);
+      const shadow = shadowRange ? { x: local.x, z: local.z, range: shadowRange } : undefined;
       // 采集物件和地形共用这一帧的视锥，避免视野外的木料反复进入阴影通道。
       if (sites) for (const [model,bounds] of sites) model.visible = inView(frustum, bounds, light?.slope);
-      scenery.update(frustum, light?.slope);
+      scenery.update(frustum, light?.slope, shadow);
       buildings.update(camera, frustum, local, dt, light?.lamps);
-      outer?.update(frustum, local, light?.slope);
+      outer?.update(frustum, local, light?.slope, shadow);
     },
     setReducedDetail(reduced: boolean, high = !reduced) {
       surface.setDetail(reduced, high);

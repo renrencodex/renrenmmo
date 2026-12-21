@@ -31,7 +31,7 @@ import {
   VILLAGE_NAMES,
 } from '@mmo/shared';
 import type { Affix, AffixMap, Appearance, Bag, CharacterProfile, EnhanceMap, Equipment, EquipSlot, ItemId, DiscardRequest, DiscardReceipt, DiscardErrorReason, EquipErrorReason, RuneErrorReason, RunePouch, RuneTarget } from '@mmo/shared';
-import { CharacterPreview } from './characterPreview';
+import type { CharacterPreview } from './characterPreview';
 import { DiscardDialog } from './discardDialog';
 import { AttributePanel } from './attributePanel';
 import type { CharacterAssets } from './entities';
@@ -79,7 +79,10 @@ export class BagPanel {
   /** 镶嵌与拆卸都免费、随时可换；结果随已确认的背包一起到来。 */
   onSocket?: (target: RuneTarget, rune: Affix) => void;
   onUnsocket?: (target: RuneTarget, rune: Affix) => void;
-  private readonly preview = new CharacterPreview();
+  private readonly stage = block('paperdoll');
+  private preview: CharacterPreview | null = null;
+  private previewLoading = false;
+  private previewEquipment: Equipment = {};
   private readonly name = uiText('armory-name', '');
   private readonly rankLabel = uiText('own-rank', '');
   private readonly home = uiText('armory-home', '');
@@ -170,10 +173,10 @@ export class BagPanel {
     summary.append(uiText('armory-label', '力量'), this.strength, uiText('armory-label', '敏捷'), this.dexterity,
       uiText('armory-label', '智慧'), this.intelligence);
     identity.append(this.name, this.rankLabel, affiliation, summary);
-    const stage = block('paperdoll');
+    const stage = this.stage;
     const compass = block('doll-compass');
     compass.ariaHidden = 'true';
-    stage.append(compass, this.preview.surface);
+    stage.append(compass);
     for (const slot of EQUIP_SLOTS) {
       const socket = button('gear-socket', '', () => this.selectSlot(slot));
       socket.dataset.slot = slot;
@@ -341,13 +344,30 @@ export class BagPanel {
     this.filter = 'all';
     this.moveMode = false;
     this.moveFrom = undefined;
-    this.preview.hide();
+    this.preview?.hide();
   }
   private showPreview(): void {
-    if (this.portrait) {
-      const { name, appearance, assets, items } = this.portrait;
-      this.preview.show(name, appearance, assets, items, this.classId);
+    if (!this.portrait) return;
+    if (this.preview) {
+      this.applyPreviewShow();
+      return;
     }
+    if (this.previewLoading) return;
+    this.previewLoading = true;
+    // 人物预览需要 three.js，背包首次展示时再加载，避免拖慢登录首屏。
+    void import('./characterPreview').then(({ CharacterPreview }) => {
+      this.previewLoading = false;
+      if (!this.alive) return;
+      const preview = this.preview = new CharacterPreview();
+      this.stage.insertBefore(preview.surface, this.sockets.values().next().value ?? null);
+      preview.setEquipment(this.previewEquipment);
+      if (this.open) this.applyPreviewShow();
+    }).catch(() => { this.previewLoading = false; });
+  }
+  private applyPreviewShow(): void {
+    if (!this.preview || !this.portrait) return;
+    const { name, appearance, assets, items } = this.portrait;
+    this.preview.show(name, appearance, assets, items, this.classId);
   }
   setRank(rank: OwnRank): void {
     setOwnRank(this.rankLabel, rank);
@@ -449,7 +469,8 @@ export class BagPanel {
   private render(): void {
     const view = equipmentPreview(this.gear, this.affixes, this.enhances, this.previewCandidate, this.gem);
     const preview = view.equipment;
-    this.preview.setEquipment(preview);
+    this.previewEquipment = preview;
+    this.preview?.setEquipment(preview);
     this.wallet.textContent = this.bag.gold.toLocaleString('zh-CN');
     this.capacity.textContent = `${this.bag.slots.filter(Boolean).length} / ${BAG_SIZE} 格`;
     this.element.classList.toggle('reorder-mode', this.moveMode);

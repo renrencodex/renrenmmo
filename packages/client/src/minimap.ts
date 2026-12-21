@@ -95,10 +95,16 @@ export class Minimap {
 
     const half = SIDE / 2;
     const scale = half / RADIUS;
-    const side = (terrain.width / TERRAIN_SCALE) * scale;
     ctx.fillStyle = '#182520';
     ctx.fillRect(0, 0, SIDE, SIDE);
-    ctx.drawImage(terrain, half - x * scale, half - z * scale, side, side);
+    // 只取小地图覆盖的 64 米范围绘制，避免每次把整张 724 米底图缩放后交给裁剪。
+    const left = Math.max(0, x - RADIUS), top = Math.max(0, z - RADIUS);
+    const right = Math.min(terrain.width, x + RADIUS), bottom = Math.min(terrain.height, z + RADIUS);
+    if (right > left && bottom > top) {
+      ctx.drawImage(terrain, left, top, right - left, bottom - top,
+        (left - (x - RADIUS)) * scale, (top - (z - RADIUS)) * scale,
+        (right - left) * scale, (bottom - top) * scale);
+    }
 
     for (const bridge of this.bridges) {
       const marker = minimapMarker(x, z, bridge);

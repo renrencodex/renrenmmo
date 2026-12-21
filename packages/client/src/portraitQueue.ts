@@ -40,7 +40,10 @@ export class PortraitQueue {
 
   update(): void {
     if (this.disposed || this.busy) return;
-    const next = [...this.bindings.values()].find(binding => !this.cache.has(binding.key));
+    let next: Binding | undefined;
+    for (const binding of this.bindings.values()) {
+      if (!this.cache.has(binding.key)) { next = binding; break; }
+    }
     if (!next) return;
     this.busy = true;
     void this.render(next.request).then(image => this.complete(next.key, image), () => this.complete(next.key, null));

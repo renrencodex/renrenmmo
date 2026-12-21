@@ -13,7 +13,7 @@ const MIN_DISTANCE = 16;
 const MAX_DISTANCE = 60;
 const DEFAULT_DISTANCE = 34;
 /** 跟随的平滑程度，越大跟得越紧。 */
-const FOLLOW_SHARPNESS = 18;
+const FOLLOW_SHARPNESS = 22;
 const ZOOM_SHARPNESS = 8;
 /** 双击中键或 Alt 回正的时间。缓入缓出比直接跳转更容易看清方向变化。 */
 const RESET_DURATION = 0.45;
@@ -78,6 +78,15 @@ export class CameraRig {
   /** 因为画面太窄而把镜头拉远的倍数，宽屏时是 1。雾要跟着它一起变远。 */
   get viewScale(): number {
     return this.scale;
+  }
+
+  /** 远裁剪面与雾的完全遮挡距离一致，雾外的物体不再进入绘制和投影计算。 */
+  setFar(far: number): void {
+    if (!Number.isFinite(far)) return;
+    const next = Math.max(this.camera.near + 1, far);
+    if (this.camera.far === next) return;
+    this.camera.far = next;
+    this.camera.updateProjectionMatrix();
   }
 
   /** 水平视角供键盘把屏幕方向换算为地图方向，俯角不参与移动。 */

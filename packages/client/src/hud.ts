@@ -2,6 +2,7 @@ import type { ThreatMeter } from './threatMeter';
 import type { AttributeState, CharacterClass, CharacterInfo, MageCast } from '@mmo/shared';
 import { isMageSpell, isPistol, SPARK_MAX_STACKS } from '@mmo/shared';
 import { ActionBar } from './actionBar';
+import type { ActionAvailability } from './actionBar';
 import { TouchControls } from './touchControls';
 import { MouseSkillBar } from './mouseSkills';
 import type { MouseAction, MouseSlot } from './mouseSkills';
@@ -25,7 +26,7 @@ import type { PartyRequest } from './partyPanel';
 import type { DuelRequest } from '@mmo/shared';
 import type { CameraRig } from './camera';
 import type { GameMenu } from './gameMenu';
-import { setPortraitImage } from './portraits';
+import { setPortraitImage } from './portraitImage';
 import { type OwnRank, setOwnRank } from './militaryBadge';
 import type { GameSettings } from './settings';
 import { ItemTooltip } from './itemTooltip';
@@ -58,7 +59,7 @@ export interface HudData {
 const UPDATE_MS = 500;
 const BANNER_NOTICE_MS = 4000;
 
-export type TargetIdentity = { kind: 'monster'; monsterKind?: MonsterKind }
+type TargetIdentity = { kind: 'monster'; monsterKind?: MonsterKind }
   | { kind: 'player'; id: number; portrait: AvatarModel; faction?: Faction; hostile: boolean; duelling?: boolean };
 
 /** 自己和当前目标共用血条结构，生命值由快照决定。 */
@@ -147,7 +148,8 @@ export class Hud {
     const cast = this.mageCast; if (!cast) return;
     const left = Math.max(0, cast.until - now);
     this.castFill.style.width = `${Math.min(100, Math.max(0, (now - cast.start) / (cast.until - cast.start) * 100))}%`;
-    this.castText.textContent = `${cast.skill === 'starfall' ? '星辰陨落' : '奥术爆破'} · ${(left / 1000).toFixed(1)}秒`;
+    const text = `${cast.skill === 'starfall' ? '星辰陨落' : '奥术爆破'} · ${(left / 1000).toFixed(1)}秒`;
+    if (this.castText.textContent !== text) this.castText.textContent = text;
   }
   readonly duel: DuelPanel;
   onDuel: ((msg: DuelRequest) => boolean) | null = null;
@@ -216,6 +218,17 @@ export class Hud {
   private readonly reloadHint = uiText('hud-reload-hint', '');
   private readonly reloadFill = document.createElement('span');
   private readonly reloadButton = document.createElement('button');
+  private reloadWidth = '';
+  private reloadDisabled: boolean | null = null;
+  private reloadAria = '';
+  private sparkCharge = -1;
+  private bossHidden = true;
+  private bossAlive = false;
+  private bossEnraged = false;
+  private actionState: ActionAvailability = {
+    classId: 'adventurer', mana: 0, maxMana: 0, spellReadyAt: 0, casting: false,
+    hp: 0, maxHp: PLAYER_MAX_HP, level: 1, items: {}, cooldowns: {}, potionReadyAt: 0,
+  };
   private readonly xpFill = document.createElement('span');
   private readonly xpText = uiText('unit-xp-value', 'Lv.1');
   private readonly actionBar = new ActionBar();
@@ -910,7 +923,10 @@ export class Hud {
       if (weapon?.kind === 'pistol') this.updateCooldown(performance.now());
     }
     if (weapon?.kind !== 'pistol') return;
-    if (def?.sparkBonus) this.setSparkCharge(state.charge ?? 0);
+    if (def?.sparkBonus) {
+      const charge = state.charge ?? 0;
+      if (this.sparkCharge !== charge) { this.sparkCharge = charge; this.setSparkCharge(charge); }
+    }
     const magazineSize = weapon.magazineSize!;
     const reloadMs = weapon.reloadMs!;
     const reloading = state.reloadUntil !== null;
@@ -920,9 +936,12 @@ export class Hud {
     const hint = this.currentHp <= 0 ? '倒地后需要重新装填'
       : reloading ? `换弹中 ${(left / 1000).toFixed(1)} 秒` : state.rounds === 0 ? '等待自动换弹' : `移动可射击与换弹 · 跑射伤害 -${this.level >= 25 ? 10 : 20}%`;
     if (this.reloadHint.textContent !== hint) this.reloadHint.textContent = hint;
-    this.reloadFill.style.width = reloading ? `${Math.round((1 - left / reloadMs) * 100)}%` : '0%';
-    this.reloadButton.disabled = this.currentHp <= 0 || reloading || state.rounds >= magazineSize;
-    this.reloadButton.setAttribute('aria-label', `手枪换弹，${text}，${hint}`);
+    const width = reloading ? `${Math.round((1 - left / reloadMs) * 100)}%` : '0%';
+    if (this.reloadWidth !== width) { this.reloadWidth = width; this.reloadFill.style.width = width; }
+    const disabled = this.currentHp <= 0 || reloading || state.rounds >= magazineSize;
+    if (this.reloadDisabled !== disabled) { this.reloadDisabled = disabled; this.reloadButton.disabled = disabled; }
+    const aria = `手枪换弹，${text}，${hint}`;
+    if (this.reloadAria !== aria) { this.reloadAria = aria; this.reloadButton.setAttribute('aria-label', aria); }
   }
 
   private updateCooldown(now: number): void {
@@ -931,12 +950,15 @@ export class Hud {
     const reason = this.currentHp >= this.maxHp ? '生命已满' : now < this.potionReadyAt ? '补给仍在冷却' : '当前无法使用';
     this.bag.setUsability(alive, canHeal, reason, now >= this.potionReadyAt,
       this.classId === 'mage' && this.mana < this.maxMana);
-    const state = {
-      classId: this.classId, mana: this.mana, maxMana: this.maxMana, spellReadyAt: this.spellReadyAt,
-      casting: !!this.mageCast, hp: this.currentHp, maxHp: this.maxHp, level: this.level, items: this.currentItems,
-      cooldowns: this.skillCooldowns, potionReadyAt: this.potionReadyAt,
-      firearm: this.currentWeapon && ITEMS[this.currentWeapon].weapon?.kind === 'pistol' ? this.firearm : undefined,
+    const state = this.actionState ??= {
+      classId: 'adventurer', mana: 0, maxMana: 0, spellReadyAt: 0, casting: false,
+      hp: 0, maxHp: PLAYER_MAX_HP, level: 1, items: {}, cooldowns: {}, potionReadyAt: 0,
     };
+    state.classId = this.classId; state.mana = this.mana; state.maxMana = this.maxMana;
+    state.spellReadyAt = this.spellReadyAt; state.casting = !!this.mageCast;
+    state.hp = this.currentHp; state.maxHp = this.maxHp; state.level = this.level;
+    state.items = this.currentItems; state.cooldowns = this.skillCooldowns; state.potionReadyAt = this.potionReadyAt;
+    state.firearm = this.currentWeapon && ITEMS[this.currentWeapon].weapon?.kind === 'pistol' ? this.firearm : undefined;
     this.actionBar.update(state, now);
     this.touch.update(state, now);
     this.mouseSkills?.update(state, now);
@@ -975,9 +997,9 @@ export class Hud {
     if (this.bossName.textContent !== title) this.bossName.textContent = title;
     if (this.bossText.textContent !== (text ?? '')) this.bossText.textContent = text ?? '';
     const hidden = !text;
-    if (this.boss.hidden !== hidden) this.boss.hidden = hidden;
-    this.boss.classList.toggle('alive', alive);
-    this.boss.classList.toggle('enraged', enraged);
+    if (this.bossHidden !== hidden) { this.bossHidden = hidden; this.boss.hidden = hidden; }
+    if (this.bossAlive !== alive) { this.bossAlive = alive; this.boss.classList.toggle('alive', alive); }
+    if (this.bossEnraged !== enraged) { this.bossEnraged = enraged; this.boss.classList.toggle('enraged', enraged); }
   }
 
   /** 地图自己节流重绘，诊断文字每半秒更新。 */

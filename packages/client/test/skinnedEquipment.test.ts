@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { readFileSync } from 'node:fs';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { describe, expect, it, vi } from 'vitest';
-import { disposeSkeletons, equipmentBindings, equipmentSkin, skipBareBones } from '../src/skinnedEquipment';
+import { canonicalizeSkins, disposeSkeletons, disposeUnusedSkeletons, equipmentBindings, equipmentSkin, matchingSkeleton, mergeSkinnedGeometry, plainGeometry, shareSkeletons, skeletonsIn, skipBareBones } from '../src/skinnedEquipment';
 import { lodInput } from '../src/playerLod';
 import { simplifyPlayer } from '../src/playerLodSimplify';
 
@@ -194,5 +194,140 @@ describe('蒙皮装备完整性', () => {
     expect(chest.skeleton.boneTexture).toBeNull();
     expect(geometryDispose).not.toHaveBeenCalled();
     expect(materialDispose).not.toHaveBeenCalled();
+  });
+
+  it('同一角色的服装分区骨骼顺序和逆绑定矩阵一致时共用骨架', () => {
+    const { target, chest } = fixture();
+    const bones = [...chest.skeleton.bones];
+    const inverses = chest.skeleton.boneInverses.map(matrix => matrix.clone());
+    expect(matchingSkeleton(target, bones, inverses)).toBeNull();
+    const first = new THREE.Skeleton(bones, inverses.map(matrix => matrix.clone()));
+    const mesh = new THREE.SkinnedMesh(chest.geometry, chest.material);
+    mesh.bind(first);
+    target.add(mesh);
+    expect(matchingSkeleton(target, bones, inverses)).toBe(first);
+    // 骨骼顺序不同或逆绑定矩阵不同都不能共用。
+    expect(matchingSkeleton(target, [...bones].reverse(), inverses)).toBeNull();
+    const shifted = inverses.map(matrix => matrix.clone());
+    shifted[1]!.elements[12] = 0.5;
+    expect(matchingSkeleton(target, bones, shifted)).toBeNull();
+  });
+
+  it('克隆出的同骨架蒙皮网格合并为一个骨架，骨骼不同的保持独立', () => {
+    const { target, chest, shoulders } = fixture();
+    const skeleton = new THREE.Skeleton(chest.skeleton.bones, chest.skeleton.boneInverses);
+    chest.skeleton = skeleton.clone();
+    shoulders.skeleton = skeleton.clone();
+    chest.skeleton.bones = [...skeleton.bones];
+    shoulders.skeleton.bones = [...skeleton.bones];
+    const other = new THREE.Bone(); other.name = 'other';
+    const standalone = new THREE.SkinnedMesh(chest.geometry, chest.material);
+    standalone.bind(new THREE.Skeleton([other], [new THREE.Matrix4()]), new THREE.Matrix4());
+    target.add(chest.parent!, shoulders.parent!, standalone);
+    const dispose = vi.spyOn(shoulders.skeleton, 'dispose');
+    shareSkeletons(target);
+    expect(shoulders.skeleton).toBe(chest.skeleton);
+    expect(standalone.skeleton).not.toBe(chest.skeleton);
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('移除共享骨架的部件时，只要还有网格引用就不释放骨架', () => {
+    const { target, chest, shoulders } = fixture();
+    const shared = new THREE.Skeleton(chest.skeleton.bones, chest.skeleton.boneInverses.map(m => m.clone()));
+    chest.bind(shared); shoulders.bind(shared);
+    target.add(chest.parent!, shoulders.parent!);
+    const dispose = vi.spyOn(shared, 'dispose');
+    const removed = skeletonsIn(chest.parent!);
+    chest.parent!.removeFromParent();
+    disposeUnusedSkeletons(removed, target);
+    expect(dispose).not.toHaveBeenCalled();
+    shoulders.parent!.removeFromParent();
+    disposeUnusedSkeletons(removed, target);
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('同材质蒙皮分区转成普通属性后可合并，属性布局不一致时拒绝', () => {
+    const make = (x: number) => {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute([x, 0, 0, x, 1, 0, x, 0, 1], 3));
+      geometry.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
+      geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Array(12).fill(0), 4));
+      geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], 4));
+      geometry.setIndex([0, 1, 2]);
+      return geometry;
+    };
+    const a = plainGeometry(make(0))!;
+    const b = plainGeometry(make(1))!;
+    expect(a.getAttribute('skinIndex')).toBeInstanceOf(THREE.Float32BufferAttribute);
+    const merged = mergeSkinnedGeometry([a, b])!;
+    expect(merged.getAttribute('position').count).toBe(6);
+    expect(merged.index!.count).toBe(6);
+    const odd = make(2);
+    odd.setAttribute('color', new THREE.Float32BufferAttribute(new Array(9).fill(1), 3));
+    expect(mergeSkinnedGeometry([a, plainGeometry(odd)!])).toBeNull();
+  });
+
+  it('同一服装包的分区只相差整体变换时烘焙到统一绑定空间并共用逆绑定矩阵', () => {
+    const names = ['root', 'spine_01', 'hand_l'];
+    const inverses = [
+      new THREE.Matrix4().makeTranslation(0, -1, 0),
+      new THREE.Matrix4().makeRotationZ(0.3),
+      new THREE.Matrix4().makeScale(0.5, 0.5, 0.5),
+    ];
+    const transform = new THREE.Matrix4().makeTranslation(1, 2, 3).multiply(new THREE.Matrix4().makeScale(2, 2, 2));
+    const root = new THREE.Group();
+    const build = (name: string, bind: THREE.Matrix4, position: [number, number, number]) => {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+      geometry.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0], 3));
+      geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute([2, 0, 0, 0], 4));
+      geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute([1, 0, 0, 0], 4));
+      const mesh = new THREE.SkinnedMesh(geometry, new THREE.MeshStandardMaterial());
+      mesh.name = name;
+      const bones = names.map(boneName => { const bone = new THREE.Bone(); bone.name = boneName; return bone; });
+      mesh.bind(new THREE.Skeleton(bones, inverses.map(matrix => matrix.clone().multiply(bind))), new THREE.Matrix4());
+      const group = new THREE.Group();
+      group.name = name;
+      group.add(mesh);
+      root.add(group);
+      return mesh;
+    };
+    const reference = build('first', new THREE.Matrix4(), [1, 1, 2]);
+    const second = build('second', transform, [0.5, 0.5, 1]);
+    const third = build('third', new THREE.Matrix4(), [1, 1, 2]);
+    // 只改动一块骨骼的逆绑定矩阵，使其与任何整体变换都不一致。
+    third.skeleton.boneInverses[1]!.elements[12] += 0.2;
+    const thirdGeometry = third.geometry;
+    const before = [reference, second, third].map(mesh => {
+      const skinned = new THREE.Vector3().fromBufferAttribute(mesh.geometry.getAttribute('position') as THREE.BufferAttribute, 0);
+      const bone = mesh.skeleton.bones[2]!;
+      bone.matrixWorld.makeTranslation(4, 5, 6);
+      return skinned.applyMatrix4(mesh.skeleton.boneInverses[2]!).applyMatrix4(bone.matrixWorld);
+    });
+    const canonical = canonicalizeSkins(root);
+    // 第三个分区的变换与整体变换不一致，保持原样；其余分区统一到同一组逆绑定矩阵。
+    expect(second.skeleton.boneInverses).toBe(reference.skeleton.boneInverses);
+    expect(third.skeleton.boneInverses).not.toBe(reference.skeleton.boneInverses);
+    expect(third.geometry).toBe(thirdGeometry);
+
+    const root2 = new THREE.Group();
+    const a = build('a', new THREE.Matrix4(), [1, 1, 2]);
+    const b = build('b', transform, [0.5, 0.5, 1]);
+    root2.add(a.parent!, b.parent!);
+    // 传入另一套服装包建立的统一绑定空间，不同服装包的分区也换算到同一组逆绑定矩阵。
+    canonicalizeSkins(root2, canonical!);
+    expect(b.skeleton.boneInverses).toBe(a.skeleton.boneInverses);
+    const position = new THREE.Vector3().fromBufferAttribute(b.geometry.getAttribute('position') as THREE.BufferAttribute, 0);
+    expect(position.x).toBeCloseTo(transform.elements[0]! * 0.5 + transform.elements[12]!, 5);
+    expect(position.y).toBeCloseTo(transform.elements[5]! * 0.5 + transform.elements[13]!, 5);
+    const normal = new THREE.Vector3().fromBufferAttribute(b.geometry.getAttribute('normal') as THREE.BufferAttribute, 0);
+    expect(normal.length()).toBeCloseTo(1, 5);
+    // 烘焙后按统一逆绑定矩阵蒙皮的位置与原来一致。
+    const bone = b.skeleton.bones[2]!;
+    bone.matrixWorld.makeTranslation(4, 5, 6);
+    const after = position.clone().applyMatrix4(b.skeleton.boneInverses[2]!).applyMatrix4(bone.matrixWorld);
+    expect(after.x).toBeCloseTo(before[1]!.x, 5);
+    expect(after.y).toBeCloseTo(before[1]!.y, 5);
+    expect(after.z).toBeCloseTo(before[1]!.z, 5);
   });
 });

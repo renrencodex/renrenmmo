@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { WindowLights } from './valleyLight';
+import { freezeTransforms } from './staticObject';
 import type { SurfaceDetails } from './surfaceDetails';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -29,7 +30,10 @@ interface HouseView {
   interior?: THREE.Object3D;
   roofFade?: Fadable;
   wallFades?: Partial<Record<HouseSide, Fadable>>;
-  wallExterior?: THREE.Object3D;
+  /** 屋外视角合并后的外壳（墙、屋顶与外部细节按材质合批），进屋后隐藏以显示剖面。 */
+  shell?: THREE.Object3D;
+  /** 原始外部细节：屋外已并入外壳，进屋后单独显示。 */
+  details?: THREE.Object3D;
 }
 
 /** 房屋阻挡来自 shared；外观按视野分帧装配，进屋后单独处理遮挡。 */
@@ -60,6 +64,9 @@ export class VillageBuildings {
   private readonly floorMaterial = new THREE.MeshStandardMaterial({ color: 0x745d47, roughness: .95 });
 
   constructor(obstacles: readonly Obstacle[], private readonly surfaces?: SurfaceDetails) {
+    this.group.userData.noLabels = true;
+    this.group.updateMatrix();
+    this.group.matrixAutoUpdate = false;
     this.houses = obstacles.filter((obstacle): obstacle is HouseObstacle => obstacle.kind === 'house')
       .map(obstacle => this.createPlaceholder(obstacle));
     if (!this.houses.length) return;
@@ -123,8 +130,17 @@ export class VillageBuildings {
     }
     low.add(lowRoof);
     this.group.add(low);
+    // 占位房屋的每面墙和两块屋顶各自合并成一批，减少外墙加载前的绘制调用；每面墙仍可独立隐藏。
+    low.updateMatrixWorld(true);
+    for (const side of SIDES) this.batchStatic(lowWalls[side]!);
+    this.batchStatic(lowRoof);
+    for (const side of SIDES) lowWalls[side]!.traverse(child => {
+      if (child instanceof THREE.Mesh) child.castShadow = child.receiveShadow = true;
+    });
+    lowRoof.traverse(child => { if (child instanceof THREE.Mesh) child.castShadow = child.receiveShadow = true; });
     // 预留屋檐、烟囱和镜头转动的余量，在房屋进入画面前开始装配。
     const bounds = new THREE.Box3().setFromObject(low).expandByScalar(6);
+    freezeTransforms(low);
     return { obstacle, bounds, room, doors, low, lowRoof, lowWalls };
   }
 
@@ -157,7 +173,11 @@ export class VillageBuildings {
         house.lowRoof.visible = !inside;
         for (const side of SIDES) house.lowWalls[side]!.visible = !inside || side !== this.cameraSide(house, camera);
       }
-      const doorDistance = Math.min(...house.doors.map(cell => Math.hypot(local.x - cell.x - .5, local.z - cell.z - .5)));
+      let doorDistance = Infinity;
+      for (const cell of house.doors) {
+        const distance = Math.hypot(local.x - cell.x - .5, local.z - cell.z - .5);
+        if (distance < doorDistance) doorDistance = distance;
+      }
       if (doorDistance < INTERIOR_LOAD_DISTANCE || inside) this.requestInterior();
       const showInterior = inside || doorDistance < INTERIOR_SHOW_DISTANCE;
       if (showInterior && !house.interior && created < 2) {
@@ -174,7 +194,10 @@ export class VillageBuildings {
   private inside(house: HouseView, point: Point): boolean {
     const { room, doors } = house;
     if (point.x >= room.x && point.x < room.x + room.w && point.z >= room.z && point.z < room.z + room.d) return true;
-    return doors.some(cell => point.x >= cell.x && point.x < cell.x + 1 && point.z >= cell.z && point.z < cell.z + 1);
+    for (const cell of doors) {
+      if (point.x >= cell.x && point.x < cell.x + 1 && point.z >= cell.z && point.z < cell.z + 1) return true;
+    }
+    return false;
   }
 
   private cameraSide(house: HouseView, camera: THREE.Camera): HouseSide {
@@ -191,6 +214,7 @@ export class VillageBuildings {
       if (section) this.batchStatic(section);
     }
     high.add(this.plankFloor(house.obstacle, house.low.position));
+    // 屋外看到的外墙先按材质合并，再绑定夜间窗灯；随后把屋顶和外部细节也并入外墙，按材质合成一整组外壳。
     const wallExterior = new THREE.Group();
     wallExterior.name = 'wall_exterior';
     for (const side of SIDES) {
@@ -198,10 +222,17 @@ export class VillageBuildings {
       if (section) wallExterior.add(section.clone(true));
     }
     high.add(wallExterior);
-    wallExterior.updateWorldMatrix(true, true);
+    high.updateWorldMatrix(true, true);
     this.batchStatic(wallExterior);
-    house.wallExterior = wallExterior;
     this.windows.bind(wallExterior);
+    for (const name of ['roof', 'details']) {
+      const section = this.section(high, name);
+      if (section) wallExterior.add(section.clone(true));
+    }
+    high.updateWorldMatrix(true, true);
+    this.batchStatic(wallExterior);
+    house.shell = wallExterior;
+    house.details = this.section(high, 'details');
     high.traverse(child => {
       if (child instanceof THREE.Mesh) { child.castShadow = child.name !== 'floor'; child.receiveShadow = true; }
     });
@@ -215,10 +246,13 @@ export class VillageBuildings {
     house.wallFades = walls;
     house.high = high;
     this.group.add(high);
+    freezeTransforms(high);
   }
 
   private plankFloor(room: CellRect, origin: THREE.Vector3): THREE.Mesh {
     const floor = new THREE.Mesh(this.floorPlane, this.plankMaterial);
+    // 室内地板不参与投影，阴影通道里省掉每个房屋的一次绘制。
+    floor.name = 'floor';
     floor.rotation.x = -Math.PI / 2;
     floor.scale.set(room.w, room.d, 1);
     floor.position.set(room.x + room.w / 2 - origin.x, .067, room.z + room.d / 2 - origin.z);
@@ -279,6 +313,7 @@ export class VillageBuildings {
     interior.traverse(child => { if (child instanceof THREE.Mesh) child.receiveShadow = true; });
     house.interior = interior;
     this.group.add(interior);
+    freezeTransforms(interior);
   }
 
   private prepareFade(group: THREE.Object3D): Fadable {
@@ -301,8 +336,13 @@ export class VillageBuildings {
 
   private updateCutaway(house: HouseView, camera: THREE.Camera, inside: boolean, dt: number): void {
     const side = this.cameraSide(house, camera);
-    if (house.roofFade) this.fadeTo(house.roofFade, inside ? .03 : 1, dt);
-    if (house.wallExterior) house.wallExterior.visible = !inside;
+    if (house.roofFade) {
+      this.fadeTo(house.roofFade, inside ? .03 : 1, dt);
+      // 屋外由合并后的外壳绘制屋顶；进屋后外壳隐藏，才显示可淡出的原始屋顶。
+      if (!inside) house.roofFade.group.visible = false;
+    }
+    if (house.shell) house.shell.visible = !inside;
+    if (house.details) house.details.visible = inside;
     for (const entry of SIDES) {
       const wall = house.wallFades?.[entry];
       if (wall) {
@@ -313,6 +353,7 @@ export class VillageBuildings {
   }
 
   private fadeTo(item: Fadable, target: number, dt: number): void {
+    if (item.opacity === target) return;
     const next = item.opacity + (target - item.opacity) * (1 - Math.exp(-Math.min(dt, .1) * 14));
     if (Math.abs(next - item.opacity) < .001 && Math.abs(target - next) > .001) return;
     item.opacity = Math.abs(next - target) < .005 ? target : next;

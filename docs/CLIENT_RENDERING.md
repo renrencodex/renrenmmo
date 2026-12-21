@@ -171,3 +171,16 @@ pnpm render:profile --scene spread --device landscape --quality high --gpu --fra
 浏览器同帧对照使用本人和 36 名其他玩家，包含六种体型、混合护甲和军装。24 名远景人物的身体和 24 个护甲网格切换后，1280×720 桌面有 1,217 个像素变化（0.13%），844×390 手机模拟横屏有 1,539 个像素变化（0.47%）。分母为整张 WebGL 画布。两组分别有 12 和 15 个像素的最大颜色通道差值超过 32（满值 255）。远景会有细节差异。切回精细档，两组远景人数都回到 0。另核对了缩放、390×844 竖屏转横屏、锁定、换装、离场和上下文恢复。
 
 最终构建用 `--cpu-only --frames 180` 再做两轮相同场景的主线程对照。第一轮先测旧版再测新版，帧回调 P50 / P95 分别为 25.5 / 35.0 和 27.7 / 36.7 毫秒。第二轮先测新版再测旧版，新版为 27.2 / 37.8 毫秒，旧版为 28.8 / 38.1 毫秒。两轮变化方向不同，无法确认主线程有稳定收益，新版两次 P95 均高于 35 毫秒。首次进入场景的 Worker 下载、网格准备时间未计入这些稳态结果。
+
+## 2026-12-22 首屏拆包、阴影节流与批次裁剪
+
+本轮在合并 v1.34 的人群阴影、远景 LOD 与 `WorldLabel` 标签收集后，补齐首屏加载、阴影刷新、场景实例上传和服装合并：
+
+- 首屏入口只静态保留登录界面所需模块，three.js、场景、角色资源、HUD 与面板、地图 Worker 和背包人物预览都改为动态导入。首屏渲染后在空闲回调并行预加载 HUD、默认资源和默认种子地图；服务端与本地预览对文本资源预压缩 brotli/gzip，带哈希的 `/assets/` 使用一年 immutable，其余 `no-cache` 加 ETag/304。
+- 画质新增手动「超清」档：使用设备原始像素比（最高 4 倍）、4096 阴影图（覆盖 45 米）和 32 名逐帧动画近处玩家。精细档阴影图 1024 覆盖 30 米，自动降档降到 512。精细和自动档在连续慢帧时由 `RenderQuality.updateResolution` 只降低内部像素比（1、0.86、0.74、0.64），不改阴影和特效档位。
+- `WorldScene` 关闭 `shadowMap.autoUpdate`，静止按 15 Hz、移动或附近有动作按 30 Hz 刷新阴影；`ShadowPacing` 在帧耗时持续偏高时回退到 15 Hz 并在稳定后退避重试。`?profile=1` 覆盖层显示帧率、帧耗时、脚本/渲染耗时、绘制调用、三角形数、画布像素比、画质与首屏各阶段耗时。
+- 景物按区块合批扩大为主地图 32 米、外围 64 米整块；`InstanceClip` 使用扁平包围盒数组，整批在视锥内时跳过逐实例裁剪并恢复完整实例数，参与裁剪的实例缓冲改用 `DynamicDrawUsage` 并通过 `addUpdateRange` 只上传变化区间。已加载但不可见的区块只隐藏，超出范围才卸载。阴影相机覆盖范围外的整批实例在主画面照常显示但关闭投影。
+- 标签沿用 `WorldLabel` + `GameScene` 收集，投影交给 `LabelRenderer` 缓存 `display`、`transformOrigin`、`transform` 与 `zIndex`，画面外标签隐藏；小地图重绘只裁取当前 64 米底图；脚印淡出约 30 Hz 且仅在集合变化时重写矩阵；房屋屋外视角按材质合并外壳与占位，室内地板不进入阴影通道。
+- 服装在 `canonicalizeSkins` 统一绑定空间后，`shareSkeletons` 让同角色蒙皮网格共用骨架；`rebuildWorn` 按「骨架 + 材质」用 `plainGeometry` 与 `mergeSkinnedGeometry` 合并跨槽位同染色部件，保留 `item_<物品>` / `npc_outfit` 分组并立即重建。上游的 `equipmentSkin` 紧凑骨骼索引、`bodyBatch` 身体合批、`bodyShadow` 与 `playerLod` 继续生效。
+
+验证：合并后 `tsc --noEmit` 与 `pnpm --filter @mmo/client build` 通过；`outfitLayers`、`modelRecovery`、`skinnedEquipment`、`bodyBatch`、`playerLod`、`characterShader`、`worldLabels`、`crowd`、`landscape`、`renderQuality`、`renderer`、`entityAnimation`、`drops`、`itemAssets` 等客户端测试通过（全量测试中 `gameBaseline`、`materialStore` 及依赖 bash/Unix 套接字的服务端部署测试为本机环境既有失败）。合并前本分支的移动基准中，最大视野下移动帧率 58.7–63.5 fps，接近静止的 61.8–62.7 fps；合并后的移动帧率仍需在真机复测。

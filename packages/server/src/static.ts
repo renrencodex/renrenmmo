@@ -2,12 +2,14 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join } from 'node:path';
-import { gzipSync } from 'node:zlib';
+import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:zlib';
 
 interface StaticFile {
   body: Buffer;
   /** gzip 压缩后的内容。不值得压缩的文件为 null。 */
   gzip: Buffer | null;
+  /** 文本资源的 brotli 压缩内容，比 gzip 更小；模型等二进制不做 brotli。 */
+  br: Buffer | null;
   type: string;
   etag: string;
   /** 文件名里带内容哈希，内容永远不变，浏览器可以一直缓存。 */
@@ -36,6 +38,9 @@ const CONTENT_TYPES: Record<string, string> = {
 };
 /** 这些类型压缩后明显变小；图片、字体本身已经压缩过，不用再压。 */
 const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.map', '.txt', '.svg', '.glb', '.wasm']);
+/** 文本资源额外生成 brotli；模型体积大，只在启动时做 gzip，避免拖慢服务启动。 */
+const BROTLI_TYPES = new Set(['.html', '.js', '.css', '.json', '.map', '.txt', '.svg']);
+const BROTLI_MAX_BYTES = 4 * 1024 * 1024;
 /** Vite 构建时把带内容哈希的文件放在这个目录下。 */
 const HASHED_PREFIX = '/assets/';
 
@@ -56,10 +61,16 @@ export function loadStaticFiles(dir: string): StaticFiles {
         const url = `${urlPrefix}${entry.name}`;
         const ext = extname(entry.name).toLowerCase();
         const body = readFileSync(fullPath);
-        const compressed = COMPRESSIBLE.has(ext) ? gzipSync(body, { level: 9 }) : null;
+        const compressible = COMPRESSIBLE.has(ext);
+        // 大模型用 gzip 6 级，启动更快且体积接近 9 级；文本仍用 9 级加 brotli。
+        const compressed = compressible ? gzipSync(body, { level: ext === '.glb' ? 6 : 9 }) : null;
+        const brotli = compressible && BROTLI_TYPES.has(ext) && body.length <= BROTLI_MAX_BYTES
+          ? brotliCompressSync(body, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 6 } })
+          : null;
         files.set(url, {
           body,
           gzip: compressed && compressed.length < body.length * 0.9 ? compressed : null,
+          br: brotli && brotli.length < body.length * 0.9 ? brotli : null,
           type: CONTENT_TYPES[ext] ?? 'application/octet-stream',
           etag: `"${createHash('sha256').update(body).digest('base64url').slice(0, 27)}"`,
           immutable: url.startsWith(HASHED_PREFIX),
@@ -94,7 +105,7 @@ export function serveStatic(files: StaticFiles, req: IncomingMessage, res: Serve
     'cache-control': file.immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
     'x-content-type-options': 'nosniff',
   };
-  if (file.gzip) headers.vary = 'accept-encoding';
+  if (file.br || file.gzip) headers.vary = 'accept-encoding';
 
   if (req.headers['if-none-match'] === file.etag) {
     res.writeHead(304, headers);
@@ -102,9 +113,10 @@ export function serveStatic(files: StaticFiles, req: IncomingMessage, res: Serve
     return true;
   }
 
-  const useGzip = file.gzip !== null && /\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''));
-  const body = useGzip ? (file.gzip as Buffer) : file.body;
-  if (useGzip) headers['content-encoding'] = 'gzip';
+  const accept = String(req.headers['accept-encoding'] ?? '');
+  const encoding = file.br && /\bbr\b/.test(accept) ? 'br' : file.gzip && /\bgzip\b/.test(accept) ? 'gzip' : null;
+  const body = encoding === 'br' ? (file.br as Buffer) : encoding === 'gzip' ? (file.gzip as Buffer) : file.body;
+  if (encoding) headers['content-encoding'] = encoding;
   headers['content-length'] = body.length;
   res.writeHead(200, headers);
   res.end(req.method === 'HEAD' ? undefined : body);

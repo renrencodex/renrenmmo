@@ -16,7 +16,7 @@ import type { PartyErrorReason } from '@mmo/shared';
 import { StrikeSounds } from './interactionFeedback';
 import { InteractionView } from './interactionView';
 import * as THREE from 'three';
-import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
+import { LabelRenderer } from './labelRenderer';
 import {
   ANCIENT_DRAGON, MINING_MS, CONTRIBUTION_ELIGIBLE_RATIO, AOI_CELL_SIZE, APPEARANCE_CHANGE_COOLDOWN_MS, bagTotals, carriedItems, attackProfile, isPistol, STAFF_RANGE,
   CLIENT_SHOP_RANGE, CLIENT_WAREHOUSE_RANGE, dragonLegendaryPercent,
@@ -78,7 +78,7 @@ import { EntityView } from './entities';
 import type { CharacterAssets } from './entities';
 import { QuestView } from './questView';
 import type { DiscardReceipt } from '@mmo/shared';
-import type { Hud } from './hud';
+import type { Hud, HudData } from './hud';
 import { Input, MoveMarker } from './input';
 import { VirtualJoystick } from './virtualJoystick';
 import type { HoverPoint } from './input';
@@ -89,12 +89,26 @@ import { DIRECTIONAL_PATH_MAX_EXPANSIONS, directionalMovePlan, KeyboardMovement,
 import type { Net } from './net';
 import { pickDropLabel, pickEntity, screenPickCandidate } from './picking';
 import type { PickCandidate } from './picking';
-import { RenderQuality } from './renderQuality';
+import { RenderQuality, ShadowPacing } from './renderQuality';
 import { foregroundPlayers, installPlayerModels } from './crowd';
 import type { CrowdMember } from './crowd';
 import type { QualityMode, SpaceAction } from './settings';
 import type { MouseSlot } from './mouseSkills';
 import { WorldScene } from './scene';
+import { inView } from './scenery';
+
+/** 集成显卡或软件光栅器在自动档从只降阴影特效的一档起步，强机仍从精细起步。 */
+function integratedGpu(renderer: THREE.WebGLRenderer): boolean {
+  try {
+    if (typeof renderer.getContext !== 'function') return false;
+    const gl = renderer.getContext();
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
+    return /Intel|UHD|Iris|Mali|Adreno|PowerVR|Apple|SwiftShader|llvmpipe|Basic Render/i.test(name);
+  } catch {
+    return false;
+  }
+}
 import { distanceVolume, HEARING_DISTANCE, inventoryFeedbackDelta, inventorySound } from './sound';
 import type { SoundGroup, SoundPlayer } from './sound';
 import { ValleyAudio, meleeCue, stepCue, rangedImpactCue, SPELL_CUES, region } from './valleyAudio';
@@ -212,7 +226,7 @@ export class Game {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly viewport = new THREE.Vector2();
   private readonly portraits: CharacterPortraits;
-  private readonly labels: CSS2DRenderer;
+  private readonly labels: LabelRenderer;
   private readonly world: WorldScene;
   private readonly soundtrack: ValleyAudio;
   private readonly strikeSounds = new StrikeSounds();
@@ -223,6 +237,8 @@ export class Game {
   private readonly pathfinder: Pathfinder;
   private readonly villages: Village[];
   private readonly quality = new RenderQuality();
+  private readonly shadowPacing = new ShadowPacing();
+  private ultraApplied = false;
   private readonly rig: CameraRig;
   private readonly input: Input;
   private readonly local: LocalPlayer;
@@ -326,6 +342,15 @@ export class Game {
   private stepIn = FIRST_STEP;
   private footfall?: { cue: Cue; landing: boolean };
   private lastFrameAt = performance.now();
+  private readonly hudData: HudData = { rtt: 0, players: 0, monsters: 0, x: 0, z: 0, yaw: 0, corrections: 0 };
+  private readonly frustum = new THREE.Frustum();
+  private readonly frustumMatrix = new THREE.Matrix4();
+  private readonly cullBox = new THREE.Box3();
+  private profileEl: HTMLDivElement | null = null;
+  private profileLastAt = 0;
+  private profileFrames = 0;
+  private profileJs = 0;
+  private profileRender = 0;
 
   constructor(
     private readonly container: HTMLElement,
@@ -343,6 +368,9 @@ export class Game {
     atlases?: MapAtlases,
     terrainData?: TerrainLayerData,
   ) {
+    const profile = typeof location !== 'undefined' && new URLSearchParams(location.search).has('profile');
+    const mark = (name: string) => { if (profile) performance.mark(name); };
+    mark('init:0');
     // 用服务器下发的种子生成和服务端完全相同的地图。
     const map = preparedMap ?? generateMap(seed);
     this.map = map;
@@ -357,12 +385,15 @@ export class Game {
       (x, z) => isWalkable(map, x, z) && !villageAt(this.villages, Math.floor(x) + .5, Math.floor(z) + .5),
     );
     this.renderer = createGameRenderer(false);
+    mark('init:setup');
     this.world = new WorldScene(map, landscape, this.renderer, nature, terrainData);
+    mark('init:world');
     this.soundtrack = new ValleyAudio(map,this.villages,this.dragonPoint);
     this.world.footprints.onStep = (x, z, boots, landing) => {
       this.footfall = { cue: stepCue(map, x, z, boots), landing };
     };
     this.portraits = new CharacterPortraits(this.renderer, assets, this.world.reflections);
+    mark('init:portraits');
     this.world.scene.add(this.marker.mesh, this.ring.mesh);
     this.floating = new FloatingTexts(this.world.scene);
     this.sparks = new HitSparks(this.world.scene);
@@ -372,6 +403,7 @@ export class Game {
     this.mageEffects.bows.onRelease = (id, at) => this.playAt('bowString', at.x, at.z, id === this.selfId);
     this.mageEffects.bows.onCancel = hit => this.sound.cancel(hit);
     this.telegraphs = new BossTelegraphs(this.world.scene);
+    mark('init:fx');
     this.appearanceEditor = new AppearanceEditor(assets);
     this.appearanceEditor.onSave = (appearance) => this.net.send({ t: 'changeAppearance', appearance });
     this.appearanceEditor.onClose = () => this.hud.setExternalPanel(false);
@@ -395,6 +427,7 @@ export class Game {
       return { id, at, view };
     });
 
+    mark('init:actors');
     this.interactions = new InteractionView(map, this.world.scene, hud, this.world.reflections, msg => {
       if (msg.t === 'interact' || msg.t==='campAction') this.clearTarget(true, 'manual');
       net.send(msg);
@@ -409,6 +442,7 @@ export class Game {
         sound==='treeFall' ? .45 : 0);
       if (atForge) { this.selfView?.turnTo(object.x, object.z); this.selfView?.interact(); }
     }, nature);
+    mark('init:interact');
     this.relics = new RelicView(map, this.world.scene, hud, this.interactions, pathfinder, m => net.send(m),
       (x,z) => this.requestMove(x,z), () => this.clearTarget(true, 'stop'), () => {
         this.headingToShop = null; this.headingToWarehouse = null; this.quest?.interrupt(); this.interactions.close();
@@ -416,6 +450,7 @@ export class Game {
     this.military = new MilitaryPanel(hud, msg => net.send(msg), page => this.relics.mentor(page), preview => {
       if (this.selfName && this.selfAppearance) preview.show(this.selfName, this.selfAppearance, this.assets, this.itemAssets, this.selfClass);
     });
+    mark('init:relics');
     this.relics.onSupply = (page = 'supply') => { this.military.setNear(true); this.military.show(page); };
     hud.onMilitary = () => this.military.show('career');
     this.interactions.onRelicBagReady = () => {
@@ -427,6 +462,7 @@ export class Game {
       this.headingToWarehouse = null;
     };
     this.quality.setMode(qualityMode);
+    if (qualityMode === 'auto' && integratedGpu(this.renderer)) this.quality.beginAuto(1);
     this.applyQuality();
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.shadowMap.enabled = true;
@@ -441,7 +477,7 @@ export class Game {
     );
 
     // 名字、血条和伤害数字用 DOM 元素叠在画面上，文字清晰，也不用自己画字。
-    this.labels = new CSS2DRenderer();
+    this.labels = new LabelRenderer();
     this.labels.domElement.className = 'label-layer';
     container.appendChild(this.labels.domElement);
 
@@ -545,6 +581,7 @@ export class Game {
     };
     this.hud.onEditAppearance = () => this.openAppearanceEditor();
 
+    mark('init:hud');
     window.addEventListener('resize', this.resize);
     window.addEventListener('keydown', this.onTabKeyDown, true);
     window.addEventListener('keydown', this.onKeyDown);
@@ -553,6 +590,14 @@ export class Game {
     window.addEventListener('blur', this.onBlur);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     this.resize();
+    mark('init:resize');
+    if (profile) {
+      const el = document.createElement('div');
+      el.id = 'profile-overlay';
+      el.style.cssText = 'position:fixed;left:8px;top:8px;z-index:99999;padding:6px 8px;background:#000c;color:#9f9;font:12px/1.5 monospace;white-space:pre;pointer-events:none';
+      document.body.append(el);
+      this.profileEl = el;
+    }
     this.renderer.setAnimationLoop(this.frame);
   }
 
@@ -1102,6 +1147,7 @@ export class Game {
     this.combatFeedback?.dispose();
     this.hud.onReload = null;
     this.hud.onCancelCast = null;
+    this.hud.onMouseAttack = null;
     this.hud.onDuel = null;
     this.hud.duelAvailability = null;
     this.hud.onPartyAction = null;
@@ -1110,6 +1156,8 @@ export class Game {
     this.telegraphs.dispose();
     this.world.dispose();
     this.labels.domElement.remove();
+    this.profileEl?.remove();
+    this.profileEl = null;
     this.renderer.domElement.remove();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
@@ -2794,6 +2842,11 @@ export class Game {
       this.selfView?.setReducedDetail(reduced);
       for (const remote of this.remotes.values()) remote.view.setReducedDetail(reduced);
     }
+    const ultra = this.quality.ultra && (this.renderer.capabilities?.maxTextureSize ?? 4096) >= 4096;
+    if (this.ultraApplied !== ultra) {
+      this.ultraApplied = ultra;
+      this.world.setUltraDetail?.(ultra);
+    }
     this.world.setSurfaceDetail(this.quality.detailedSurfaces());
   }
 
@@ -2806,22 +2859,30 @@ export class Game {
     this.labels.setSize(width, height);
     this.rig.resize(width / height);
     this.world.setViewScale(this.rig.viewScale);
+    this.rig.setFar(this.world.fogFar + 1);
   };
 
   private readonly frame = (): void => {
     const now = performance.now();
+    const p0 = this.profileEl ? performance.now() : 0;
+    const frameGap = now - this.lastFrameAt;
     // 切到后台再回来时 dt 会很大，限制一下避免一步跨太远。
-    const dt = Math.min(0.1, (now - this.lastFrameAt) / 1000);
+    const dt = Math.min(0.1, frameGap / 1000);
     this.lastFrameAt = now;
+    const serverNow = this.net.serverNow();
 
     const wasReduced = this.quality.lowDetail;
-    if (this.quality.update(now, document.visibilityState === 'visible')) this.applyQuality(wasReduced);
+    const visible = document.visibilityState === 'visible';
+    this.shadowPacing.sample(now, frameGap, visible);
+    const levelChanged = this.quality.update(now, visible);
+    const resolutionChanged = this.quality.updateResolution(now, visible);
+    if (levelChanged || resolutionChanged) this.applyQuality(wasReduced);
 
     if (this.threatExpiresAt && now >= this.threatExpiresAt) this.resetThreat();
     this.input.update(now);
-    this.hud.duel.frame(this.net.serverNow());
-    this.hud.updateCast(this.net.serverNow());
-    this.local.speedFactor = (this.relics.carriedUntil ? RELIC.speed : 1) * this.movementFactor(this.net.serverNow());
+    this.hud.duel.frame(serverNow);
+    this.hud.updateCast(serverNow);
+    this.local.speedFactor = (this.relics.carriedUntil ? RELIC.speed : 1) * this.movementFactor(serverNow);
 
     const fromX = this.local.x, fromZ = this.local.z;
     const ordinaryRun = this.directionalInput && !this.local.correcting && !this.local.inCombatMotion;
@@ -2857,7 +2918,7 @@ export class Game {
     }
 
     // 怪物按实际收包情况调整显示时刻，其他玩家仍使用固定延迟。
-    const renderTime = this.net.serverNow() - INTERP_DELAY_MS;
+    const renderTime = serverNow - INTERP_DELAY_MS;
     const monsterTime = this.net.monsterTime();
     if (now >= this.nextCrowdAt) {
       this.nextCrowdAt = now + 250;
@@ -2866,9 +2927,15 @@ export class Game {
         id, distance2: (r.x - this.local.x) ** 2 + (r.z - this.local.z) ** 2, foreground: r.view.inForeground,
         pinned: id === this.selectedId || (id === this.attackerId && now < this.attackerUntil),
       });
-      this.foregroundIds = foregroundPlayers(people, this.quality.lowDetail);
+      this.foregroundIds = foregroundPlayers(people, this.quality.lowDetail, this.quality.ultra);
     }
     installPlayerModels(this.remotes, this.foregroundIds, this.quality.lowDetail);
+    // 用上一帧镜头计算视锥；画外的角色保留位置插值和计时器，但跳过骨骼混合。
+    this.rig.camera.updateMatrixWorld();
+    this.frustumMatrix.multiplyMatrices(this.rig.camera.projectionMatrix, this.rig.camera.matrixWorldInverse);
+    this.frustum.setFromProjectionMatrix(this.frustumMatrix);
+    let shadowActive = this.selfView?.activeMotion ?? false;
+    let ambientActive = false;
     let monsters = 0;
     this.nearbyPlayers.length = 0;
     this.world.crowdShadows.begin();
@@ -2886,14 +2953,27 @@ export class Game {
           remote.view.setResting(true); remote.view.turnTo(remote.restAt.x, remote.restAt.z);
         } else if (!remote.restAt) remote.view.setResting(false);
       }
-      remote.view.update(dt, this.rig.screenUp, now);
+      const pos = remote.view.root.position;
+      const dx = pos.x - this.local.x, dz = pos.z - this.local.z;
+      const distance2 = dx * dx + dz * dz;
+      // 本体和可能投进画面的影子都不在镜头内时，整棵模型从主画面与阴影通道一起裁剪。
+      const radius = Math.max(2.5, remote.view.height * .5 + 1);
+      this.cullBox.min.set(pos.x - radius, 0, pos.z - radius);
+      this.cullBox.max.set(pos.x + radius, remote.view.height + 1.2, pos.z + radius);
+      const visible = inView(this.frustum, this.cullBox, this.world.sunSlope);
+      remote.view.root.visible = visible;
+      if (visible && distance2 <= 52 * 52) {
+        if (remote.view.combatMotion) shadowActive = true;
+        else if (remote.view.activeMotion) ambientActive = true;
+      }
+      remote.view.update(dt, this.rig.screenUp, now, visible);
       if (remote.kind === 'player') remote.view.updateShadow(this.world.crowdShadows);
     }
     this.world.crowdShadows.finish();
     for (const drop of this.drops.values()) drop.update(dt, renderTime + INTERP_DELAY_MS, this.rig.screenUp);
     this.updateMerchant(dt);
     this.updateWarehouse(dt);
-    this.relics.update(this.local, this.local.hasMovement, this.selfDead, this.net.serverNow());
+    this.relics.update(this.local, this.local.hasMovement, this.selfDead, serverNow);
     if ((this.quest?.dialog.open || this.military.open) && this.selfFaction) {
       const at = mentorPosition(this.map.size, this.selfFaction);
       const away = Math.hypot(at.x-this.local.x, at.z-this.local.z) > CLIENT_QUEST_INTERACTION_RANGE;
@@ -2908,21 +2988,23 @@ export class Game {
     const phase = this.net.dayPhase();
     this.world.setDayPhase(phase);
     const moving = this.local.hasMovement || this.local.inCombatMotion || this.local.display.awaitingMotion || this.jumpInput === 'pending';
-    this.interactions.update(this.local.x,this.local.z,this.net.serverNow(),dt,this.selfDead,this.selfFaction,this.quality.lowDetail,moving,this.world.lamps);
+    this.interactions.update(this.local.x,this.local.z,serverNow,dt,this.selfDead,this.selfFaction,this.quality.lowDetail,moving,this.world.lamps);
 
     this.marker.update(dt);
     this.ring.update(dt);
     this.floating.update(dt);
     this.sparks.update(dt);
     this.firearmEffects.update(dt);
-    this.hud.setFirearm(this.firearm, this.net.serverNow());
-    this.telegraphs.update(this.net.serverNow());
+    this.hud.setFirearm(this.firearm, serverNow);
+    this.telegraphs.update(serverNow);
     this.updateBossStatus();
     this.rig.update(display.x, display.z, dt, this.local.inCombatMotion || display.preparing);
     // 投影偏移用画布的逻辑尺寸。写完 HUD 后再读取 DOM 宽高会让浏览器同步排版。
     this.combatFeedback?.update(this.rig.camera, now, this.viewport.x, this.viewport.y);
-    this.skillEffects.update(this.net.serverNow(), this.rig.camera, this.selfId, this.selectedId,
+    this.skillEffects.update(serverNow, this.rig.camera, this.selfId, this.selectedId,
       now < this.attackerUntil ? this.attackerId : 0, this.quality.lowDetail);
+    // 移动或附近有动作时阴影按 30 Hz 刷新，静止时 15 Hz；帧耗时偏高时由 ShadowPacing 回退到 15 Hz。
+    this.world.setShadowAmbient(moving || shadowActive || ambientActive, this.shadowPacing.active);
     this.world.update(this.rig.camera, now / 1000, { x: display.x, z: display.z }, dt, this.interactions.sceneryBounds);
     if (this.quality.lowDetail) {
       const camera = this.rig.camera;
@@ -2935,27 +3017,58 @@ export class Game {
       ? Math.hypot(this.local.x - fromX, this.local.z - fromZ) : 0;
     this.updateSteps(dt, keyboardTravel);
     if (this.selfName && !this.selfDead) {
-      const scene = this.soundtrack.update(now,display,this.bossStatus,this.net.serverNow(),cue => this.sound.play(cue),this.interactions.burning,this.world.lamps >= .5);
+      const scene = this.soundtrack.update(now,display,this.bossStatus,serverNow,cue => this.sound.play(cue),this.interactions.burning,this.world.lamps >= .5);
       if (scene) this.sound.setScene(scene);
     }
 
-    const appearance = this.appearanceAvailability(now);
-    this.hud.setAppearanceAvailability(appearance.available, appearance.note);
+    if (this.hud.menuOpen) {
+      const appearance = this.appearanceAvailability(now);
+      this.hud.setAppearanceAvailability(appearance.available, appearance.note);
+    }
 
-    this.mageEffects.update(this.net.serverNow(), this.rig.camera, this.selfId, this.selectedId, this.quality.lowDetail, now);
+    this.mageEffects.update(serverNow, this.rig.camera, this.selfId, this.selectedId, this.quality.lowDetail, now);
+    const p1 = this.profileEl ? performance.now() : 0;
     renderWorld(this.renderer, this.labels, this.world.scene, this.rig.camera);
+    const p2 = this.profileEl ? performance.now() : 0;
+    if (this.profileEl) {
+      this.profileJs += p1 - p0;
+      this.profileRender += p2 - p1;
+      this.profileFrames++;
+      if (!this.profileLastAt) this.profileLastAt = now;
+      const span = now - this.profileLastAt;
+      if (span >= 500) {
+        const n = this.profileFrames, info = this.renderer.info.render, q = this.quality;
+        const marks = new Map(performance.getEntriesByType('mark').map(entry => [entry.name, entry.startTime]));
+        const at = (name: string) => marks.get(name) ?? 0;
+        const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+        const heap = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
+        const initPhases = ['init:0', 'init:setup', 'init:world', 'init:portraits', 'init:fx', 'init:actors',
+          'init:interact', 'init:relics', 'init:hud', 'init:resize'];
+        const initLabels = ['setup', 'world', 'portrait', 'fx', 'actors', 'interact', 'relics', 'hud', 'resize'];
+        const initBreakdown = initLabels.map((label, i) =>
+          `${label} ${Math.round(at(initPhases[i + 1]!) - at(initPhases[i]!))}`).join(' ');
+        this.profileEl.textContent =
+          `fps ${(n * 1000 / span).toFixed(1)}  frame ${(span / n).toFixed(1)}ms  js ${(this.profileJs / n).toFixed(1)}  render ${(this.profileRender / n).toFixed(1)}\n` +
+          `calls ${info.calls}  tris ${info.triangles}  px ${this.renderer.getPixelRatio().toFixed(2)}  canvas ${this.renderer.domElement.width}x${this.renderer.domElement.height}  dpr ${devicePixelRatio}\n` +
+          `quality ${q.ultra ? 'ultra' : q.lowDetail ? 'low' : 'high'}  remotes ${this.remotes.size}  drops ${this.drops.size}\n` +
+          `boot dcl ${Math.round(nav?.domContentLoadedEventEnd ?? 0)}ms  connect ${Math.round(at('mmo:welcome') - at('mmo:enter'))}ms  load ${Math.round(at('mmo:assets') - at('mmo:welcome'))}ms  init ${Math.round(at('mmo:world') - at('mmo:assets'))}ms  mem ${heap ? (heap.usedJSHeapSize / 1048576).toFixed(0) + 'MB' : '-'}\n` +
+          `init ${initBreakdown}  assets ${Math.round(at('mmo:assetsReady') - at('mmo:welcome'))}  map ${Math.round(at('mmo:mapReady') - at('mmo:welcome'))}`;
+        this.profileFrames = 0; this.profileJs = this.profileRender = 0;
+        this.profileLastAt = now;
+      }
+    }
     this.portraits.queue.update();
 
-    this.hud.frame(now, {
-      rtt: this.net.rtt,
-      players: this.remotes.size - monsters + (this.selfView ? 1 : 0),
-      monsters,
-      x: this.local.x,
-      z: this.local.z,
-      yaw: this.selfView?.root.rotation.y ?? 0,
-      dayPhase: phase,
-      corrections: this.local.corrections,
-      serverNow: this.net.serverNow(),
-    });
+    const hudData = this.hudData;
+    hudData.rtt = this.net.rtt;
+    hudData.players = this.remotes.size - monsters + (this.selfView ? 1 : 0);
+    hudData.monsters = monsters;
+    hudData.x = this.local.x;
+    hudData.z = this.local.z;
+    hudData.yaw = this.selfView?.root.rotation.y ?? 0;
+    hudData.dayPhase = phase;
+    hudData.corrections = this.local.corrections;
+    hudData.serverNow = serverNow;
+    this.hud.frame(now, hudData);
   };
 }

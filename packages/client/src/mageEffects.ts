@@ -47,6 +47,17 @@ export class MageEffects {
   update(now: number, camera: THREE.Camera, selfId: number, selectedId: number, low: boolean, frameTime = performance.now()): void {
     // 法术光点贴着杖头和掌心，近景时过大的镜头偏移会让光点脱离挂点。
     this.batch.begin(camera, .025);
+    this.bows.setFocus(selfId, selectedId);
+    let active = false;
+    for (const entry of this.actors.values()) {
+      if ((entry.cast && now < entry.cast.until) || entry.shield > now || entry.frost > now) { active = true; break; }
+    }
+    if (!active) for (const b of this.releases) if (now < b.until) { active = true; break; }
+    if (!active && !this.bows.hasActive) {
+      this.batch.clearCameraOffset();
+      this.batch.end();
+      return;
+    }
     let enhanced = 0;
     for (const [id, entry] of this.actors) {
       const { actor, cast, shield, frost } = entry;
@@ -134,7 +145,6 @@ export class MageEffects {
       }
     }
     this.batch.clearCameraOffset();
-    this.bows.setFocus(selfId, selectedId);
     this.bows.update(this.batch, low, frameTime);
     this.batch.end();
   }

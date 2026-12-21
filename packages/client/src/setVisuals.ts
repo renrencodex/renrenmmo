@@ -3,7 +3,7 @@ import { MilitaryGlow } from './militaryGlow';
 import { EQUIPMENT_SETS, setEffects, qualifyingPieces } from '@mmo/shared';
 import type { Equipment, SetGlowDef, SetId } from '@mmo/shared';
 
-export interface SetGlowChoice {
+interface SetGlowChoice {
   set: SetId;
   pieces: number;
   glow: SetGlowDef;

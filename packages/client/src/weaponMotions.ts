@@ -5,7 +5,7 @@ import axeCarry from './axeCarry.json';
 import axeGuard from './axeGuard.json';
 
 export type MotionStyle = 'staff' | 'two-hand';
-export type MotionPair = { full: THREE.AnimationAction; upper: THREE.AnimationAction };
+type MotionPair = { full: THREE.AnimationAction; upper: THREE.AnimationAction };
 // 侧倾转弯仍沿用前跑步态。横移和后退各自匹配烘焙时使用的躯干、腿部动作。
 const carryByBase = new Map(Object.entries(axeCarry));
 carryByBase.set('Jog_Fwd_LeanL_Loop', axeCarry.Jog_Fwd_Loop);

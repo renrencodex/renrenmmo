@@ -90,7 +90,11 @@ export class ActionBar {
   private selected = 0;
   private pending: ActionBinding | undefined;
   private state: ActionAvailability = { hp: 0, maxHp: 1, level: 1, items: {}, cooldowns: {}, potionReadyAt: 0 };
-  private readonly cells: { button: HTMLButtonElement; count: HTMLElement; seconds: HTMLElement }[] = [];
+  private readonly cells: {
+    button: HTMLButtonElement; count: HTMLElement; seconds: HTMLElement;
+    unavailable: boolean; cooling: boolean; cooldown: string; ariaDisabled: string | null;
+    reason: string | null; description: string;
+  }[] = [];
 
   constructor() {
     this.element.className = 'action-slots';
@@ -127,7 +131,8 @@ export class ActionBar {
         else this.bindings[i] = binding;
         this.dragFrom = undefined; this.save(); this.render();
       };
-      this.cells.push({ button, count, seconds }); this.element.append(button);
+      this.cells.push({ button, count, seconds, unavailable: false, cooling: false, cooldown: '', ariaDisabled: null, reason: null, description: '' });
+      this.element.append(button);
     }
     this.render();
   }
@@ -146,7 +151,8 @@ export class ActionBar {
     try { localStorage.setItem(this.storageKey, JSON.stringify(this.bindings)); } catch { /* 隐私模式仍保留本次会话的设置。 */ }
   }
   private render(): void {
-    this.cells.forEach(({ button, count, seconds }, i) => {
+    this.cells.forEach((cell, i) => {
+      const { button, count, seconds } = cell;
       const binding = this.bindings[i];
       const label = binding?.kind === 'item' ? compactItems[binding.id] ?? ITEMS[binding.id].name
         : binding ? this.label(binding) : '设置';
@@ -154,8 +160,21 @@ export class ActionBar {
       button.replaceChildren(binding ? bindingIcon(binding) : uiText('empty-slot', '+'),
         uiText('hud-key', keyFor(i)), count, seconds, uiText('hud-action-label', label));
       button.setAttribute('aria-keyshortcuts', keyFor(i));
+      cell.reason = null;
+      cell.description = binding ? this.describe(binding) : '';
     });
     this.update(this.state, performance.now());
+  }
+  private describe(binding: ActionBinding): string {
+    if (binding.kind === 'skill') {
+      const skill = SKILLS[binding.id];
+      return skillDescription(binding.id, this.pistol)
+        + (skill.focusCost ? ` 消耗 ${skill.focusCost} 专注。` : '')
+        + (skill.manaCost ? ` 消耗 ${skill.manaCost} 法力。` : '')
+        + ` ${skill.level} 级解锁，冷却 ${skill.cooldownMs / 1000} 秒。`
+        + (skill.cost ? `消耗 ${skill.cost} 战技徽记。` : '不消耗物品。');
+    }
+    return ITEMS[binding.id].description ?? (binding.id === 'bandage' ? '脱战站定后使用。' : '');
   }
   activate(index: number): void {
     if (this.editor.open) return;
@@ -181,23 +200,32 @@ export class ActionBar {
   }
   update(state: ActionAvailability, now: number): void {
     this.state = state;
-    this.cells.forEach(({ button, count, seconds }, i) => {
+    for (let i = 0; i < this.cells.length; i++) {
+      const cell = this.cells[i]!;
+      const { button, count, seconds } = cell;
       const binding = this.bindings[i];
       const reason = binding ? this.unavailable(binding, now) : '';
       const until = !binding ? 0 : binding.kind === 'skill' ? Math.max(state.cooldowns[binding.id] ?? 0, isMageSpell(binding.id) ? state.spellReadyAt ?? 0 : 0) : state.potionReadyAt;
       const left = Math.max(0, until - now);
       const duration = binding?.kind === 'skill' ? SKILLS[binding.id].cooldownMs : POTION_COOLDOWN_MS;
-      button.classList.toggle('unavailable', !!reason); button.classList.toggle('cooling', left > 0);
-      button.style.setProperty('--cooldown', `${Math.min(100, left / duration * 100)}%`);
+      const unavailable = !!reason;
+      if (cell.unavailable !== unavailable) { cell.unavailable = unavailable; button.classList.toggle('unavailable', unavailable); }
+      const cooling = left > 0;
+      if (cell.cooling !== cooling) { cell.cooling = cooling; button.classList.toggle('cooling', cooling); }
+      const cooldown = left > 0 ? `${Math.min(100, left / duration * 100)}%` : '0%';
+      if (cell.cooldown !== cooldown) { cell.cooldown = cooldown; button.style.setProperty('--cooldown', cooldown); }
       const quantity = binding?.kind === 'item' ? String(state.items[binding.id] ?? 0) : '';
       const countdown = left ? String(Math.ceil(left / 1000)) : '';
       if (count.textContent !== quantity) count.textContent = quantity;
       if (seconds.textContent !== countdown) seconds.textContent = countdown;
-      const description = binding?.kind === 'skill' ? skillDescription(binding.id, this.pistol) + (SKILLS[binding.id].focusCost ? ` 消耗 ${SKILLS[binding.id].focusCost} 专注。` : '') + (SKILLS[binding.id].manaCost ? ` 消耗 ${SKILLS[binding.id].manaCost} 法力。` : '') + ` ${SKILLS[binding.id].level} 级解锁，冷却 ${SKILLS[binding.id].cooldownMs / 1000} 秒。${SKILLS[binding.id].cost ? `消耗 ${SKILLS[binding.id].cost} 战技徽记。` : '不消耗物品。'}` : binding?.kind === 'item' ? ITEMS[binding.id].description ?? (binding.id === 'bandage' ? '脱战站定后使用。' : '') : '';
-      const title = binding ? `${keyFor(i)} · ${this.label(binding)} ${description} ${reason}` : `${keyFor(i)} · 空快捷格，点击设置`;
-      if (button.title !== title) { button.title = title; button.setAttribute('aria-label', title); }
-      if (button.getAttribute('aria-disabled') !== String(!!reason)) button.setAttribute('aria-disabled', String(!!reason));
-    });
+      if (cell.reason !== reason) {
+        cell.reason = reason;
+        const title = binding ? `${keyFor(i)} · ${this.label(binding)} ${cell.description} ${reason}` : `${keyFor(i)} · 空快捷格，点击设置`;
+        if (button.title !== title) { button.title = title; button.setAttribute('aria-label', title); }
+      }
+      const ariaDisabled = String(unavailable);
+      if (cell.ariaDisabled !== ariaDisabled) { cell.ariaDisabled = ariaDisabled; button.setAttribute('aria-disabled', ariaDisabled); }
+    }
   }
   assignItem(id: ActionBinding & { kind: 'item' }): void { this.pending = id; this.openEditor(0, true); }
   private openEditor(index = 0, keepPending = false): void {

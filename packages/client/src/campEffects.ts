@@ -4,7 +4,7 @@ interface House { x: number; z: number; w: number; d: number; door: string }
 type Lamp = { x: number; z: number; y: number; flame?: THREE.Sprite; body?: THREE.Object3D };
 
 /** 以门洞的实际起始格为准。奇数宽的屋子，门洞中心和墙体中心相差半米。 */
-export function doorway(house: House) {
+function doorway(house: House) {
   const { x,z,w,d,door } = house;
   return {
     x: door === 'west' ? x-.18 : door === 'east' ? x+w+.18 : x+Math.floor(w/2),
@@ -27,6 +27,7 @@ export class CampEffects {
   private disposed = false;
   private elapsed = 0;
   private burstLeft = 0;
+  private sparksShown = false;
   private burstAt = new THREE.Vector3();
   constructor(scene: THREE.Scene, objects: readonly FireSite[],
     url=(file:string)=>`${import.meta.env.BASE_URL}effects/${file}`, houses: readonly House[] = []) {
@@ -133,34 +134,43 @@ export class CampEffects {
         for (const sprite of sprites) sprite.visible=false;
         continue;
       }
-      const d = Math.hypot(object.x - x, object.z - z);
+      const dx = object.x - x, dz = object.z - z;
+      const d = Math.sqrt(dx * dx + dz * dz);
       if (d < distance) {
         distance = d;
         closest = object;
       }
-      sprites.forEach((s, i) => {
-        s.visible = d < (reduced ? 16 : 28) && (!reduced || i === 0);
-        if (!s.visible) return;
+      for (let i = 0; i < sprites.length; i++) {
+        const s = sprites[i]!;
+        const visible = d < (reduced ? 16 : 28) && (!reduced || i === 0);
+        if (s.visible !== visible) s.visible = visible;
+        if (!visible) continue;
         const phase = this.elapsed * (2.1 + i * 0.17) + i * 2;
         s.position.set(object.x + Math.sin(phase) * .085, .64 + i * .06, object.z + Math.cos(phase) * .085);
         s.scale.set(.92 + Math.sin(phase * 1.7) * .095, 1.16 + Math.cos(phase) * .14, 1);
         s.material.rotation = Math.cos(phase)*.16;
         s.material.opacity = i === 0 ? .98 : .49;
-      });
+      }
     }
     if (this.glow) {
-      this.glow.visible = !reduced && night > .001;
+      const visible = !reduced && night > .001;
+      if (this.glow.visible !== visible) this.glow.visible = visible;
       this.glow.material.uniforms.strength.value = night*.34;
     }
     // 同一盏无阴影局部光供门灯、铁匠和营火共用。远处和低画质只保留自发光。
     let nearby: Lamp | undefined;
     for (const lamp of this.lamps) {
-      const d = Math.hypot(lamp.x-x,lamp.z-z);
+      const dx = lamp.x - x, dz = lamp.z - z;
+      const d = Math.sqrt(dx * dx + dz * dz);
       if (lamp.body && lamp.flame) {
-        lamp.body.visible = d < 36;
-        lamp.flame.visible = d < 32 && night > .001;
-        lamp.flame.scale.set(.48,.46,1);
-        lamp.flame.material.opacity = night * (.92 + Math.sin(this.elapsed*4)*.08);
+        const bodyVisible = d < 36;
+        if (lamp.body.visible !== bodyVisible) lamp.body.visible = bodyVisible;
+        const flameVisible = d < 32 && night > .001;
+        if (lamp.flame.visible !== flameVisible) lamp.flame.visible = flameVisible;
+        if (flameVisible) {
+          lamp.flame.scale.set(.48,.46,1);
+          lamp.flame.material.opacity = night * (.92 + Math.sin(this.elapsed*4)*.08);
+        }
       }
       if (night > .001 && d < distance && d < 9) { distance=d; nearby=lamp; }
     }
@@ -170,16 +180,24 @@ export class CampEffects {
     this.light.visible = this.light.intensity > 0;
     if (nearby) this.light.position.set(nearby.x,nearby.y,nearby.z+.16);
     else if (closest) this.light.position.set(closest.x,.9,closest.z);
-    this.sparks.forEach((s, i) => {
-      s.visible =
-        this.burstLeft > 0 && (!reduced || i < 4) && Math.hypot(x - this.burstAt.x, z - this.burstAt.z) < 24;
-      if (!s.visible) return;
-      const t = 0.65 - this.burstLeft,
-        a = i * 2.4;
-      s.position.set(this.burstAt.x + Math.sin(a) * t, this.burstAt.y + t * 1.8 - t * t * 2, this.burstAt.z + Math.cos(a) * t);
-      s.scale.setScalar(0.1);
-      s.material.opacity = this.burstLeft / 0.65;
-    });
+    if (this.burstLeft > 0) {
+      const near = Math.hypot(x - this.burstAt.x, z - this.burstAt.z) < 24;
+      for (let i = 0; i < this.sparks.length; i++) {
+        const s = this.sparks[i]!;
+        const visible = near && (!reduced || i < 4);
+        if (s.visible !== visible) s.visible = visible;
+        if (!visible) continue;
+        const t = 0.65 - this.burstLeft,
+          a = i * 2.4;
+        s.position.set(this.burstAt.x + Math.sin(a) * t, this.burstAt.y + t * 1.8 - t * t * 2, this.burstAt.z + Math.cos(a) * t);
+        s.scale.setScalar(0.1);
+        s.material.opacity = this.burstLeft / 0.65;
+      }
+      this.sparksShown = true;
+    } else if (this.sparksShown) {
+      this.sparksShown = false;
+      for (const s of this.sparks) s.visible = false;
+    }
   }
   dispose(): void {
     this.disposed = true;

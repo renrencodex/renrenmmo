@@ -4,6 +4,8 @@ type MoveKey = 'KeyW' | 'KeyA' | 'KeyS' | 'KeyD' | 'KeyQ' | 'KeyE';
 const LOOK_AHEAD = 4;
 const RENEW_DISTANCE = 1.5;
 const RENEW_INTERVAL_MS = 150;
+/** 转动镜头改变奔跑方向时不必等满续行间隔，40 毫秒就能跟上新的朝向。 */
+const HEADING_REFRESH_MS = 40;
 const HEADING_CHANGE = 8 * Math.PI / 180;
 /** 方向输入每次只找附近的小路；点地移动仍使用寻路器的完整预算。 */
 export const DIRECTIONAL_PATH_MAX_EXPANSIONS = 256;
@@ -125,7 +127,7 @@ export function sameHeading(a: Point, b: Point): boolean {
   return Math.abs(delta) < HEADING_CHANGE;
 }
 
-/** 接近或跳过短目标时续行，镜头改向时按 150 毫秒节流。 */
+/** 接近或跳过短目标时续行；镜头改向 40 毫秒内即可跟随，同方向续行仍按 150 毫秒节流。 */
 export function shouldRefreshKeyboardGoal(
   lastGoal: Point | null, lastDirection: Point | null, lastAt: number,
   from: Point, direction: Point, now: number, keyChanged = false,
@@ -133,10 +135,13 @@ export function shouldRefreshKeyboardGoal(
   // 按键边沿只来一次。相反方向的输入必须能立刻脱离墙面，即使上次寻路失败。
   if (keyChanged && lastDirection &&
     (Math.abs(direction.x - lastDirection.x) > 1e-3 || Math.abs(direction.z - lastDirection.z) > 1e-3)) return true;
+  // 没有可用目标（例如贴着长墙走不动）时仍按 150 毫秒重试，避免连续寻路空转。
+  if (!lastGoal || !lastDirection) return !Number.isFinite(lastAt) || now - lastAt >= RENEW_INTERVAL_MS;
+  if (now - lastAt < HEADING_REFRESH_MS) return false;
+  if (!sameHeading(lastDirection, direction)) return true;
   if (now - lastAt < RENEW_INTERVAL_MS) return false;
-  if (!lastGoal || !lastDirection) return true;
   const remainingX = lastGoal.x - from.x, remainingZ = lastGoal.z - from.z;
   // 跳跃可能越过四米短目标；目标在身后时不能再等“接近目标”才续跑。
-  return !sameHeading(lastDirection, direction) || remainingX * direction.x + remainingZ * direction.z <= 0 ||
+  return remainingX * direction.x + remainingZ * direction.z <= 0 ||
     Math.hypot(remainingX, remainingZ) <= RENEW_DISTANCE;
 }

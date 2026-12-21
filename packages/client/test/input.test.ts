@@ -195,9 +195,9 @@ it('竖屏保留轻点和按住移动，转成横屏时取消旧手势', () => {
   const third = { ...first, pointerId: 43 };
   canvas.dispatchEvent(Object.assign(new Event('pointerdown'), third));
   const now = performance.now();
-  input.update(now + 121);
+  input.update(now + 71);
   expect(moves).toHaveBeenCalledTimes(2);
-  input.update(now + 320);
+  input.update(now + 171);
   expect(moves).toHaveBeenCalledTimes(3);
   canvas.dispatchEvent(Object.assign(new Event('pointerup'), { ...third, buttons: 0 }));
   expect(pick).toHaveBeenCalledTimes(2);

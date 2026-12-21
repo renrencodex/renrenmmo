@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { freezeTransforms } from './staticObject';
 
 /** 仅在独立加载的矿场模型上使用。掉落实例和行囊图标保留原配色。 */
 export function silverOre(source: THREE.Object3D) {
@@ -44,7 +45,7 @@ export function assembleVein(source: THREE.Object3D, core: boolean) {
   return vein;
 }
 
-export type StrikePoint = { x: number; y: number; z: number };
+type StrikePoint = { x: number; y: number; z: number };
 type WorkSite = { x: number; z: number; at: {x:number;z:number}; rockHeight?: number };
 
 /** 两岸沿用天然岩石做矿床，最近的站位离岩心仅一米。
@@ -98,6 +99,7 @@ export function exposedSeam(source: THREE.Object3D, site: WorkSite) {
   const foot=crystal.clone();
   foot.position.y-=.4;
   root.add(foot);
+  freezeTransforms(root);
   let lastBeat = -Infinity, strikes = 0, dim = false, pulse = 0;
   // 只有服务端确认采空才塌落。凿痕随击打加深，打断后一段时间内自行消退。
   function update(now:number, depleted:boolean) {
@@ -109,6 +111,7 @@ export function exposedSeam(source: THREE.Object3D, site: WorkSite) {
     dim = depleted;
     root.scale.y = depleted ? .56 : 1;
     root.position.y = point.y*root.scale.y;
+    root.updateMatrix();
     for (const {material,base,glow} of layers) {
       material.color.copy(base).multiplyScalar(depleted ? .27 : 1-mark);
       material.emissive.copy(glow).multiplyScalar(depleted ? 0 : 1-mark);

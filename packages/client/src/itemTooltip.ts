@@ -27,15 +27,15 @@ const POINTER_OFFSET = 16;
 const EDGE_GAP = 8;
 const TOOLTIP_ID = 'item-tooltip';
 
-export type ItemTooltipTone = 'good' | 'bad' | 'muted';
+type ItemTooltipTone = 'good' | 'bad' | 'muted';
 
-export interface ItemTooltipStat {
+interface ItemTooltipStat {
   tone?: ItemTooltipTone;
   label: string;
   value: string;
 }
 
-export interface ItemTooltipComparison {
+interface ItemTooltipComparison {
   label: string;
   before: string;
   after: string;
@@ -43,7 +43,7 @@ export interface ItemTooltipComparison {
   tone: Exclude<ItemTooltipTone, 'muted'>;
 }
 
-export interface ItemTooltipSet {
+interface ItemTooltipSet {
   name: string;
   pieces: number;
   total: number;
@@ -51,7 +51,7 @@ export interface ItemTooltipSet {
   bonuses: readonly { pieces: number; name: string; description: string; active: boolean }[];
 }
 
-export interface ItemTooltipModel {
+interface ItemTooltipModel {
   item: ItemId;
   name: string;
   quality: Quality;
@@ -67,7 +67,7 @@ export interface ItemTooltipModel {
   sellPrice?: string;
 }
 
-export interface ItemTooltipRequest {
+interface ItemTooltipRequest {
   item: ItemId;
   count?: number;
   /** 只有人物纸娃娃和动作栏当前武器才是真正穿在身上的这一件。 */

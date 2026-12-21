@@ -4,7 +4,7 @@ import { terrainLayers } from './terrain';
 import type { TerrainLayerData } from './terrain';
 
 export interface MapAtlases { mini: HTMLCanvasElement | null; world: HTMLCanvasElement | null }
-export interface PreparedMap { map: GameMap; atlases: MapAtlases; terrainData: TerrainLayerData }
+interface PreparedMap { map: GameMap; atlases: MapAtlases; terrainData: TerrainLayerData }
 let cached: { seed: number; promise: Promise<PreparedMap> } | null = null;
 
 function copyAtlas(bitmap: ImageBitmap | ImageData): HTMLCanvasElement | null {

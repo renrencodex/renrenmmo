@@ -263,8 +263,8 @@ pnpm capacity --count 1000 --suite   # 独立测试服常规验收 Tick P95/P99 
 
 - 地表坡度、落叶和脚印图集的维护源在查看器的 `scripts/ground.mjs` 与 `src/lib/groundSurface.js`。用 `node tools/models/build-ground.mjs` 同步，按 README 在两个仓库执行生成与只读核对。不要直接编辑 `ground.generated.ts`。脚印按已显示的玩家骨骼落地判定，不能依赖音效计时器、移动快照逐帧盖印或引入服务端轨迹。路肩和林下装饰用各区块独立随机源。
 - 跳跃脚印只读已确认的 `combatMotion.to` 与 `until`。在动作自然结束、切回跑步前取双脚姿势，远端额外等待 `INTERP_DELAY_MS` 对齐画面。不能在预测期间或进入 `Jump_Land` 片段时直接盖印。视野中断、死亡、传送和取消预测时清理待显示印迹。
-- 地表的湿度、冠层、草密度、车辙和反射高度图来自图鉴 `src/lib/ecology.ts`，按世界格心取样。用 `node tools/models/import-isle.mjs` 导入并加 `--check` 比对。新增的生境装饰不应改变原地图的随机数顺序。批次裁剪紧缩实例时矩阵和颜色一起恢复，保留整批的包围盒和投影余量。
-- 屏幕内的静态景物在所有画质下共用精细模型。自然物按 16 米区块合批，裁剪须包含日光投影。外围地图按 64 米区块优先加载镜头内的景物，复用同一张地图的 `SceneryResources`，卸载区块时只释放实例。树木、岩石按单个素材是否可用选择备用造型，保留地图种子随机数的消费顺序。
+- 地表的湿度、冠层、草密度、车辙和反射高度图来自图鉴 `src/lib/ecology.ts`，按世界格心取样。用 `node tools/models/import-isle.mjs` 导入并加 `--check` 比对。新增的生境装饰不应改变原地图的随机数顺序。批次裁剪紧缩实例时矩阵和颜色一起恢复，保留整批的包围盒和投影余量；实例包围盒用扁平 `Float32Array` 存储，整批都在视锥内时跳过逐实例裁剪并恢复完整实例数。参与裁剪的实例缓冲使用 `DynamicDrawUsage`，移动镜头时只通过 `addUpdateRange` 上传发生变化的实例区间，不要改回整批 `needsUpdate`，否则每帧整批上传会让移动帧耗时翻倍。
+- 屏幕内的静态景物在所有画质下共用精细模型。每个 `Scenery` 按所在区块大小合批（主地图 32 米，外围区块 64 米整块合批），实例仍逐个按包围盒裁剪，裁剪须包含日光投影；已加载但不可见的区块只隐藏并跳过逐批更新，超出范围才卸载。外围地图按 64 米区块优先加载镜头内的景物，复用同一张地图的 `SceneryResources`，卸载区块时只释放实例。树木、岩石按单个素材是否可用选择备用造型，保留地图种子随机数的消费顺序。
 - 村庄和哨站的 12 栋房屋以 `shared/src/houseCatalog.json` 定义占地、门向和风格，`map.ts` 的 `houseRoom`、`houseDoorCells`、`houseFurniture` 决定可走格和家具阻挡。改房屋布局要同步更新 `tools/models/build-village.mjs`、生成的外观／室内 GLB 与清单，并递增 `MAP_LAYOUT_VERSION`；只改房屋不能重置独立的宝箱布局版本。客户端 `villageBuildings.ts` 按相机视野分帧装配外观，装配完成后保持精细模型。靠近门口加载室内，进屋后淡出屋顶和镜头侧墙。
 - 静态交互点和阻挡一起在 `shared/src/worldObjects.ts` 生成，不是移动实体，不进入二进制快照。改布局时更新 `MAP_LAYOUT_VERSION`；操作点必须可走且能从村庄到达。
 - 野外营火的点火、两类营火的休息和宝箱开启统一用 `LocalPlayer.atInteractionStance` 复核普通交互范围。按钮须等本次选择和本地停步之后的本人站定快照才启用，点击时再检查一次。`moveTo` 在服务器步进时处理，即使客户端一帧走完，也要排除起步后不足一个 `TICK_MS` 的快照。只接受明确操作，不能自动提交或重试。途中手动选敌或受伤时，清理尚未提交的操作条和采集等待，保留已发出的请求、读条、结算和新目标。
@@ -313,6 +313,19 @@ pnpm capacity --count 1000 --suite   # 独立测试服常规验收 Tick P95/P99 
 **进入世界的流程**
 
 `server/src/index.ts` 的 `enter()` 里，读完会话和存档之后的那一段（检查是否已在线、顶号、`world.join`）中间没有 `await`，这样同一个账号的两个连接不会交错。往这一段里加异步操作会引入竞态。
+
+**客户端首屏与加载**
+
+- `main.ts` 只静态保留登录界面所需模块；three.js、场景与角色资源、`Game`、`Hud` 及面板、`prepareMap`、`characterEditor` 和背包 `CharacterPreview` 必须通过动态 `import()` 加载，避免重新进入登录首屏主包。新增游戏内模块不要从 `main.ts` 静态导入。
+- 首屏渲染后的空闲回调并行预加载 HUD、场景资源和默认种子（`DEFAULT_MAP_SEED`）的地图；服务端 `MAP_SEED` 默认值共用该常量。预加载失败须清空缓存允许重试，后台预加载不能产生未处理拒绝。
+- 生产静态服务（`static.ts`）对文本类资源提供 brotli 与 gzip、`.glb` 提供 gzip，带哈希的 `/assets/` 一年 immutable，入口和其他文件 `no-cache` 加 ETag；本地预览服务器保持同样的 ETag/304、gzip 与哈希长缓存。新增资源类型要同步两处压缩与类型表。
+- `Game.stop()` 必须清空它写到长生命周期 `Hud` 和面板上的全部回调，并释放场景自带网格与材质；新增回调要同时补上停止时的清理。
+- 阴影只在离散事件或 15 Hz（静止）/ 30 Hz（移动或附近有动作）刷新，不要因为玩家移动调用 `markShadowDirty()` 逐帧重绘；移动或动作期间的 30 Hz 由 `ShadowPacing` 按帧耗时决定，持续慢于约 55 帧时回退到 15 Hz 并在稳定后退避重试，后台节流不计入。新增场景批次要保留 `Scenery` 的近处投影裁剪，避免整批远处实例进入阴影通道。精细和自动档的慢帧兜底由 `RenderQuality.updateResolution` 只调内部像素比，不改阴影和特效档位。
+- WebGL 画布不要启用 `desynchronized`：内嵌 WebView 与混合显卡环境下低延迟交换链可能停在旧帧，表现为地面等大面积内容不刷新（WebGL 缓冲本身正常）。高像素比或触屏仍关闭多重采样。
+- 头顶名称和场景标签通过 `WorldLabel` 挂在原对象上，由 `GameScene` 在 WebGL 更新世界矩阵时一并收集，`renderWorld` 只投影收集到的标签；`LabelRenderer` 缓存每个标签的 `display`、`transformOrigin`、`transform` 与 `zIndex`，只在变化时写 DOM，画面外标签设为 `display: none`；`.label-layer > *` 使用 `will-change: transform` 交给合成器更新，带 `noLabels` 的子树整棵跳过，新增标签须保留这些缓存。小地图重绘只裁取当前 64 米范围的底图，不要把整张底图缩放后交给浏览器裁剪。
+- 同一性别的服装包共享同一套绑定空间：`canonicalizeSkins` 用各分区与统一逆绑定矩阵之间的整体相似变换烘焙几何体，`shareSkeletons` 合并克隆后骨骼与逆绑定矩阵相同的骨架，使同一角色的全部蒙皮网格每帧只更新一次骨骼贴图。`rebuildWorn` 把所有已穿戴的蒙皮分区按「骨架 + 材质」用 `plainGeometry` + `mergeSkinnedGeometry` 合并：同一件服装内相同源材质、不同槽位染色结果相同（由 `outfitTintKey` 判定，含军装花纹档位与系列染色）的部件会并成一个网格，装备变化后立即重建；每个槽位仍保留 `item_<物品>` 或 `npc_outfit` 分组。合并生成的几何体带 `userData.ownedGeometry`，重建或清空外观时必须释放；`plainGeometry` 结果按源几何体只读缓存，不要修改或释放。无法确认变换一致的分区必须保持原样；移除装备时用 `disposeUnusedSkeletons` 只释放已无网格引用的骨架。眼球和眉毛不进入阴影通道，避免无效投影绘制。
+- 房屋的屋外视角由按材质合并的外壳（外墙、屋顶与外部细节）绘制，占位房屋也按墙面和屋顶合并；进屋后隐藏外壳，改用原始屋顶与各面墙的淡出副本，外部细节保持独立显示，`WindowLights` 只绑定外墙玻璃。室内地板（名为 `floor`）不进入阴影通道；`fadeTo` 已到位时直接返回，避免每帧重复写材质和投影开关。
+- 脚印实例只在集合变化时重写并上传矩阵，淡出透明度约按 30 Hz 刷新；没有可见脚印也没有新印迹时整段跳过。
 
 **数据库**
 

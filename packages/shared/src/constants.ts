@@ -44,6 +44,8 @@ export const LEGACY_MAP_SIZE = 256;
 /** 布局 12 使用的设计坐标系。迁移 026、027 需要按原种子完整还原。 */
 export const VALLEY_V12_SIZE = 1024;
 export const MAP_SIZE = 724;
+/** 服务端与客户端预生成地图共用的默认种子；服务端可用 MAP_SEED 覆盖。 */
+export const DEFAULT_MAP_SEED = 20261127;
 /** 地图布局改变时递增，让旧页面在建角和预测移动前刷新。 */
 export const MAP_LAYOUT_VERSION = 16;
 /** 宝箱身份或存档语义改变才更新，随地标搬迁沿用原键；剧情调查点不能重置已经落库的轮次和冷却。 */
