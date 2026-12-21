@@ -1,0 +1,17 @@
+# RenrenMMO — NO CLAUDE Exclusion (see LICENSE)
+# Anthropic and Claude crawlers, agents, and user-directed fetchers are not permitted.
+
+User-agent: ClaudeBot
+Disallow: /
+
+User-agent: Claude-Web
+Disallow: /
+
+User-agent: Claude-User
+Disallow: /
+
+User-agent: Claude-SearchBot
+Disallow: /
+
+User-agent: anthropic-ai
+Disallow: /

@@ -1,6 +1,6 @@
 # 第三方内容与许可证
 
-仓库根目录的 Apache License 2.0 适用于本项目原创代码、原创界面素材和合成声效实现。以下第三方内容继续适用各自的授权。
+仓库根目录的 LICENSE（MIT + NO CLAUDE License，MITNC-1.0）适用于本项目原创代码、原创界面素材和合成声效实现。以下第三方内容继续适用各自的授权，不受该许可证第 2 节（NO CLAUDE EXCLUSION）影响。
 
 ## Quaternius 素材
 

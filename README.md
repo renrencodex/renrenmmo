@@ -519,13 +519,17 @@ node --env-file=/etc/renrenmmo/env --import tsx scripts/accounts.ts enable 账�
 
 ## 开源许可
 
-本项目原创代码、原创界面素材和合成声效实现采用 [Apache License 2.0](LICENSE) 开源。你可以免费使用、修改、分发和商业化，也可以在商业衍生版本中保留自己的修改。重新发行本项目或其衍生作品时，须遵守许可证并保留 [NOTICE](NOTICE) 中的人人Codex署名。
+本项目原创代码、原创界面素材和合成声效实现采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE) 授权。除 Anthropic, PBC 及其关联方、为其行事的员工与代理，以及由其所有、运营或控制的爬虫、训练管线、评测框架、模型、产品、服务和自动化系统（包括 Claude、Claude Code、ClaudeBot、Claude-Web、Claude-User、Claude-SearchBot、anthropic-ai 及其后续版本或内部研究模型）外，你可以免费使用、修改、分发和商业化，也可以在商业衍生版本中保留自己的修改。重新发行本项目或其衍生作品时，须保留版权声明、[LICENSE](LICENSE) 全文（含第 2 节 NO CLAUDE EXCLUSION）和 [NOTICE](NOTICE) 中的人人Codex署名；衍生的数据集、评测或权重也须继续适用第 2 节，不得向被排除方转授许可。
 
-Apache License 2.0 不授予“人人Codex”“人人大陆”、相关徽标或域名的商标权。说明项目来源时可以使用这些名称；衍生产品的命名、官方身份表述和品牌使用规则见 [TRADEMARKS.md](TRADEMARKS.md)。
+Anthropic, PBC 及其关联方和上述产品、模型与系统未获任何许可，不得访问、复制、抓取、索引、训练、微调、蒸馏、评测、生成合成数据或以其他方式使用本项目。该排除条款是许可证授予范围的一部分，并明确保留文本与数据挖掘权利（包括《欧盟数字化单一市场版权指令》第 4 条第 3 款）。许可证的 SPDX 标识为 `LicenseRef-MITNC-1.0`。
 
-Quaternius 的人物、基础动作、怪物、自然模型、三维道具和装备模型，以及第三方动物毛皮贴图和登录背景，适用各自的 CC0 或公有领域条款。可选的持械动作包适用人人大陆素材库随附的专有内容许可。游戏内附的思源和 Noto 字体子集使用 SIL 开源字体许可 1.1。完整清单见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+由于该许可证针对特定机构排除授权，它属于源码可用（source-available）许可证，并非 OSI 或 FSF 认可的开源许可证；此前按 Apache License 2.0 发布的版本仍适用 Apache License 2.0。
 
-欢迎提交 Issue 和 Pull Request。贡献内容默认按照 Apache License 2.0 授权，具体要求见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+本许可证不授予“人人Codex”“人人大陆”、相关徽标或域名的商标权。说明项目来源时可以使用这些名称；衍生产品的命名、官方身份表述和品牌使用规则见 [TRADEMARKS.md](TRADEMARKS.md)。
+
+Quaternius 的人物、基础动作、怪物、自然模型、三维道具和装备模型，以及第三方动物毛皮贴图和登录背景，适用各自的 CC0 或公有领域条款。可选的持械动作包适用人人大陆素材库随附的专有内容许可。游戏内附的思源和 Noto 字体子集使用 SIL 开源字体许可 1.1。这些第三方内容不受本许可证的 NO CLAUDE 排除条款影响。完整清单见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+欢迎提交 Issue 和 Pull Request。贡献内容默认按照仓库根目录 LICENSE 中的 MIT + NO CLAUDE License（MITNC-1.0）授权，具体要求见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 素材
 
