@@ -133,7 +133,10 @@ export class QuestView {
   private nearX = NaN;
   private nearZ = NaN;
   private nearDead = false;
-  private actionSignature = '';
+  private actionSignature = -1;
+  private hintActions = -1;
+  private hintMine?: { object: import('@mmo/shared').WorldObject; arrived: () => void };
+  private hintVisit: QuestLandmark | null = null;
   private disposed = false;
   private mineVisit?: { object: import('@mmo/shared').WorldObject; arrived: () => void };
   navigateMine(object: import('@mmo/shared').WorldObject, arrived: () => void): void {
@@ -343,10 +346,13 @@ export class QuestView {
   update(x: number, z: number, _now: number, dead: boolean, dt: number, moving = false): void {
     this.x = x; this.z = z; this.moving = moving;
     // 导师和悬赏官离角色很远时看不到，暂停骨骼动画，靠近后再恢复。
-    if (distance(this.mentorPoint, x, z) < 70) this.mentor.update(dt);
-    if (distance(this.officerPoint, x, z) < 70) this.officer.update(dt);
+    const mentorDx = x - this.mentorPoint.x, mentorDz = z - this.mentorPoint.z;
+    if (mentorDx * mentorDx + mentorDz * mentorDz < 70 * 70) this.mentor.update(dt);
+    const officerDx = x - this.officerPoint.x, officerDz = z - this.officerPoint.z;
+    if (officerDx * officerDx + officerDz * officerDz < 70 * 70) this.officer.update(dt);
     // 位置几乎没变时复用视线检查结果，站定时不必每帧为三个 NPC 各查一次寻路视线。
-    if (dead !== this.nearDead || !(Math.abs(x - this.nearX) <= 0.05 && Math.abs(z - this.nearZ) <= 0.05)) {
+    const moved = dead !== this.nearDead || !(Math.abs(x - this.nearX) <= 0.05 && Math.abs(z - this.nearZ) <= 0.05);
+    if (moved) {
       this.nearDead = dead; this.nearX = x; this.nearZ = z;
       this.nearMentor = !dead && distance(this.mentorPoint, x, z) <= CLIENT_QUEST_INTERACTION_RANGE &&
         this.canReach(x, z, this.mentorPoint);
@@ -385,15 +391,19 @@ export class QuestView {
       }
       else if (result !== 'moving' && result !== 'idle') this.navigationFailed(result);
     }
-    const actionKey = `${this.nearMentor ? 1 : 0}${this.nearBoard ? 1 : 0}${this.nearOfficer ? 1 : 0}${this.moving ? 1 : 0}`;
-    if (actionKey !== this.actionSignature) this.renderActions();
-    const next = this.mineVisit ? `正在前往${this.mineVisit.object.name} · ${Math.ceil(distance(this.mineVisit.object.at,x,z))} 米` : this.pendingVisit ? `正在前往${this.pendingVisit.kind === 'mentor' ? '导师' : this.pendingVisit.kind === 'board' ? '告示牌' : this.pendingVisit.kind === 'officer' ? '悬赏官' : '调查点'} · ` +
-      `${Math.ceil(distance(this.pendingVisit, x, z))} 米 · 点地面可取消` :
-      this.nearMentor ? '导师就在身边' : this.nearBoard ? '可在告示牌管理委托' : this.nearOfficer ? '可在悬赏官处管理本周悬赏' :
-      `导师 ${heading(this.mentorPoint, x, z)} ${Math.ceil(distance(this.mentorPoint, x, z))} 米 · ` +
-      `告示牌 ${heading(this.boardPoint, x, z)} ${Math.ceil(distance(this.boardPoint, x, z))} 米 · ` +
-      `悬赏官 ${heading(this.officerPoint, x, z)} ${Math.ceil(distance(this.officerPoint, x, z))} 米`;
-    if (this.hint.textContent !== next) this.hint.textContent = next;
+    const actions = (this.nearMentor ? 1 : 0) | (this.nearBoard ? 2 : 0) | (this.nearOfficer ? 4 : 0) | (this.moving ? 8 : 0);
+    if (actions !== this.actionSignature) this.renderActions();
+    // 站定且访问状态不变时提示文本不变，不必每帧重新计算距离和拼接字符串。
+    if (moved || actions !== this.hintActions || this.mineVisit !== this.hintMine || this.pendingVisit !== this.hintVisit) {
+      this.hintActions = actions; this.hintMine = this.mineVisit; this.hintVisit = this.pendingVisit;
+      const next = this.mineVisit ? `正在前往${this.mineVisit.object.name} · ${Math.ceil(distance(this.mineVisit.object.at,x,z))} 米` : this.pendingVisit ? `正在前往${this.pendingVisit.kind === 'mentor' ? '导师' : this.pendingVisit.kind === 'board' ? '告示牌' : this.pendingVisit.kind === 'officer' ? '悬赏官' : '调查点'} · ` +
+        `${Math.ceil(distance(this.pendingVisit, x, z))} 米 · 点地面可取消` :
+        this.nearMentor ? '导师就在身边' : this.nearBoard ? '可在告示牌管理委托' : this.nearOfficer ? '可在悬赏官处管理本周悬赏' :
+        `导师 ${heading(this.mentorPoint, x, z)} ${Math.ceil(distance(this.mentorPoint, x, z))} 米 · ` +
+        `告示牌 ${heading(this.boardPoint, x, z)} ${Math.ceil(distance(this.boardPoint, x, z))} 米 · ` +
+        `悬赏官 ${heading(this.officerPoint, x, z)} ${Math.ceil(distance(this.officerPoint, x, z))} 米`;
+      if (this.hint.textContent !== next) this.hint.textContent = next;
+    }
   }
 
   private render(): void {
@@ -609,7 +619,7 @@ export class QuestView {
 
   private renderActions(): void {
     const state = this.state;
-    this.actionSignature = `${this.nearMentor ? 1 : 0}${this.nearBoard ? 1 : 0}${this.nearOfficer ? 1 : 0}${this.moving ? 1 : 0}`;
+    this.actionSignature = (this.nearMentor ? 1 : 0) | (this.nearBoard ? 2 : 0) | (this.nearOfficer ? 4 : 0) | (this.moving ? 8 : 0);
     const chapter = state && STORY_CHAPTERS[state.storyChapter];
     const storyHidden = !chapter;
     if (this.storyButton.hidden !== storyHidden) this.storyButton.hidden = storyHidden;

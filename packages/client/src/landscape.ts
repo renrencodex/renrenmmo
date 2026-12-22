@@ -7,7 +7,8 @@ import { WorldLabel } from './worldLabels';
 import { Biome, mineDebris, mulberry32, Terrain, VEGETATION, villagePositions } from '@mmo/shared';
 import type { Bridge, Discovery, GameMap, Obstacle, Point, Village } from '@mmo/shared';
 import { FACTION_CRESTS } from './ui';
-import { inView, Scenery, SceneryResources } from './scenery';
+import { DEFAULT_SUN, inView, Scenery, SceneryResources } from './scenery';
+import type { LightSlope } from './scenery';
 import { LandscapeChunks, OUTER_CHUNK_SIZE as chunkSize } from './landscapeChunks';
 import { addGroundCover, reservedGround } from './groundCover';
 import { veinBed } from './isleOre';
@@ -21,6 +22,38 @@ import type { NatureAssets } from './natureAssets';
 
 const FULL_TURN = Math.PI * 2;
 const FINE = { detail: true } as const;
+// 日月方向量化到约 0.002，微小漂移不触发整轮静态景物裁剪；裁剪余量远大于这点偏差。
+const SUN_QUANT = 500;
+
+/**
+ * 相机投影、角色位置、日月方向和阴影范围都没变时，静态景物的视锥裁剪与实例名单完全一致。
+ * 站定、聊天或打开面板时跳过整轮遍历，镜头或角色一动就重新计算。
+ */
+export class StaticViewCache {
+  private readonly view = new Float64Array(16);
+  private localX = NaN;
+  private localZ = NaN;
+  private sunX = NaN;
+  private sunZ = NaN;
+  private range = NaN;
+  private sites = -1;
+
+  changed(projection: THREE.Matrix4, local: Point, sun: LightSlope, range: number, sites: number): boolean {
+    const sunX = Math.round(sun.x * SUN_QUANT), sunZ = Math.round(sun.z * SUN_QUANT);
+    let same = this.localX === local.x && this.localZ === local.z && this.range === range &&
+      this.sites === sites && this.sunX === sunX && this.sunZ === sunZ;
+    const elements = projection.elements;
+    if (same) {
+      for (let i = 0; i < 16; i++) if (this.view[i] !== elements[i]) { same = false; break; }
+    }
+    if (same) return false;
+    for (let i = 0; i < 16; i++) this.view[i] = elements[i]!;
+    this.localX = local.x; this.localZ = local.z;
+    this.sunX = sunX; this.sunZ = sunZ;
+    this.range = range; this.sites = sites;
+    return true;
+  }
+}
 const OAK = 0xead3b3;
 const DARK_OAK = 0xb8a18b;
 const GRASS = [0x789448, 0x9eaa53, 0x6d8b4a, 0xa3a75c];
@@ -60,6 +93,10 @@ export function createLandscape(map: GameMap, textures: LandscapeTextures, natur
   const resources = new SceneryResources(textures.wood, textures.dirt);
   const frustum = new THREE.Frustum();
   const viewProjection = new THREE.Matrix4();
+  const staticView = new StaticViewCache();
+  /** 外围地图区块每帧最多装配一个；镜头不动时仍要继续装配到没有待加载区块。 */
+  let chunksPending = false;
+  const shadow = { x: 0, z: 0, range: 0 };
   const chunkKey = (x: number, z: number) => `${x}:${z}`;
   const reserved = reservedGround(map);
   const details = map.expansion?.riverSpans && nature ? riverDetails(map.expansion.riverSpans, map.size,
@@ -182,12 +219,20 @@ export function createLandscape(map: GameMap, textures: LandscapeTextures, natur
       camera.updateMatrixWorld();
       frustum.setFromProjectionMatrix(viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
       light?.reflect(surface);
-      const shadow = shadowRange ? { x: local.x, z: local.z, range: shadowRange } : undefined;
-      // 采集物件和地形共用这一帧的视锥，避免视野外的木料反复进入阴影通道。
-      if (sites) for (const [model,bounds] of sites) model.visible = inView(frustum, bounds, light?.slope);
-      scenery.update(frustum, light?.slope, shadow);
+      let shadowRangePoint: typeof shadow | undefined;
+      if (shadowRange) {
+        shadow.x = local.x; shadow.z = local.z; shadow.range = shadowRange;
+        shadowRangePoint = shadow;
+      }
+      const viewChanged = staticView.changed(viewProjection, local, light?.slope ?? DEFAULT_SUN,
+        shadowRange ?? 0, sites?.size ?? 0);
+      if (viewChanged || chunksPending) {
+        // 采集物件和地形共用这一帧的视锥，避免视野外的木料反复进入阴影通道。
+        if (viewChanged && sites) for (const [model,bounds] of sites) model.visible = inView(frustum, bounds, light?.slope);
+        if (viewChanged) scenery.update(frustum, light?.slope, shadowRangePoint);
+        chunksPending = outer?.update(frustum, local, light?.slope, shadowRangePoint) ?? false;
+      }
       buildings.update(camera, frustum, local, dt, light?.lamps);
-      outer?.update(frustum, local, light?.slope, shadow);
     },
     setReducedDetail(reduced: boolean, high = !reduced) {
       surface.setDetail(reduced, high);

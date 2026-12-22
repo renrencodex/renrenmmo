@@ -6,7 +6,7 @@ import { emptyMap, generateMap } from '@mmo/shared';
 import type { GameMap } from '@mmo/shared';
 import { timberTree } from '../src/forestScene';
 import { veinBed } from '../src/isleOre';
-import { createLandscape } from '../src/landscape';
+import { createLandscape, StaticViewCache } from '../src/landscape';
 import { LandscapeChunks } from '../src/landscapeChunks';
 import { loadNatureAssets, NATURE_PLANTS, NATURE_ROCKS, NATURE_TREES } from '../src/natureAssets';
 import { clipShadowFrustum, Scenery, SceneryResources } from '../src/scenery';
@@ -156,6 +156,54 @@ describe('地图精细模型', () => {
     expect(far.every(mesh => mesh.frustumCulled && mesh.boundingSphere)).toBe(true);
     expect(sample(88, true).map(mesh => mesh.id)).toEqual(far.map(mesh => mesh.id));
     scene.dispose();
+  });
+
+  it('相机、角色、日月方向和阴影范围都没变时跳过静态景物裁剪，任一项变化才重新计算', () => {
+    const cache = new StaticViewCache();
+    const projection = new THREE.Matrix4().makePerspective(-1, 1, 1, -1, 1, 100);
+    const local = { x: 32, z: 32 }, sun = { x: 0.3, z: 0.5 };
+    expect(cache.changed(projection, local, sun, 30, 0)).toBe(true);
+    expect(cache.changed(projection, local, sun, 30, 0)).toBe(false);
+    // 日月方向的微小漂移仍沿用上一轮裁剪结果。
+    expect(cache.changed(projection, local, { x: 0.3001, z: 0.5001 }, 30, 0)).toBe(false);
+    expect(cache.changed(projection, local, { x: 0.31, z: 0.5 }, 30, 0)).toBe(true);
+    expect(cache.changed(projection, local, { x: 0.31, z: 0.5 }, 30, 0)).toBe(false);
+    expect(cache.changed(projection, local, { x: 0.31, z: 0.5 }, 45, 0)).toBe(true);
+    expect(cache.changed(projection, { x: 32.5, z: 32 }, { x: 0.31, z: 0.5 }, 45, 0)).toBe(true);
+    expect(cache.changed(projection, { x: 32.5, z: 32 }, { x: 0.31, z: 0.5 }, 45, 0)).toBe(false);
+    expect(cache.changed(projection, { x: 32.5, z: 32 }, { x: 0.31, z: 0.5 }, 45, 2)).toBe(true);
+    const moved = new THREE.Matrix4().makePerspective(-1, 1, 1, -1, 1, 120);
+    expect(cache.changed(moved, { x: 32.5, z: 32 }, { x: 0.31, z: 0.5 }, 45, 2)).toBe(true);
+    expect(cache.changed(moved, { x: 32.5, z: 32 }, { x: 0.31, z: 0.5 }, 45, 2)).toBe(false);
+  });
+
+  it('镜头和角色不动时重复更新跳过静态景物遍历，镜头变化后恢复可见性计算', async () => {
+    useModelFiles();
+    vi.spyOn(THREE.TextureLoader.prototype, 'load').mockReturnValue(new THREE.Texture());
+    const nature = (await loadNatureAssets())!;
+    const map: GameMap = { ...emptyMap(64, 42), obstacles: [{ kind: 'tree', x: 30, z: 32, w: 1, d: 1, h: 5 }] };
+    const texture = new THREE.Texture();
+    const landscape = createLandscape(map, { wood: texture, dirt: texture, stone: texture, grass: texture }, nature);
+    const camera = new THREE.PerspectiveCamera(35, 1, 1, 500);
+    const look = (x: number) => {
+      camera.position.set(x, 20, 46);
+      camera.lookAt(x, 0, 32);
+      camera.updateMatrixWorld();
+    };
+    look(32);
+    const local = { x: 32, z: 32 };
+    landscape.update(camera, 1, local, .016);
+    const batches: THREE.InstancedMesh[] = [];
+    landscape.group.traverse(node => { if (node instanceof THREE.InstancedMesh && node.visible) batches.push(node); });
+    const batch = batches[0]!;
+    expect(batch).toBeDefined();
+    batch.visible = false;
+    landscape.update(camera, 2, local, .016);
+    expect(batch.visible).toBe(false);
+    look(32.5);
+    landscape.update(camera, 3, local, .016);
+    expect(batch.visible).toBe(true);
+    landscape.dispose();
   });
 
   it('屏幕边缘保留能向画面内投影的物件，连投影都出屏后才整批裁剪', () => {

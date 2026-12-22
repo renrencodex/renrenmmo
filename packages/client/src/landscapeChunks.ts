@@ -35,8 +35,9 @@ export class LandscapeChunks {
     }
   }
 
+  /** 返回是否还要在后续帧继续装配区块；镜头不变时调用方据此继续逐帧加载。 */
   update(frustum: THREE.Frustum, local: Point, sun: LightSlope = DEFAULT_SUN,
-    shadow?: { x: number; z: number; range: number }): void {
+    shadow?: { x: number; z: number; range: number }): boolean {
     const x = local.x / OUTER_CHUNK_SIZE, z = local.z / OUTER_CHUNK_SIZE;
     let next: Chunk | undefined;
     let nextVisible = false;
@@ -76,7 +77,9 @@ export class LandscapeChunks {
     if (next) {
       next.scenery = this.load(next.x, next.z);
       next.scenery.update(frustum, sun, shadow);
+      return true;
     }
+    return false;
   }
 
   dispose(): void {

@@ -178,13 +178,17 @@ export class TargetMenu {
   update(): void {
     if (this.duelAction) {
       const reason = this.duel?.availability(this.targetId);
-      this.duelAction.disabled = reason !== null;
-      this.duelAction.textContent = reason ? `单挑 · ${reason}` : '单挑';
+      const disabled = reason !== null;
+      const text = reason ? `单挑 · ${reason}` : '单挑';
+      if (this.duelAction.disabled !== disabled) this.duelAction.disabled = disabled;
+      if (this.duelAction.textContent !== text) this.duelAction.textContent = text;
     }
     if (this.partyAction) {
       const reason = this.party?.availability(this.targetId);
-      this.partyAction.disabled = reason !== null;
-      this.partyAction.textContent = reason ? `邀请组队 · ${reason}` : '邀请组队';
+      const disabled = reason !== null;
+      const text = reason ? `邀请组队 · ${reason}` : '邀请组队';
+      if (this.partyAction.disabled !== disabled) this.partyAction.disabled = disabled;
+      if (this.partyAction.textContent !== text) this.partyAction.textContent = text;
     }
   }
 

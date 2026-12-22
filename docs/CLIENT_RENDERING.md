@@ -178,9 +178,50 @@ pnpm render:profile --scene spread --device landscape --quality high --gpu --fra
 
 - 首屏入口只静态保留登录界面所需模块，three.js、场景、角色资源、HUD 与面板、地图 Worker 和背包人物预览都改为动态导入。首屏渲染后在空闲回调并行预加载 HUD、默认资源和默认种子地图；服务端与本地预览对文本资源预压缩 brotli/gzip，带哈希的 `/assets/` 使用一年 immutable，其余 `no-cache` 加 ETag/304。
 - 画质新增手动「超清」档：使用设备原始像素比（最高 4 倍）、4096 阴影图（覆盖 45 米）和 32 名逐帧动画近处玩家。精细档阴影图 1024 覆盖 30 米，自动降档降到 512。精细和自动档在连续慢帧时由 `RenderQuality.updateResolution` 只降低内部像素比（1、0.86、0.74、0.64），不改阴影和特效档位。
-- `WorldScene` 关闭 `shadowMap.autoUpdate`，静止按 15 Hz、移动或附近有动作按 30 Hz 刷新阴影；`ShadowPacing` 在帧耗时持续偏高时回退到 15 Hz 并在稳定后退避重试。`?profile=1` 覆盖层显示帧率、帧耗时、脚本/渲染耗时、绘制调用、三角形数、画布像素比、画质与首屏各阶段耗时。
+- `WorldScene` 关闭 `shadowMap.autoUpdate`，静止按 10 Hz、移动或附近有动作按 30 Hz（触屏 20 Hz）刷新阴影；`ShadowPacing` 在帧耗时持续偏高时回退到 10 Hz 并在稳定后退避重试。`?profile=1` 覆盖层显示帧率、帧耗时、脚本/渲染耗时、绘制调用、三角形数、画布像素比、画质与首屏各阶段耗时。
 - 景物按区块合批扩大为主地图 32 米、外围 64 米整块；`InstanceClip` 使用扁平包围盒数组，整批在视锥内时跳过逐实例裁剪并恢复完整实例数，参与裁剪的实例缓冲改用 `DynamicDrawUsage` 并通过 `addUpdateRange` 只上传变化区间。已加载但不可见的区块只隐藏，超出范围才卸载。阴影相机覆盖范围外的整批实例在主画面照常显示但关闭投影。
 - 标签沿用 `WorldLabel` + `GameScene` 收集，投影交给 `LabelRenderer` 缓存 `display`、`transformOrigin`、`transform` 与 `zIndex`，画面外标签隐藏；小地图重绘只裁取当前 64 米底图；脚印淡出约 30 Hz 且仅在集合变化时重写矩阵；房屋屋外视角按材质合并外壳与占位，室内地板不进入阴影通道。
 - 服装在 `canonicalizeSkins` 统一绑定空间后，`shareSkeletons` 让同角色蒙皮网格共用骨架；`rebuildWorn` 按「骨架 + 材质」用 `plainGeometry` 与 `mergeSkinnedGeometry` 合并跨槽位同染色部件，保留 `item_<物品>` / `npc_outfit` 分组并立即重建。上游的 `equipmentSkin` 紧凑骨骼索引、`bodyBatch` 身体合批、`bodyShadow` 与 `playerLod` 继续生效。
 
 验证：合并后 `tsc --noEmit` 与 `pnpm --filter @mmo/client build` 通过；`outfitLayers`、`modelRecovery`、`skinnedEquipment`、`bodyBatch`、`playerLod`、`characterShader`、`worldLabels`、`crowd`、`landscape`、`renderQuality`、`renderer`、`entityAnimation`、`drops`、`itemAssets` 等客户端测试通过（全量测试中 `gameBaseline`、`materialStore` 及依赖 bash/Unix 套接字的服务端部署测试为本机环境既有失败）。合并前本分支的移动基准中，最大视野下移动帧率 58.7–63.5 fps，接近静止的 61.8–62.7 fps；合并后的移动帧率仍需在真机复测。
+
+## 2026-12-22 移动端省电：高刷新率限帧、后台休眠与静止裁剪
+
+本轮不改变分辨率、阴影精度、模型、材质和特效档位，只减少手机上的无效帧、后台绘制和重复计算：
+
+- `renderQuality.ts` 新增 `FramePacer`。触屏设备按显示器刷新率的整数分之一限帧，上限 60 帧：120Hz → 60、90Hz → 45、144Hz → 48、60Hz 保持 60；桌面端不限帧。它按最近 24 次 rAF 回调的间隔取中位数估算刷新率，按回调次数整除跳帧（每 2/3/4 个回调执行一帧），不依赖帧时间窗，避免 rAF 抖动多跳一帧；指针类型在构造时只读一次。跳过的帧整帧不执行场景更新、HUD 与 WebGL 绘制，网络收包和输入事件仍由各自回调处理。目标帧间隔通过 `RenderQuality.update` 与 `ShadowPacing.sample` 的新参数传入，限帧后的 45 帧不会被误判成慢帧而降档或回退阴影；60Hz 屏幕和桌面的阈值与原来一致。
+- `Game.frame` 在 `document.visibilityState !== 'visible'` 时只更新画质与阴影的暂停采样后返回，不更新场景也不绘制；`visibilitychange` 回到可见时重置 `lastFrameAt` 与帧步调，避免把后台停留算成一次慢帧。人物预览 `CharacterPreview` 在后台同样停止绘制，触屏高刷新率屏幕复用 `FramePacer`。
+- 静止时阴影图刷新从 15 Hz 降到 10 Hz；移动或附近有动作仍为 30 Hz，`ShadowPacing` 在帧耗时偏高时回退到 10 Hz。阴影图分辨率、覆盖范围和投影物件不变。
+- `landscape.ts` 新增 `StaticViewCache`：相机投影矩阵、角色位置、量化到约 0.002 的日月方向和阴影范围都没变时，跳过静态景物的视锥裁剪、实例名单和外围区块遍历，只继续更新水面时间、天色反射和房屋进出屋状态。`LandscapeChunks.update` 改为返回是否还有待装配区块，镜头不动时仍按每帧一个的预算继续装配。日月量化偏差远小于裁剪余量（风摆 0.16 米、阴影过滤 0.5 米）。
+- `sound.ts` 在触屏设备用 `latencyHint: 'playback'` 创建 `AudioContext`，以更大的音频缓冲减少音频线程唤醒，桌面仍为 `interactive`；不支持该选项时回退默认构造。
+
+验证：`tsc --noEmit -p packages/client/tsconfig.json` 与 `pnpm --filter @mmo/client build` 通过；`renderQuality.test.ts`（新增 `FramePacer`、目标帧间隔阈值与 90Hz 45 帧测试）、`landscape.test.ts`（新增 `StaticViewCache` 与跳过/恢复更新测试）和 `renderer.test.ts` 共 60 项通过；客户端全量测试的其余失败仍为本机环境的既有问题（`gameBaseline`、`materialStore` 路径与符号链接、`itemAssets` 超时）。本机无法验证手机真机的发热、耗电与高刷新率行为，需在真机复测。
+
+### 继续优化：静止省电帧率与每帧 CPU 精简
+
+- `FramePacer` 新增静止省电（`setIdle` / `resting`）：触屏设备连续 1.5 秒没有角色移动、附近角色动作、战斗姿态和镜头位置/朝向变化后，把帧率上限降到 30 帧（按刷新率整数分之一：60Hz 每 2 个回调、90Hz 每 3 个、120Hz 每 4 个、144Hz 每 5 个），任意活动立即恢复活动档；桌面端和切后台重置后不受影响。静止期间 `Game.frame` 把画质与阴影采样按不可见处理，避免 30 帧被误判成慢帧而降档，也避免在静止时错误升档；恢复活动后重新预热 1.8 秒。镜头变化用位置与四元数对比检测，站着拖动视角仍保持满帧。
+- `SkillEffects.update` 在没有任何战技光效、轨迹、爆发和粒子时只做一次轻量清理后直接返回，批次只在上一次绘制过时清空一次，不再每帧整理集合、排序和上传缓冲。
+- `SetStatusPanel` 缓存套装状态签名，只在状态版本变化或倒计时秒数/到期时刻变化时重建字符串和 DOM，正常帧不再分配过滤数组与模板字符串。
+- `TargetMenu.update` 只在文案或禁用状态变化时写 DOM；`updateBossStatus` 限制到 4 Hz，不再每帧遍历全部远端角色。
+- `VillageBuildings.update` 对离房屋包围盒超过 20 米的情况跳过高程门洞距离计算；`interactionView.update` 复用同一次 `performance.now()` 并用平方距离判断 48 米标记范围；`landscape.update` 复用阴影范围对象，`Game.frame` 直接把本地显示位置传给 `WorldScene.update`，去掉每帧临时对象。
+- 触屏活动时的阴影刷新上限从 30 Hz 降到 20 Hz（桌面保持 30 Hz，静止仍是 10 Hz），阴影图分辨率、覆盖范围和投影物件不变，只减少移动/战斗时的阴影通道绘制次数；`ShadowPacing` 回退逻辑不变。
+- `CrowdShadows` 记录上次提交的位置、身高和数量，附近玩家都站定且数量不变时不再每帧重写矩阵和上传实例缓冲。
+- `QuestView.update` 只在角色位置变化超过 0.05 米、访问目标变化或动作位变化时重建提示文本，站定时不再每帧分配模板字符串并重复计算多段距离；NPC 附近判断改用平方距离。
+- 全屏操作说明弹窗 `#control-intro`（暗色模糊背景盖住整个画面）打开时暂停 3D 更新与绘制，关闭后恢复。
+
+验证：`tsc --noEmit -p packages/client/tsconfig.json` 与 `vite build` 通过；`renderQuality`（静止省电 60/90/120/144Hz、恢复活动、桌面不受影响 6 项）、`skillEffects`、`targetMenu`、`villageBuildings`、`bossStatus`、`landscape`、`minimap`、`footprints`、`questNavigation`、`questLayout`、`questWeekly`、`interactionPanel` 等 201 项测试通过；预览服（8791）浏览器实测登录进场正常、3D 场景与 HUD 完整、控制台无错误。本轮未重新跑模拟器/真机测量。
+
+### 模拟器对照（Android 14 模拟器）
+
+本机没有连接实体手机，改用 Android 14 x86_64 模拟器（`course_phone`，1080×2400，60Hz，Chrome 113，宿主 RTX 5060 经模拟器 GLES 翻译，`-gpu host`）。模拟器 Chrome 把指针报告为 `fine`，测量时注入 `matchMedia` 让 `(pointer: coarse)` 匹配以进入触屏路径；每次测量前重启 Chrome、进入世界后等待 8–10 秒稳定，再采样 8–10 秒。帧率、`js`/`render` 耗时取自 `?profile=1` 覆盖层；CPU 取 guest `/proc/<pid>/stat` 的 Chrome 进程单核占用百分比，整机占用取 `/proc/stat`。基准为 `ddb4f34`。
+
+| 场景 | 版本 | fps | 帧间隔 ms | js ms | render ms | Chrome CPU（单核%） | 模拟器整机占用 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 自动档待机，横屏 866×287 | 基准 | 54.08 | 18.66 | 2.72 | 6.19 | 116.8（渲染 66.7 / GPU 48.8） | 21.7% |
+| 同上 | 本轮 | 53.71 | 18.86 | 2.26 | 6.10 | 114.1（渲染 66.5 / GPU 46.3） | 20.4% |
+| 固定流畅档待机，竖屏 412×765 | 基准 | 52.52 | 19.11 | 2.71 | 7.29 | 158.5（渲染 69.5 / GPU 86.6） | 60.5% |
+| 同上 | 本轮 | 55.54 | 18.19 | 2.11 | 5.56 | 137.1（渲染 63.8 / GPU 70.9） | 52.1% |
+| 模拟高刷（rAF 约 87Hz），固定流畅档 | 基准 | 87.28 | 11.48 | 2.25 | 6.23 | 153.7（渲染 95.8 / GPU 55.8） | 27.2% |
+| 同上 | 本轮 | 37.09 | 27.25 | 2.10 | 6.14 | 87.5（渲染 50.4 / GPU 34.9） | 12.8% |
+
+两档自动画质在 18 秒后都降到流畅档（像素比 1.5）。自动档待机时本轮每帧平均绘制调用从 292.7 降到 269.3、三角形从 695,175 降到 639,207（阴影静止刷新 15→10 Hz）；固定流畅档待机的 JS 与 render 耗时分别下降约 22% 和 24%，Chrome CPU 下降约 13.5%。模拟高刷用 `setTimeout(8)` 驱动 rAF，实际回调约 87Hz 且抖动明显，不能代表真机 120Hz 的 60 帧：它只说明限帧逻辑生效后渲染帧数减半，Chrome CPU 与整机占用下降约 43% 和 53%。初版按时间窗跳帧在抖动下会多跳一帧（实测 30.6 fps），据此改为按回调次数整除跳帧。模拟器连续测量数分钟后 GPU 翻译与系统负载波动很大，移动场景（按住 W 跑动）两次测量路程和帧率都不一致，未纳入对照。真机发热、耗电、120Hz 实际限帧效果仍需实体设备复测。

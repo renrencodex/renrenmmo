@@ -1,6 +1,6 @@
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { Game } from '../src/game';
-import { RenderQuality, ShadowPacing } from '../src/renderQuality';
+import { FramePacer, RenderQuality, ShadowPacing } from '../src/renderQuality';
 
 function play(quality: RenderQuality, start: number, duration: number, step: number): number {
   let changes = 0;
@@ -282,7 +282,128 @@ describe('RenderQuality', () => {
     expect(quality.pixelRatio(2)).toBe(1.28);
   });
 
-  it('移动时慢帧把阴影刷新从 30 Hz 回退到 15 Hz，稳定后延迟重试，后台节流不参与判定', () => {
+  it.each([
+    [120, 60], [90, 45], [144, 48], [60, 60],
+  ] as const)('触屏 %i Hz 屏幕按刷新率整数分之一限帧，稳定在约 %i 帧', (hz, fps) => {
+    touchDevice(3);
+    const pacer = new FramePacer();
+    const step = 1000 / hz;
+    const renders: number[] = [];
+    for (let i = 1; i <= 360; i++) if (pacer.tick(i * step)) renders.push(i * step);
+    // 前 24 次回调用于采样刷新率，之后进入稳定限帧。
+    const steady = renders.filter(at => at > 500);
+    const gaps = steady.slice(1).map((at, i) => at - steady[i]!);
+    const average = gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length;
+    expect(1000 / average).toBeCloseTo(fps, 0);
+    expect(pacer.active).toBe(hz > 60);
+    expect(pacer.frameMs).toBeCloseTo(1000 / fps, 1);
+    // 每帧画面都完整执行，只是跳过了多余的 rAF 回调。
+    expect(gaps.every(gap => gap > 1000 / fps * 0.9)).toBe(true);
+  });
+
+  it('桌面端高刷新率屏幕不限帧', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const pacer = new FramePacer();
+    let renders = 0;
+    for (let i = 1; i <= 120; i++) if (pacer.tick(i * 1000 / 144)) renders++;
+    expect(renders).toBe(120);
+    expect(pacer.active).toBe(false);
+    expect(pacer.frameMs).toBeCloseTo(1000 / 60, 1);
+  });
+
+  it('切后台后重置帧步调，恢复第一帧立即执行，长间隔不参与刷新率估算', () => {
+    touchDevice(3);
+    const pacer = new FramePacer();
+    for (let i = 1; i <= 60; i++) pacer.tick(i * 1000 / 120);
+    expect(pacer.active).toBe(true);
+    pacer.reset();
+    expect(pacer.tick(10016.7)).toBe(true);
+    let renders = 0;
+    for (let i = 1; i <= 120; i++) if (pacer.tick(10016.7 + i * 1000 / 120)) renders++;
+    expect(pacer.active).toBe(true);
+    expect(renders).toBeGreaterThan(40);
+    expect(renders).toBeLessThan(80);
+  });
+
+  it('高刷新率限帧后按目标帧间隔判断快慢，不会把 45 帧误判成慢帧', () => {
+    touchDevice(3);
+    const step = 1000 / 45;
+    const run = (quality: RenderQuality, frameMs: number) => {
+      let changes = 0;
+      for (let at = 0; at < 22000; at += step) if (quality.update(at, true, frameMs)) changes++;
+      return changes;
+    };
+    const quality = new RenderQuality();
+    expect(run(quality, step)).toBe(0);
+    expect(quality.lowDetail).toBe(false);
+    // 同样的帧间隔在 60 帧预算下仍会被视为慢帧。
+    expect(run(new RenderQuality(), 1000 / 60)).toBeGreaterThan(0);
+  });
+
+  it('高刷新率限帧后的帧间隔不触发阴影回退，超过目标间隔才回退', () => {
+    const target = 1000 / 45;
+    const pacing = new ShadowPacing();
+    let at = 0;
+    for (let i = 0; i < 120; i++) pacing.sample(at += target, target, true, target);
+    expect(pacing.active).toBe(true);
+    for (let i = 0; i < 60; i++) pacing.sample(at += target + 4, target + 4, true, target);
+    expect(pacing.active).toBe(false);
+  });
+
+  it.each([
+    [60, 30], [90, 30], [120, 30], [144, 28.8],
+  ] as const)('触屏 %i Hz 静止省电把上限降到 30 帧附近（约 %s 帧）', (hz, fps) => {
+    touchDevice(3);
+    const pacer = new FramePacer();
+    const step = 1000 / hz;
+    // 先采样刷新率，再进入静止省电。
+    for (let i = 1; i <= 40; i++) pacer.tick(i * step);
+    pacer.setIdle(true);
+    expect(pacer.resting).toBe(true);
+    const start = 40 * step;
+    const renders: number[] = [];
+    for (let i = 1; i <= 240; i++) if (pacer.tick(start + i * step)) renders.push(start + i * step);
+    const gaps = renders.slice(1).map((at, i) => at - renders[i]!);
+    const average = gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length;
+    expect(1000 / average).toBeCloseTo(fps, 0);
+    expect(pacer.frameMs).toBeCloseTo(1000 / fps, 1);
+    expect(pacer.active).toBe(true);
+  });
+
+  it('静止省电后任意活动立即恢复 60 帧，重置后回到活动状态', () => {
+    touchDevice(3);
+    const pacer = new FramePacer();
+    const step = 1000 / 120;
+    for (let i = 1; i <= 40; i++) pacer.tick(i * step);
+    pacer.setIdle(true);
+    for (let i = 1; i <= 40; i++) pacer.tick(40 * step + i * step);
+    pacer.setIdle(false);
+    expect(pacer.resting).toBe(false);
+    const start = 80 * step;
+    let renders = 0;
+    for (let i = 1; i <= 40; i++) if (pacer.tick(start + i * step)) renders++;
+    expect(renders).toBeGreaterThanOrEqual(19);
+    expect(pacer.frameMs).toBeCloseTo(1000 / 60, 1);
+    pacer.setIdle(true);
+    pacer.reset();
+    expect(pacer.resting).toBe(false);
+    expect(pacer.frameMs).toBeCloseTo(1000 / 60, 1);
+  });
+
+  it('桌面端不受静止省电影响', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+    const pacer = new FramePacer();
+    pacer.setIdle(true);
+    expect(pacer.resting).toBe(false);
+    let renders = 0;
+    for (let i = 1; i <= 60; i++) if (pacer.tick(i * 1000 / 60)) renders++;
+    expect(renders).toBe(60);
+    expect(pacer.frameMs).toBeCloseTo(1000 / 60, 1);
+  });
+
+  it('移动时慢帧把阴影刷新从 30 Hz 回退到 10 Hz，稳定后延迟重试，后台节流不参与判定', () => {
     const pacing = new ShadowPacing();
     let at = 0;
     for (let i = 0; i < 60; i++) pacing.sample(at += 16.7, 16.7, true);

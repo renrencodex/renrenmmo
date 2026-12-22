@@ -5,6 +5,7 @@ import type { CharacterAssets } from './entities';
 import type { ItemAssets } from './drops';
 import { PreviewStudio } from './previewStudio';
 import { createGameRenderer } from './renderer';
+import { FramePacer } from './renderQuality';
 import { uiIcon } from './ui';
 
 /** 选角和装备窗口共用地图上的人物渲染。关闭时释放绘图上下文，模型仍可从资源缓存取回。 */
@@ -24,6 +25,7 @@ export class CharacterPreview {
   private gear: Equipment = {};
   private yaw = -0.37;
   private last = 0;
+  private readonly pacer = new FramePacer();
 
   constructor() {
     this.surface.className = 'avatar-preview';
@@ -163,6 +165,12 @@ export class CharacterPreview {
     };
   }
   private readonly frame = (now: number) => {
+    // 切后台或高刷新率跳帧时不绘制，动画时间按实际渲染帧推进。
+    if (document.visibilityState !== 'visible') {
+      this.last = now;
+      return;
+    }
+    if (!this.pacer.tick(now)) return;
     if (!this.surface.clientWidth || !this.surface.clientHeight) {
       this.last = now;
       return;

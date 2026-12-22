@@ -399,7 +399,14 @@ export class SoundPlayer {
   };
 
   private open(): void {
-    const ctx = new AudioContext({ latencyHint: 'interactive' });
+    // 触屏设备用更大的音频缓冲优先省电，减少音频线程唤醒；桌面保留交互级低延迟。
+    const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+    let ctx: AudioContext;
+    try {
+      ctx = new AudioContext({ latencyHint: touch ? 'playback' : 'interactive' });
+    } catch {
+      ctx = new AudioContext();
+    }
     const limiter = ctx.createDynamicsCompressor();
     limiter.threshold.value = -10;
     limiter.knee.value = 6;

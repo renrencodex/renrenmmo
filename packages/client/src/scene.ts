@@ -19,9 +19,10 @@ const FOG_FAR = 155;
 const SHADOW_RANGE = 30;
 const ULTRA_SHADOW_RANGE = 45;
 const MERCHANT_RUG_RADIUS = 1.3;
-/** 静止时 15 Hz，移动或附近有动作时 30 Hz；不再为移动逐帧重绘整张阴影图。 */
-const SHADOW_IDLE_INTERVAL = 1 / 15;
+/** 静止时 10 Hz，移动或附近有动作时 30 Hz（触屏 20 Hz 省电）；不再为移动逐帧重绘整张阴影图。 */
+const SHADOW_IDLE_INTERVAL = 1 / 10;
 const SHADOW_ACTIVE_INTERVAL = 1 / 30;
+const SHADOW_ACTIVE_INTERVAL_TOUCH = 1 / 20;
 
 /** 3D 场景：地面、障碍物、安全区边界、商人的地毯、光照和雾。 */
 export class WorldScene {
@@ -40,6 +41,9 @@ export class WorldScene {
   private shadowAmbient = false;
   private shadowFast = true;
   private lastShadowAt = -Infinity;
+  /** 触屏设备移动时阴影按 20 Hz 刷新，少画 1/3 次阴影通道；桌面保持 30 Hz。 */
+  private readonly shadowActiveInterval = (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches)
+    ? SHADOW_ACTIVE_INTERVAL_TOUCH : SHADOW_ACTIVE_INTERVAL;
   /** 场景自带的地毯、安全区圆环和外圈地面，离开世界时一并释放。 */
   private readonly extras: THREE.Mesh[] = [];
 
@@ -106,7 +110,7 @@ export class WorldScene {
     this.shadowDirty = true;
   }
 
-  /** 玩家移动或附近有角色动作时把阴影刷新提高到 30 Hz；帧耗时偏高时由 fast 回退到 15 Hz。 */
+  /** 玩家移动或附近有角色动作时把阴影刷新提高到 30 Hz；帧耗时偏高时由 fast 回退到 10 Hz。 */
   setShadowAmbient(active: boolean, fast = true): void {
     this.shadowAmbient = active;
     this.shadowFast = fast;
@@ -120,7 +124,7 @@ export class WorldScene {
   update(camera: THREE.Camera, seconds: number, local: Point, dt: number,
     sites?: ReadonlyMap<THREE.Object3D, THREE.Box3>): void {
     this.followSun(local.x, local.z);
-    const interval = this.shadowAmbient && this.shadowFast ? SHADOW_ACTIVE_INTERVAL : SHADOW_IDLE_INTERVAL;
+    const interval = this.shadowAmbient && this.shadowFast ? this.shadowActiveInterval : SHADOW_IDLE_INTERVAL;
     if (this.shadowDirty || seconds - this.lastShadowAt >= interval) {
       this.shadowDirty = false;
       this.lastShadowAt = seconds;

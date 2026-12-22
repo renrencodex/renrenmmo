@@ -89,7 +89,7 @@ import { DIRECTIONAL_PATH_MAX_EXPANSIONS, directionalMovePlan, KeyboardMovement,
 import type { Net } from './net';
 import { pickDropLabel, pickEntity, screenPickCandidate } from './picking';
 import type { PickCandidate } from './picking';
-import { RenderQuality, ShadowPacing } from './renderQuality';
+import { FramePacer, RenderQuality, ShadowPacing } from './renderQuality';
 import { foregroundPlayers, installPlayerModels } from './crowd';
 import type { CrowdMember } from './crowd';
 import type { QualityMode, SpaceAction } from './settings';
@@ -161,6 +161,8 @@ const USE_RETRY_MS = 500;
 const LOOT_TEXT_GAP = 0.4;
 /** 首领栏只在离首领这么近或与巨龙交战时显示，避免常驻遮挡画面。 */
 const BOSS_STATUS_RANGE = 30;
+/** 触屏连续这么久没有移动、附近动作和镜头变化后降到 30 帧省电。 */
+const IDLE_HOLD_MS = 1500;
 
 /** 首领栏的显示条件：靠近首领，或正与巨龙交战（选中它、被它攻击）。 */
 export function bossStatusRelevant(x: number, z: number, bridge: Point, engaged: boolean): boolean {
@@ -238,6 +240,13 @@ export class Game {
   private readonly villages: Village[];
   private readonly quality = new RenderQuality();
   private readonly shadowPacing = new ShadowPacing();
+  /** 触屏高刷新率屏幕按刷新率整数分之一限帧；桌面和 60Hz 屏幕原样放行。 */
+  private readonly pacer = new FramePacer();
+  private idleSince = performance.now();
+  private readonly cameraPose = new Float64Array(7);
+  private cameraPoseKnown = false;
+  /** 全屏操作说明弹窗（暗色模糊背景）打开时场景完全被遮挡，暂停 3D 更新与绘制。 */
+  private readonly controlIntro = document.getElementById('control-intro') as HTMLDialogElement | null;
   private ultraApplied = false;
   private readonly rig: CameraRig;
   private readonly input: Input;
@@ -320,6 +329,7 @@ export class Game {
   private selfHp = PLAYER_MAX_HP;
   private selfMaxHp = PLAYER_MAX_HP;
   private bossStatus: BossStatus | null = null;
+  private nextBossAt = 0;
   /** 巨龙守在扩建区南三桥；首领栏按与它的距离决定是否显示。 */
   private readonly dragonPoint: Point;
   /** 预计复活的本地时间，只用来显示倒计时；真正的复活以服务器的消息为准。 */
@@ -1631,9 +1641,25 @@ export class Game {
     this.floating.spawn(x, this.selfView.headY + 1.8, z, text, 'skill-error-text');
   }
 
+  /** 镜头位置或朝向变化时视为活动，避免玩家站着转动视角时被降到 30 帧。 */
+  private cameraMoved(): boolean {
+    const camera = this.rig.camera, p = camera.position, q = camera.quaternion, pose = this.cameraPose;
+    const moved = !this.cameraPoseKnown
+      || Math.abs(p.x - pose[0]!) > 1e-4 || Math.abs(p.y - pose[1]!) > 1e-4 || Math.abs(p.z - pose[2]!) > 1e-4
+      || Math.abs(q.x - pose[3]!) > 1e-5 || Math.abs(q.y - pose[4]!) > 1e-5
+      || Math.abs(q.z - pose[5]!) > 1e-5 || Math.abs(q.w - pose[6]!) > 1e-5;
+    pose[0] = p.x; pose[1] = p.y; pose[2] = p.z;
+    pose[3] = q.x; pose[4] = q.y; pose[5] = q.z; pose[6] = q.w;
+    this.cameraPoseKnown = true;
+    return moved;
+  }
+
   private updateBossStatus(): void {
     const status = this.bossStatus;
     if (!status) return;
+    const now = this.net.serverNow();
+    if (now < this.nextBossAt) return;
+    this.nextBossAt = now + 250;
     let engaged = false;
     for (const [id, remote] of this.remotes) {
       if (remote.monsterKind !== 'ancientDragon') continue;
@@ -1643,7 +1669,6 @@ export class Game {
       this.hud.setBossStatus(null);
       return;
     }
-    const now = this.net.serverNow();
     const { title, enraged } = bossStatusHeading(status, now);
     if (status.phase === 'alive') {
       const percent = dragonLegendaryPercent(status.level);
@@ -1899,7 +1924,18 @@ export class Game {
   };
 
   private readonly onVisibilityChange = (): void => {
-    if (document.visibilityState === 'hidden') this.onBlur();
+    if (document.visibilityState === 'hidden') {
+      this.onBlur();
+      return;
+    }
+    // 回到前台时从当前时刻重新计时，避免把后台停留算成一帧或一次慢帧。
+    const now = performance.now();
+    this.lastFrameAt = now;
+    this.idleSince = now;
+    this.cameraPoseKnown = false;
+    this.pacer.reset();
+    this.quality.update(now, false);
+    this.quality.updateResolution(now, false);
   };
 
   private readonly onLandscapeTouchChange = (): void => {
@@ -2864,7 +2900,21 @@ export class Game {
 
   private readonly frame = (): void => {
     const now = performance.now();
+    // 高刷新率手机只保留目标帧，跳过的帧整帧不执行，画面内容不变。
+    if (!this.pacer.tick(now)) return;
     const p0 = this.profileEl ? performance.now() : 0;
+    const visible = document.visibilityState === 'visible';
+    if (!visible || this.controlIntro?.open) {
+      // 切到后台、锁屏或全屏操作说明弹窗打开时停止场景更新与 WebGL 绘制，网络收包仍由回调处理；恢复时重新采样画质。
+      this.lastFrameAt = now;
+      this.idleSince = now;
+      this.cameraPoseKnown = false;
+      this.pacer.reset();
+      this.quality.update(now, false);
+      this.quality.updateResolution(now, false);
+      this.shadowPacing.sample(now, 0, false);
+      return;
+    }
     const frameGap = now - this.lastFrameAt;
     // 切到后台再回来时 dt 会很大，限制一下避免一步跨太远。
     const dt = Math.min(0.1, frameGap / 1000);
@@ -2872,10 +2922,12 @@ export class Game {
     const serverNow = this.net.serverNow();
 
     const wasReduced = this.quality.lowDetail;
-    const visible = document.visibilityState === 'visible';
-    this.shadowPacing.sample(now, frameGap, visible);
-    const levelChanged = this.quality.update(now, visible);
-    const resolutionChanged = this.quality.updateResolution(now, visible);
+    const frameMs = this.pacer.frameMs;
+    // 静止省电的 30 帧不算慢帧：暂停画质与阴影采样，恢复活动后重新预热。
+    const sampling = visible && !this.pacer.resting;
+    this.shadowPacing.sample(now, frameGap, sampling, frameMs);
+    const levelChanged = this.quality.update(now, sampling, frameMs);
+    const resolutionChanged = this.quality.updateResolution(now, sampling);
     if (levelChanged || resolutionChanged) this.applyQuality(wasReduced);
 
     if (this.threatExpiresAt && now >= this.threatExpiresAt) this.resetThreat();
@@ -2999,13 +3051,16 @@ export class Game {
     this.telegraphs.update(serverNow);
     this.updateBossStatus();
     this.rig.update(display.x, display.z, dt, this.local.inCombatMotion || display.preparing);
+    // 触屏静止省电：没有移动、附近动作和镜头变化时降到 30 帧，任意活动立即恢复。
+    if (moving || shadowActive || ambientActive || this.cameraMoved()) this.idleSince = now;
+    this.pacer.setIdle(now - this.idleSince >= IDLE_HOLD_MS);
     // 投影偏移用画布的逻辑尺寸。写完 HUD 后再读取 DOM 宽高会让浏览器同步排版。
     this.combatFeedback?.update(this.rig.camera, now, this.viewport.x, this.viewport.y);
     this.skillEffects.update(serverNow, this.rig.camera, this.selfId, this.selectedId,
       now < this.attackerUntil ? this.attackerId : 0, this.quality.lowDetail);
-    // 移动或附近有动作时阴影按 30 Hz 刷新，静止时 15 Hz；帧耗时偏高时由 ShadowPacing 回退到 15 Hz。
+    // 移动或附近有动作时阴影按 30 Hz 刷新，静止时 10 Hz；帧耗时偏高时由 ShadowPacing 回退到 10 Hz。
     this.world.setShadowAmbient(moving || shadowActive || ambientActive, this.shadowPacing.active);
-    this.world.update(this.rig.camera, now / 1000, { x: display.x, z: display.z }, dt, this.interactions.sceneryBounds);
+    this.world.update(this.rig.camera, now / 1000, display, dt, this.interactions.sceneryBounds);
     if (this.quality.lowDetail) {
       const camera = this.rig.camera;
       const scale = camera.projectionMatrix.elements[5] * this.renderer.domElement.height / 2;

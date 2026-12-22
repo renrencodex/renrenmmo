@@ -68,6 +68,7 @@ export class SkillEffects {
   private attackerId = 0;
   private low = false;
   private disposed = false;
+  private drawn = false;
   private drawnParticles = 0;
   private readonly point = new THREE.Vector3();
   private readonly anchor = new THREE.Vector3();
@@ -164,6 +165,23 @@ export class SkillEffects {
   update(now: number, camera: THREE.Camera, selfId: number, selectedId: number, attackerId: number, low: boolean): void {
     if (this.disposed) return;
     this.selfId = selfId; this.selectedId = selectedId; this.attackerId = attackerId; this.low = low;
+    // 没有任何战技光效时跳过集合整理、排序和批次上传；只在上一次绘制过时清空一次。
+    let activeEffects = false;
+    for (const entry of this.actors.values()) {
+      if (!entry.actor.alive || !entry.actor.root.parent) { entry.effects.clear(); continue; }
+      if (!entry.effects.size) continue;
+      for (const [skill, until] of entry.effects) if (until <= now) entry.effects.delete(skill);
+      if (entry.effects.size) activeEffects = true;
+    }
+    if (!activeEffects && !this.trails.size && !this.bursts.length && !this.particles.length) {
+      if (this.drawn) {
+        this.batch.begin(camera);
+        this.batch.end();
+        this.drawn = false;
+      }
+      return;
+    }
+    this.drawn = true;
     const activeOwners = this.activeOwners;
     activeOwners.clear();
     for (const id of this.trails.keys()) activeOwners.add(id);

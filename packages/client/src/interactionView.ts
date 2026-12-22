@@ -918,12 +918,12 @@ export class InteractionView {
     this.reduced = reduced;
     this.fragments.update(frame,reduced);
     this.effects.update(x,z,dt,reduced,this.burning,lamps);
-    if (performance.now() >= this.noticeUntil && !this.notice.hidden) this.notice.hidden = true;
+    if (frame >= this.noticeUntil && !this.notice.hidden) this.notice.hidden = true;
     for (const t of this.targets) {
-      const distance = Math.hypot(t.object.x - x, t.object.z - z);
-      const near = distance < 48;
+      const dx = t.object.x - x, dz = t.object.z - z;
+      const near = dx * dx + dz * dz < 48 * 48;
       // 远处同样可见箱盖。仅名称和点选限距，开合完成后无需再推进混合器。
-      t.marker.visible = near;
+      if (t.marker.visible !== near) t.marker.visible = near;
       if (t.object.mine || t.tree || t.block) {
         const visibility = this.selected?.id === t.object.id ? 'hidden' : '';
         if (t.marker.element.style.visibility !== visibility) t.marker.element.style.visibility = visibility;
@@ -949,7 +949,7 @@ export class InteractionView {
         (s?.phase === 'cooldown' ? ' · ' + (t.object.mine ? mineTime(s.until - now) : Math.max(0, Math.ceil((s.until - now) / 1000)) + ' 秒') : '');
       if (t.marker.element.textContent !== label) t.marker.element.textContent = label;
     }
-    if (this.pending && performance.now() - this.pendingAt > 8000) {
+    if (this.pending && frame - this.pendingAt > 8000) {
       if (this.attempt) {
         if (this.forgePhase === 'confirming') {
           this.forgePhase = 'uncertain';
@@ -957,7 +957,7 @@ export class InteractionView {
         }
       } else this.error('busy');
     }
-    if (this.runePending && performance.now() - this.runePendingAt > 8000) {
+    if (this.runePending && frame - this.runePendingAt > 8000) {
       this.runePending = false;
       this.forgePanel.runeFeedback('等待时间较长，请核对符文袋和候选后再试。', false);
       this.syncForge();

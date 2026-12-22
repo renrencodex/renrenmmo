@@ -26,6 +26,9 @@ export class SetStatusPanel {
   private flashUntil = 0;
   private lastSignature = '';
   private visible = false;
+  private version = 0;
+  private lastVersion = -1;
+  private nextChange = Infinity;
 
   constructor() {
     this.element.className = 'set-status';
@@ -40,6 +43,7 @@ export class SetStatusPanel {
 
   setState(state: SetStateView): void {
     this.state = { effects: state.effects.map(effect => ({ ...effect })), ...(state.shield ? { shield: state.shield } : {}) };
+    this.version++;
   }
 
   flash(effect: SetFxKind, amount?: number): void {
@@ -57,6 +61,8 @@ export class SetStatusPanel {
     this.visible = false;
     this.element.hidden = true;
     this.lastSignature = '';
+    this.version++;
+    this.nextChange = Infinity;
   }
 
   private setHidden(hidden: boolean): void {
@@ -75,22 +81,34 @@ export class SetStatusPanel {
         this.shield.textContent = '';
         this.effects.replaceChildren();
       }
+      this.nextChange = Infinity;
     } else {
-      const effects = state.effects.filter(effect => effect.until > serverNow);
-      const signature = `${shield ?? ''}|${effects.map(effect => `${effect.set}:${effect.effect}:${Math.ceil((effect.until - serverNow) / 1000)}`).join(',')}`;
-      if (signature !== this.lastSignature) {
-        this.lastSignature = signature;
-        this.name.textContent = effects.length ? EQUIPMENT_SETS[effects[0]!.set].name : '';
-        this.shield.textContent = shield ? `${SET_FX_LABELS.oathShield} ${Math.round(shield)}` : '';
-        this.effects.replaceChildren(...effects.map(effect => {
-          const chip = document.createElement('span');
-          chip.className = 'set-status-chip';
-          chip.dataset.set = effect.set;
-          chip.dataset.effect = effect.effect;
-          const seconds = Math.max(0, Math.ceil((effect.until - serverNow) / 1000));
-          chip.textContent = `${SET_FX_LABELS[effect.effect]} ${seconds}s`;
-          return chip;
-        }));
+      // 倒计时秒数或到期时刻变化时才重建签名字符串，避免每帧分配数组。
+      if (this.version !== this.lastVersion || serverNow >= this.nextChange) {
+        this.lastVersion = this.version;
+        const effects = state.effects.filter(effect => effect.until > serverNow);
+        let nextChange = Infinity;
+        for (const effect of effects) {
+          const seconds = Math.ceil((effect.until - serverNow) / 1000);
+          const step = seconds > 1 ? effect.until - (seconds - 1) * 1000 : effect.until;
+          if (step < nextChange) nextChange = step;
+        }
+        this.nextChange = nextChange;
+        const signature = `${shield ?? ''}|${effects.map(effect => `${effect.set}:${effect.effect}:${Math.ceil((effect.until - serverNow) / 1000)}`).join(',')}`;
+        if (signature !== this.lastSignature) {
+          this.lastSignature = signature;
+          this.name.textContent = effects.length ? EQUIPMENT_SETS[effects[0]!.set].name : '';
+          this.shield.textContent = shield ? `${SET_FX_LABELS.oathShield} ${Math.round(shield)}` : '';
+          this.effects.replaceChildren(...effects.map(effect => {
+            const chip = document.createElement('span');
+            chip.className = 'set-status-chip';
+            chip.dataset.set = effect.set;
+            chip.dataset.effect = effect.effect;
+            const seconds = Math.max(0, Math.ceil((effect.until - serverNow) / 1000));
+            chip.textContent = `${SET_FX_LABELS[effect.effect]} ${seconds}s`;
+            return chip;
+          }));
+        }
       }
     }
     // 护盾状态已含名称和剩余值，不再并排显示触发时的初始数值。

@@ -174,9 +174,14 @@ export class VillageBuildings {
         for (const side of SIDES) house.lowWalls[side]!.visible = !inside || side !== this.cameraSide(house, camera);
       }
       let doorDistance = Infinity;
-      for (const cell of house.doors) {
-        const distance = Math.hypot(local.x - cell.x - .5, local.z - cell.z - .5);
-        if (distance < doorDistance) doorDistance = distance;
+      // 离房屋包围盒超过室内加载距离时，门洞距离一定更远，省掉逐个门洞的距离计算。
+      const nearBoxX = local.x < house.bounds.min.x ? house.bounds.min.x - local.x : local.x > house.bounds.max.x ? local.x - house.bounds.max.x : 0;
+      const nearBoxZ = local.z < house.bounds.min.z ? house.bounds.min.z - local.z : local.z > house.bounds.max.z ? local.z - house.bounds.max.z : 0;
+      if (inside || nearBoxX * nearBoxX + nearBoxZ * nearBoxZ <= INTERIOR_LOAD_DISTANCE * INTERIOR_LOAD_DISTANCE) {
+        for (const cell of house.doors) {
+          const distance = Math.hypot(local.x - cell.x - .5, local.z - cell.z - .5);
+          if (distance < doorDistance) doorDistance = distance;
+        }
       }
       if (doorDistance < INTERIOR_LOAD_DISTANCE || inside) this.requestInterior();
       const showInterior = inside || doorDistance < INTERIOR_SHOW_DISTANCE;

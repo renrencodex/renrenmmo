@@ -19,6 +19,9 @@ export function setSimpleShadow(root: Object3D, simple: boolean): void {
 export class CrowdShadows {
   readonly mesh = new InstancedMesh(new CapsuleGeometry(.17, .66, 2, 6), new MeshBasicMaterial(), MAX_VISIBLE_PLAYERS);
   private readonly matrix = new Matrix4();
+  private readonly last = new Float32Array(MAX_VISIBLE_PLAYERS * 4);
+  private lastCount = -1;
+  private dirty = false;
 
   constructor() {
     this.mesh.layers.set(PLAYER_SHADOW_LAYER);
@@ -34,14 +37,25 @@ export class CrowdShadows {
 
   add(root: Object3D, height: number): void {
     if (!root.visible || this.mesh.count >= MAX_VISIBLE_PLAYERS) return;
+    const index = this.mesh.count++;
     const { x, y, z } = root.position;
+    const o = index * 4;
+    // 站定且附近玩家都不动时位置不变，不重写矩阵也不上传实例缓冲。
+    if (this.last[o] === x && this.last[o + 1] === y && this.last[o + 2] === z && this.last[o + 3] === height) return;
+    this.last[o] = x; this.last[o + 1] = y; this.last[o + 2] = z; this.last[o + 3] = height;
+    this.dirty = true;
     this.matrix.makeScale(height, height, height).setPosition(x, y + height / 2, z);
-    this.mesh.setMatrixAt(this.mesh.count++, this.matrix);
+    this.mesh.setMatrixAt(index, this.matrix);
   }
 
   finish(): void {
-    this.mesh.visible = this.mesh.count > 0;
-    if (this.mesh.visible) this.mesh.instanceMatrix.needsUpdate = true;
+    const count = this.mesh.count;
+    this.mesh.visible = count > 0;
+    if (this.dirty || count !== this.lastCount) {
+      if (count > 0) this.mesh.instanceMatrix.needsUpdate = true;
+      this.dirty = false;
+      this.lastCount = count;
+    }
   }
 
   dispose(): void {
