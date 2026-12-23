@@ -1730,7 +1730,7 @@ export class Game {
 
   private keyboardAllowed(ev: KeyboardEvent): boolean {
     return !!this.selfView && !this.selfDead && document.visibilityState === 'visible' &&
-      !this.hud.panelOpen && !this.hud.editingActions && !this.hud.menuOpen &&
+      !this.hud.panelOpen && !this.hud.editingActions && !this.hud.menuOpen && !this.hud.touchLayoutEditing &&
       !this.quest?.dialog.open && !this.relics.panel.mode && this.interactions.panel.hidden &&
       !ev.isComposing && ev.keyCode !== 229 && !ev.ctrlKey && !ev.metaKey && !ev.altKey &&
       !isTextInput(ev.target) && !isTextInput(document.activeElement);
@@ -1956,7 +1956,7 @@ export class Game {
     ev.preventDefault();
     ev.stopPropagation();
     if (ev.repeat || ev.isComposing || ev.keyCode === 229 || document.visibilityState !== 'visible') return;
-    if (!this.selfView || this.selfDead || this.hud.panelOpen || this.hud.editingActions ||
+    if (!this.selfView || this.selfDead || this.hud.panelOpen || this.hud.editingActions || this.hud.touchLayoutEditing ||
       this.quest?.dialog.open || this.relics.panel.mode || this.interactions.panel.hidden === false) return;
     if (this.selectedId || this.targeting.targetId) {
       this.tabClearedTarget = true;
@@ -1987,7 +1987,7 @@ export class Game {
       if (ev.key === 'Escape') { ev.preventDefault(); this.interactions.close(); }
       return;
     }
-    if (this.hud.editingActions || this.hud.menuOpen || ev.isComposing || ev.keyCode === 229) return;
+    if (this.hud.editingActions || this.hud.touchLayoutEditing || this.hud.menuOpen || ev.isComposing || ev.keyCode === 229) return;
     // 按住不放时的自动重复不算；正在输入框里打字时也不算。
     if (ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     const target = ev.target;
@@ -2038,7 +2038,7 @@ export class Game {
       this.interactHold = null;
       this.hud.setInteractHold?.(null);
       if (!this.holdInteract || !this.selfView || this.selfDead || this.hud.panelOpen ||
-        this.quest?.dialog.open || this.relics?.panel?.mode || this.interactions?.panel?.hidden === false) return;
+        this.hud.touchLayoutEditing || this.quest?.dialog.open || this.relics?.panel?.mode || this.interactions?.panel?.hidden === false) return;
       this.interactNearby();
     }, HOLD_INTERACT_MS);
     this.interactHold = { code, timer };

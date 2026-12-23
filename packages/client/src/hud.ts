@@ -4,6 +4,13 @@ import { isMageSpell, isPistol, SPARK_MAX_STACKS } from '@mmo/shared';
 import { ActionBar } from './actionBar';
 import { TouchControls } from './touchControls';
 import { HOLD_INTERACT_MS } from './interactionHold';
+import {
+  adjustTouchLayoutScale, defaultTouchLayout, isDefaultTouchLayoutValue, keepTouchLayoutVisible, loadTouchLayout,
+  resetTouchLayoutMode, saveTouchLayout, TOUCH_LAYOUT_GROUPS, TOUCH_LAYOUT_LABELS, TOUCH_LAYOUT_MODES,
+  TOUCH_LAYOUT_SCALE_MAX, TOUCH_LAYOUT_SCALE_MIN, TOUCH_LAYOUT_SCALE_STEP, TOUCH_LAYOUT_STYLE_VARS, touchLayoutMode,
+  updateTouchLayoutValue,
+} from './touchLayout';
+import type { TouchLayoutGroupId, TouchLayoutMode, TouchLayoutState, TouchLayoutValue } from './touchLayout';
 import { MouseSkillBar } from './mouseSkills';
 import type { MouseAction, MouseSlot } from './mouseSkills';
 import {
@@ -233,6 +240,20 @@ export class Hud {
   private readonly actionBar = new ActionBar();
   readonly touch = new TouchControls(this.actionBar.element);
   private readonly mouseSkills = new MouseSkillBar();
+  private readonly dock: HTMLElement;
+  private readonly touchLayoutEditor = document.createElement('div');
+  private readonly touchLayoutTip = uiText('touch-layout-tip', '');
+  private readonly touchLayoutCurrent = uiText('touch-layout-current', '');
+  private readonly touchLayoutSize = document.createElement('output');
+  private readonly touchLayoutShrink = document.createElement('button');
+  private readonly touchLayoutGrow = document.createElement('button');
+  private readonly touchLayoutReset = document.createElement('button');
+  private readonly touchLayoutDone = document.createElement('button');
+  private touchLayoutState: TouchLayoutState = loadTouchLayout();
+  private touchLayoutOpen = false;
+  private touchLayoutActive: TouchLayoutGroupId = 'dock';
+  private touchLayoutDrag: { pointerId: number; id: TouchLayoutGroupId; startX: number; startY: number; start: TouchLayoutValue } | null = null;
+  private touchLayoutFrame = 0;
   private currentItems: Inventory = {};
   private readonly bagButton = document.createElement('button');
   private readonly menuButton = document.createElement('button');
@@ -333,6 +354,7 @@ export class Hud {
 
     const dock = document.createElement('div');
     dock.className = 'hud-dock';
+    this.dock = dock;
     new ResizeObserver(() => {
       // 交互窗避让整个动作栏，含五列换行、功能键换行、边框和触屏安全区。
       el.style.setProperty('--dock-height', `${dock.offsetHeight}px`);
@@ -391,6 +413,8 @@ export class Hud {
     this.menuButton.onclick = () => this.openMenu();
     this.menu.onClose = () => this.closeMenu();
     this.menu.onEditAppearance = () => this.onEditAppearance?.();
+    this.menu.onEditTouchLayout = () => { this.closeMenu(); this.openTouchLayoutEditor(); };
+    this.menu.onDefaults = () => this.resetTouchLayout();
 
     this.soundButton.type = 'button';
     this.soundButton.className = 'hud-button hud-sound';
@@ -506,10 +530,18 @@ export class Hud {
     this.interactButton.addEventListener('lostpointercapture', event => {
       if (this.interactButtonPointer === event.pointerId) this.clearInteractButton();
     });
+    this.buildTouchLayoutEditor();
     el.replaceChildren(frames, this.party.element, this.boss, this.duel.element, this.setStatus.element, this.minimap.element,
-      this.quest, panelLayer, bottom, this.actionBar.editor, this.mouseSkills.editor, this.interactionPrompt, this.interactHold, this.interactButton);
+      this.quest, panelLayer, bottom, this.actionBar.editor, this.mouseSkills.editor, this.interactionPrompt, this.interactHold,
+      this.interactButton, this.touchLayoutEditor);
     new PartyLayout(el, this.party.element);
     new QuestTrackerLayout(el, this.quest, this.interactionPrompt);
+    this.bindTouchLayoutTarget(this.dock, 'dock');
+    this.bindTouchLayoutTarget(this.touch.stick, 'stick');
+    this.bindTouchLayoutTarget(this.touch.actions, 'actions');
+    window.addEventListener('resize', this.onTouchLayoutViewportChange);
+    this.touch.media.addEventListener('change', this.onTouchLayoutViewportChange);
+    this.applyTouchLayout();
     this.setPlayer('冒险者', 'male');
     this.setHp(0, PLAYER_MAX_HP);
     this.setInventory({ gold: 0, slots: [] }, {});
@@ -536,6 +568,10 @@ export class Hud {
     return this.bag.open || this.shop.open || this.menuOpen || this.worldMap.open || this.externalPanel;
   }
 
+  get touchLayoutEditing(): boolean {
+    return this.touchLayoutOpen;
+  }
+
   /** 由独立 dialog（例如修改造型）接入统一的输入拦截。 */
   setExternalPanel(open: boolean): void {
     if (this.externalPanel === open) return;
@@ -555,12 +591,14 @@ export class Hud {
 
   show(): void {
     this.el.hidden = false;
+    this.applyTouchLayout();
     this.el.ownerDocument.addEventListener('contextmenu', this.onContextMenu, true);
     this.chat.setHudVisible(!this.panelOpen);
     this.party.setVisible(!this.panelOpen);
   }
 
   hide(): void {
+    this.closeTouchLayoutEditor(false);
     this.touch.cancel();
     this.touch.changePage(false);
     this.el.ownerDocument.removeEventListener('contextmenu', this.onContextMenu, true);
@@ -907,7 +945,288 @@ export class Hud {
     this.status.hidden = !settings.showStats;
     this.el.style.setProperty('--hud-scale', String(settings.hudScale / 100));
     this.el.dataset.hudScale = String(settings.hudScale);
+    this.applyTouchLayout();
     this.setSoundOn(settings.sfxEnabled);
+  }
+
+  private buildTouchLayoutEditor(): void {
+    const editor = this.touchLayoutEditor;
+    editor.className = 'touch-layout-editor';
+    editor.hidden = true;
+    editor.setAttribute('role', 'dialog');
+    editor.setAttribute('aria-modal', 'true');
+    editor.setAttribute('aria-label', '界面布局');
+    const panel = document.createElement('div');
+    panel.className = 'touch-layout-panel';
+    const head = document.createElement('div');
+    head.className = 'touch-layout-head';
+    const title = document.createElement('strong');
+    title.textContent = '界面布局';
+    head.append(title, this.touchLayoutTip);
+    const controls = document.createElement('div');
+    controls.className = 'touch-layout-controls';
+    this.touchLayoutSize.className = 'touch-layout-size';
+    this.touchLayoutSize.setAttribute('aria-label', '当前大小');
+    const configure = (button: HTMLButtonElement, className: string, label: string, text: string, action: () => void) => {
+      button.type = 'button';
+      button.className = `touch-layout-button ${className}`;
+      button.setAttribute('aria-label', label);
+      button.title = label;
+      button.textContent = text;
+      button.onclick = action;
+      return button;
+    };
+    configure(this.touchLayoutShrink, 'touch-layout-shrink', '缩小所选控件', '-', () => this.scaleTouchLayout(-TOUCH_LAYOUT_SCALE_STEP));
+    configure(this.touchLayoutGrow, 'touch-layout-grow', '放大所选控件', '+', () => this.scaleTouchLayout(TOUCH_LAYOUT_SCALE_STEP));
+    configure(this.touchLayoutReset, 'touch-layout-reset', '恢复默认布局', '恢复默认', () => this.resetCurrentTouchLayout());
+    configure(this.touchLayoutDone, 'touch-layout-done primary', '完成调整', '完成', () => this.closeTouchLayoutEditor());
+    controls.append(this.touchLayoutCurrent, this.touchLayoutShrink, this.touchLayoutSize,
+      this.touchLayoutGrow, this.touchLayoutReset, this.touchLayoutDone);
+    panel.append(head, controls);
+    editor.append(panel);
+  }
+
+  private touchLayoutCoarse(): boolean {
+    return typeof window !== 'undefined' && typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches;
+  }
+
+  private currentTouchLayoutMode(): TouchLayoutMode {
+    return touchLayoutMode(this.touch.media.matches);
+  }
+
+  private touchLayoutElement(id: TouchLayoutGroupId): HTMLElement {
+    if (id === 'stick') return this.touch.stick;
+    if (id === 'actions') return this.touch.actions;
+    return this.dock;
+  }
+
+  private currentTouchLayoutValue(id: TouchLayoutGroupId): TouchLayoutValue {
+    return this.touchLayoutState[this.currentTouchLayoutMode()][id];
+  }
+
+  private hudBottomScale(): number {
+    const bottom = this.dock.parentElement;
+    if (!bottom || typeof getComputedStyle !== 'function') return 1;
+    const transform = getComputedStyle(bottom).transform;
+    if (!transform || transform === 'none') return 1;
+    const match = /^matrix\(([^,]+),/.exec(transform);
+    const scale = match ? Number(match[1]) : 1;
+    return Number.isFinite(scale) && scale > 0 ? scale : 1;
+  }
+
+  private writeTouchGroupStyle(id: TouchLayoutGroupId, mode: TouchLayoutMode): void {
+    const property = TOUCH_LAYOUT_STYLE_VARS[id];
+    if (!TOUCH_LAYOUT_MODES[mode].includes(id)) {
+      this.el.style.removeProperty(property);
+      return;
+    }
+    const value = this.touchLayoutState[mode][id];
+    if (isDefaultTouchLayoutValue(value)) {
+      this.el.style.removeProperty(property);
+      return;
+    }
+    const scale = this.hudBottomScale();
+    const x = Math.round(value.x * window.innerWidth / scale * 100) / 100;
+    const y = Math.round(value.y * window.innerHeight / scale * 100) / 100;
+    this.el.style.setProperty(property, `translate(${x}px, ${y}px) scale(${value.scale})`);
+  }
+
+  private clampTouchLayoutGroup(id: TouchLayoutGroupId): boolean {
+    const element = this.touchLayoutElement(id);
+    if (element.getClientRects().length === 0) return false;
+    const rect = element.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    const mode = this.currentTouchLayoutMode();
+    const current = this.touchLayoutState[mode][id];
+    const next = keepTouchLayoutVisible(current, rect, window.innerWidth, window.innerHeight);
+    if (Math.abs(next.x - current.x) < 1e-6 && Math.abs(next.y - current.y) < 1e-6 &&
+      Math.abs(next.scale - current.scale) < 1e-6) return false;
+    this.touchLayoutState = updateTouchLayoutValue(this.touchLayoutState, mode, id, next);
+    this.writeTouchGroupStyle(id, mode);
+    return true;
+  }
+
+  private applyTouchLayout(clamp = true): void {
+    if (!this.touchLayoutCoarse()) return;
+    const mode = this.currentTouchLayoutMode();
+    for (const id of TOUCH_LAYOUT_GROUPS) this.writeTouchGroupStyle(id, mode);
+    if (!clamp || this.el.hidden) return;
+    let changed = false;
+    for (const id of TOUCH_LAYOUT_MODES[mode]) changed = this.clampTouchLayoutGroup(id) || changed;
+    if (changed) saveTouchLayout(this.touchLayoutState);
+    if (this.touchLayoutOpen) this.updateTouchLayoutControls();
+  }
+
+  private readonly onTouchLayoutViewportChange = (): void => {
+    const refresh = (): void => {
+      this.applyTouchLayout();
+      if (this.touchLayoutOpen) this.syncTouchLayoutEditor();
+    };
+    refresh();
+    if (this.touchLayoutFrame) cancelAnimationFrame(this.touchLayoutFrame);
+    // 旋转时 resize 可能早于媒体查询更新，下一帧再按新方向应用一次。
+    if (typeof requestAnimationFrame === 'function') {
+      this.touchLayoutFrame = requestAnimationFrame(() => {
+        this.touchLayoutFrame = 0;
+        refresh();
+      });
+    }
+  };
+
+  private readonly onTouchLayoutKeyDown = (event: KeyboardEvent): void => {
+    if (!this.touchLayoutOpen || event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.closeTouchLayoutEditor();
+  };
+
+  private bindTouchLayoutTarget(element: HTMLElement, id: TouchLayoutGroupId): void {
+    element.addEventListener('pointerdown', event => this.startTouchLayoutDrag(event, element, id));
+    element.addEventListener('pointermove', event => this.moveTouchLayoutDrag(event));
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+      element.addEventListener(type, event => this.endTouchLayoutDrag(event));
+    }
+  }
+
+  private startTouchLayoutDrag(event: PointerEvent, element: HTMLElement, id: TouchLayoutGroupId): void {
+    if (!this.touchLayoutOpen || event.button !== 0 || this.touchLayoutDrag ||
+      !TOUCH_LAYOUT_MODES[this.currentTouchLayoutMode()].includes(id)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.selectTouchLayoutGroup(id);
+    const start = this.currentTouchLayoutValue(id);
+    this.touchLayoutDrag = {
+      pointerId: event.pointerId, id, startX: event.clientX, startY: event.clientY, start: { ...start },
+    };
+    element.classList.add('dragging');
+    try { element.setPointerCapture(event.pointerId); } catch {}
+  }
+
+  private moveTouchLayoutDrag(event: PointerEvent): void {
+    const drag = this.touchLayoutDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    event.preventDefault();
+    const mode = this.currentTouchLayoutMode();
+    const width = Math.max(1, window.innerWidth);
+    const height = Math.max(1, window.innerHeight);
+    const next = {
+      x: drag.start.x + (event.clientX - drag.startX) / width,
+      y: drag.start.y + (event.clientY - drag.startY) / height,
+      scale: drag.start.scale,
+    };
+    this.touchLayoutState = updateTouchLayoutValue(this.touchLayoutState, mode, drag.id, next);
+    this.writeTouchGroupStyle(drag.id, mode);
+    this.clampTouchLayoutGroup(drag.id);
+  }
+
+  private endTouchLayoutDrag(event?: PointerEvent): void {
+    const drag = this.touchLayoutDrag;
+    if (!drag || (event && event.pointerId !== drag.pointerId)) return;
+    this.touchLayoutDrag = null;
+    const element = this.touchLayoutElement(drag.id);
+    element.classList.remove('dragging');
+    try {
+      if (element.hasPointerCapture(drag.pointerId)) element.releasePointerCapture(drag.pointerId);
+    } catch {}
+    saveTouchLayout(this.touchLayoutState);
+  }
+
+  private selectTouchLayoutGroup(id: TouchLayoutGroupId): void {
+    if (!this.touchLayoutOpen) return;
+    this.touchLayoutActive = id;
+    for (const group of TOUCH_LAYOUT_GROUPS) {
+      this.touchLayoutElement(group).classList.toggle('selected', group === id);
+    }
+    this.updateTouchLayoutControls();
+  }
+
+  private updateTouchLayoutControls(): void {
+    const value = this.currentTouchLayoutValue(this.touchLayoutActive);
+    this.touchLayoutCurrent.textContent = `已选：${TOUCH_LAYOUT_LABELS[this.touchLayoutActive]}`;
+    this.touchLayoutSize.value = `${Math.round(value.scale * 100)}%`;
+    this.touchLayoutSize.textContent = this.touchLayoutSize.value;
+    this.touchLayoutShrink.disabled = value.scale <= TOUCH_LAYOUT_SCALE_MIN + 1e-6;
+    this.touchLayoutGrow.disabled = value.scale >= TOUCH_LAYOUT_SCALE_MAX - 1e-6;
+  }
+
+  private scaleTouchLayout(delta: number): void {
+    if (!this.touchLayoutOpen) return;
+    const id = this.touchLayoutActive;
+    const current = this.currentTouchLayoutValue(id);
+    const next = adjustTouchLayoutScale(current, delta);
+    if (Math.abs(next.scale - current.scale) < 1e-6) return;
+    const mode = this.currentTouchLayoutMode();
+    this.touchLayoutState = updateTouchLayoutValue(this.touchLayoutState, mode, id, next);
+    this.writeTouchGroupStyle(id, mode);
+    this.clampTouchLayoutGroup(id);
+    saveTouchLayout(this.touchLayoutState);
+    this.updateTouchLayoutControls();
+  }
+
+  private resetCurrentTouchLayout(): void {
+    const mode = this.currentTouchLayoutMode();
+    this.touchLayoutState = resetTouchLayoutMode(this.touchLayoutState, mode);
+    saveTouchLayout(this.touchLayoutState);
+    this.applyTouchLayout();
+    this.updateTouchLayoutControls();
+  }
+
+  resetTouchLayout(): void {
+    this.touchLayoutState = defaultTouchLayout();
+    saveTouchLayout(this.touchLayoutState);
+    this.applyTouchLayout();
+    if (this.touchLayoutOpen) {
+      this.touchLayoutActive = 'dock';
+      this.syncTouchLayoutEditor();
+    }
+  }
+
+  private syncTouchLayoutEditor(): void {
+    const allowed = TOUCH_LAYOUT_MODES[this.currentTouchLayoutMode()];
+    if (!allowed.includes(this.touchLayoutActive)) this.touchLayoutActive = 'dock';
+    for (const id of TOUCH_LAYOUT_GROUPS) {
+      const element = this.touchLayoutElement(id);
+      const target = this.touchLayoutOpen && allowed.includes(id);
+      element.classList.toggle('touch-layout-target', target);
+      element.classList.toggle('selected', target && id === this.touchLayoutActive);
+      if (target) element.dataset.touchLabel = TOUCH_LAYOUT_LABELS[id];
+      else delete element.dataset.touchLabel;
+    }
+    this.touchLayoutTip.textContent = allowed.length > 1
+      ? '拖动控件调整位置，点选后可放大或缩小'
+      : '拖动底部操作栏调整位置，点选后可放大或缩小';
+    this.updateTouchLayoutControls();
+  }
+
+  openTouchLayoutEditor(): void {
+    if (this.touchLayoutOpen || this.panelOpen || !this.touchLayoutCoarse()) return;
+    this.onBeforePanelOpen?.();
+    this.touch.cancel();
+    this.touchLayoutOpen = true;
+    this.touchLayoutActive = 'dock';
+    this.el.classList.add('touch-layout-editing');
+    this.touchLayoutEditor.hidden = false;
+    this.applyTouchLayout();
+    this.syncTouchLayoutEditor();
+    document.addEventListener('keydown', this.onTouchLayoutKeyDown, true);
+    this.onPanelSound?.();
+  }
+
+  closeTouchLayoutEditor(sound = true): void {
+    if (!this.touchLayoutOpen) return;
+    this.endTouchLayoutDrag();
+    this.touchLayoutOpen = false;
+    this.el.classList.remove('touch-layout-editing');
+    this.touchLayoutEditor.hidden = true;
+    document.removeEventListener('keydown', this.onTouchLayoutKeyDown, true);
+    for (const id of TOUCH_LAYOUT_GROUPS) {
+      const element = this.touchLayoutElement(id);
+      element.classList.remove('touch-layout-target', 'selected', 'dragging');
+      delete element.dataset.touchLabel;
+    }
+    saveTouchLayout(this.touchLayoutState);
+    if (sound) this.onPanelSound?.();
   }
 
   setInteractHold(text: string | null): void {

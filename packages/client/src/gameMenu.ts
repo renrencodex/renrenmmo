@@ -21,6 +21,8 @@ export class GameMenu {
   onClose?: () => void;
   onLogout?: () => void;
   onEditAppearance?: () => void;
+  onEditTouchLayout?: () => void;
+  onDefaults?: () => void;
   onChange?: (change: Partial<GameSettings>) => void;
   readonly password: PasswordForm;
   private readonly sfxEnabled: HTMLInputElement;
@@ -69,6 +71,9 @@ export class GameMenu {
       this.page('confirm');
       this.button('#menu-cancel').focus();
     };
+    const touchLayoutField = element.querySelector<HTMLElement>('#touch-layout-field');
+    if (touchLayoutField) touchLayoutField.hidden = !(typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
+    this.button('#menu-touch-layout').onclick = () => this.onEditTouchLayout?.();
     this.button('#menu-cancel').onclick = () => {
       this.page('account');
       this.button('#menu-switch').focus();
@@ -146,7 +151,10 @@ export class GameMenu {
     this.near.onclick = () => this.camera?.zoomTo(this.camera.zoomRange.value - ZOOM_STEP_METRES);
     this.far.onclick = () => this.camera?.zoomTo(this.camera.zoomRange.value + ZOOM_STEP_METRES);
     this.zoom.oninput = () => this.camera?.zoomTo(this.zoom.valueAsNumber);
-    this.button('#menu-defaults').onclick = () => this.onChange?.(DEFAULT_SETTINGS);
+    this.button('#menu-defaults').onclick = () => {
+      this.onChange?.(DEFAULT_SETTINGS);
+      this.onDefaults?.();
+    };
   }
 
   setCamera(camera: CameraRig | null): void {
