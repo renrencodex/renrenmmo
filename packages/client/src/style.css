@@ -2593,6 +2593,44 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .world-interaction button:disabled { opacity: .5; cursor: default; }
 .world-interaction button:not([hidden]) { white-space: nowrap; }
 .world-interaction progress { width: 100%; accent-color: #cfb263; }
+.interact-hold {
+  position: absolute; left: 50%; top: max(12px, env(safe-area-inset-top)); z-index: 6;
+  transform: translateX(-50%); padding: 6px 14px; pointer-events: none; white-space: nowrap;
+  color: #ffe8a7; background: #18201bee; border: 1px solid #b99a5f; border-radius: 999px;
+  box-shadow: 0 4px 16px #0009; font-size: 12px; animation: interact-hold-in 120ms ease-out;
+}
+.interact-hold-button {
+  position: absolute; left: 50%; bottom: calc(var(--above-dock, 112px) + 8px); z-index: 7;
+  transform: translateX(-50%); display: none; align-items: center; justify-content: center;
+  min-height: 44px; padding: 0 18px; color: #ffe8a7; border: 1px solid #d7b76d; border-radius: 999px;
+  background: radial-gradient(ellipse at 50% 0%, #6e5a2c, #2c2415);
+  box-shadow: 0 3px 12px #000a; font-size: 14px; touch-action: none; pointer-events: auto;
+  user-select: none; -webkit-touch-callout: none;
+}
+@media (pointer: coarse) {
+  .interact-hold-button:not([hidden]) { display: inline-flex; }
+}
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 520px) {
+  .interact-hold-button { display: none !important; }
+}
+.interact-hold-button.holding { filter: brightness(1.4); border-color: #fff0bd; }
+#hud:has(.world-map:not([hidden])) .interact-hold-button { display: none !important; }
+.interact-hold::after {
+  content: ''; position: absolute; left: 12px; right: 12px; bottom: 2px; height: 2px;
+  background: #f1d58c; transform-origin: left; animation: interact-hold-line 450ms linear forwards;
+}
+@keyframes interact-hold-in {
+  from { opacity: .4; transform: translate(-50%, -4px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+@keyframes interact-hold-line {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@keyframes touch-interact-hold {
+  from { transform: scale(.92); opacity: .95; }
+  to { transform: scale(.38); opacity: .2; }
+}
 @media (pointer: coarse) {
   .world-interaction {
     --interaction-min: 210px;
@@ -5095,6 +5133,11 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   .touch-actions button:disabled { filter: grayscale(.65); color: #afa89a; }
   .touch-actions .cooling::before { content: ''; position: absolute; inset: 0; background: conic-gradient(#050708ba var(--cooldown), transparent 0); }
   .hud-bottom button.held, .touch-more[aria-expanded="true"] { filter: brightness(1.45); border-color: #ffe8a7; }
+  .touch-actions .touch-interact.holding { filter: brightness(1.45); border-color: #ffe8a7; }
+  .touch-actions .touch-interact.holding::after {
+    content: ''; position: absolute; inset: 2px; border-radius: 50%; pointer-events: none;
+    border: 2px solid #ffe8a7; animation: touch-interact-hold 450ms linear forwards;
+  }
   .hud-bottom .hud-dock {
     display: flex; flex-direction: row; justify-content: center; align-items: end;
     margin: 0 var(--right-lane) 0 var(--left-lane); padding: 52px 0 0 var(--chat-space); gap: var(--slot-gap);

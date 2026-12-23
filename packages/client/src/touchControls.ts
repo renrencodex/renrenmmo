@@ -1,5 +1,6 @@
 import { MANUAL_ATTACK_KEEPALIVE_MS, SKILLS } from '@mmo/shared';
 import { actionIcons, unavailableSkill, type ActionAvailability } from './actionBar';
+import { HOLD_INTERACT_MS } from './interactionHold';
 import { uiIcon, uiText, updateText } from './ui';
 
 function control(name: string, label: string, icon?: Parameters<typeof uiIcon>[0]): HTMLButtonElement {
@@ -32,10 +33,16 @@ export class TouchControls {
   private readonly pressed = new Map<number, HTMLButtonElement>();
   private attackPointer: number | null = null;
   private lastAttackAt = 0;
+  private holdInteract = false;
+  private interactPointer: number | null = null;
+  private interactTimer: ReturnType<typeof setTimeout> | null = null;
+  private interactFired = false;
   onAttack?: () => boolean;
   onHold?: () => void;
   onRelease?: () => void;
   onInteract?: () => void;
+  onInteractHold?: (holding: boolean) => void;
+  onInteractHint?: () => void;
   onSkill?: (id: 'dodge' | 'jump') => void;
   get holdingAttack(): boolean { return this.attackPointer !== null; }
 
@@ -50,7 +57,13 @@ export class TouchControls {
     this.extras.addEventListener('click', () => this.setMore(false));
     this.page.onclick = () => this.changePage(!slots.classList.contains('second-page'));
     this.changePage(false);
-    this.interact.onclick = () => this.onInteract?.();
+    this.interact.onclick = () => { if (!this.holdInteract) this.onInteract?.(); };
+    this.interact.addEventListener('pointerdown', event => this.pressInteract(event));
+    this.interact.addEventListener('pointerup', event => this.releaseInteract(event, true));
+    this.interact.addEventListener('pointercancel', event => this.releaseInteract(event, false));
+    this.interact.addEventListener('lostpointercapture', event => {
+      if (this.interactPointer === event.pointerId) this.clearInteractHold();
+    });
     this.attack.title = '普通攻击，按住连续攻击';
     for (const { id, button } of this.skills) button.onclick = () => this.onSkill?.(id);
     this.actions.append(this.interact, ...this.skills.map(skill => skill.button), this.attack);
@@ -94,10 +107,58 @@ export class TouchControls {
     this.pressed.delete(id);
     button?.classList.remove('held');
     if (button?.hasPointerCapture(id)) button.releasePointerCapture(id);
+    if (button === this.interact && this.interactPointer === id) this.clearInteractHold();
     if (this.attackPointer === id) {
       this.attackPointer = null;
       this.onRelease?.();
     }
+  }
+
+  setHoldInteract(enabled: boolean): void {
+    if (this.holdInteract === enabled) return;
+    this.holdInteract = enabled;
+    if (!enabled) this.clearInteractHold();
+    this.interact.title = enabled ? '长按交互确认' : '';
+  }
+
+  private pressInteract(event: PointerEvent): void {
+    if (!this.holdInteract || event.button !== 0 || this.interact.disabled || this.interactPointer !== null) return;
+    const pointerId = event.pointerId;
+    this.interactPointer = pointerId;
+    this.interactFired = false;
+    try { this.interact.setPointerCapture(pointerId); } catch {}
+    this.interact.classList.add('holding');
+    this.onInteractHold?.(true);
+    this.interactTimer = setTimeout(() => {
+      if (this.interactPointer !== pointerId) return;
+      this.interactTimer = null;
+      this.interactFired = true;
+      this.interact.classList.remove('holding');
+      this.onInteractHold?.(false);
+      this.onInteract?.();
+    }, HOLD_INTERACT_MS);
+  }
+
+  private releaseInteract(event: PointerEvent, tapHint: boolean): void {
+    if (this.interactPointer !== event.pointerId) return;
+    const fired = this.interactFired;
+    const inside = !tapHint || !document.elementFromPoint ||
+      this.interact.contains(document.elementFromPoint(event.clientX, event.clientY));
+    this.clearInteractHold();
+    if (!fired && inside) this.onInteractHint?.();
+  }
+
+  private clearInteractHold(): void {
+    const active = this.interactPointer !== null || this.interactTimer !== null;
+    if (this.interactTimer !== null) { clearTimeout(this.interactTimer); this.interactTimer = null; }
+    const pointerId = this.interactPointer;
+    this.interactPointer = null;
+    this.interactFired = false;
+    this.interact.classList.remove('holding');
+    if (pointerId !== null) {
+      try { if (this.interact.hasPointerCapture(pointerId)) this.interact.releasePointerCapture(pointerId); } catch {}
+    }
+    if (active) this.onInteractHold?.(false);
   }
 
   cancelAttack(): void {
@@ -105,7 +166,8 @@ export class TouchControls {
   }
 
   cancel(): void {
-    for (const id of this.pressed.keys()) this.release(id);
+    for (const id of [...this.pressed.keys()]) this.release(id);
+    this.clearInteractHold();
     this.setMore(false);
   }
 

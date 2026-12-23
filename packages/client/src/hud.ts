@@ -3,6 +3,7 @@ import type { AttributeState, CharacterClass, CharacterInfo, MageCast } from '@m
 import { isMageSpell, isPistol, SPARK_MAX_STACKS } from '@mmo/shared';
 import { ActionBar } from './actionBar';
 import { TouchControls } from './touchControls';
+import { HOLD_INTERACT_MS } from './interactionHold';
 import { MouseSkillBar } from './mouseSkills';
 import type { MouseAction, MouseSlot } from './mouseSkills';
 import {
@@ -163,6 +164,13 @@ export class Hud {
   partyAvailability: ((id: number) => string | null | undefined) | null = null;
   readonly quest = document.createElement('section');
   readonly interactionPrompt = document.createElement('section');
+  private readonly interactHold = document.createElement('div');
+  private readonly interactButton = document.createElement('button');
+  private interactButtonPointer: number | null = null;
+  private interactButtonTimer: ReturnType<typeof setTimeout> | null = null;
+  private interactButtonFired = false;
+  onHoldInteract: (() => void) | null = null;
+  onHoldInteractHint: (() => void) | null = null;
   onUsePotion: ((item?: ItemId, index?: number) => void) | null = null;
   onSkill: ((skill: SkillId) => void) | null = null;
   onMouseAttack: ((slot: MouseSlot) => void) | null = null;
@@ -485,8 +493,21 @@ export class Hud {
     // 操作条与日志共用 HUD 的生命周期，重进世界时只替换条内的控件。
     this.interactionPrompt.className = 'world-interaction';
     this.interactionPrompt.hidden = true;
+    this.interactHold.className = 'interact-hold';
+    this.interactHold.hidden = true;
+    this.interactHold.setAttribute('role', 'status');
+    this.interactButton.type = 'button';
+    this.interactButton.className = 'interact-hold-button';
+    this.interactButton.hidden = true;
+    this.interactButton.textContent = '按住交互';
+    this.interactButton.addEventListener('pointerdown', event => this.pressInteractButton(event));
+    this.interactButton.addEventListener('pointerup', event => this.releaseInteractButton(event, true));
+    this.interactButton.addEventListener('pointercancel', event => this.releaseInteractButton(event, false));
+    this.interactButton.addEventListener('lostpointercapture', event => {
+      if (this.interactButtonPointer === event.pointerId) this.clearInteractButton();
+    });
     el.replaceChildren(frames, this.party.element, this.boss, this.duel.element, this.setStatus.element, this.minimap.element,
-      this.quest, panelLayer, bottom, this.actionBar.editor, this.mouseSkills.editor, this.interactionPrompt);
+      this.quest, panelLayer, bottom, this.actionBar.editor, this.mouseSkills.editor, this.interactionPrompt, this.interactHold, this.interactButton);
     new PartyLayout(el, this.party.element);
     new QuestTrackerLayout(el, this.quest, this.interactionPrompt);
     this.setPlayer('冒险者', 'male');
@@ -497,7 +518,7 @@ export class Hud {
   /** 窗口开着时由 HUD 拦住点偏的触摸，避免角色跑开。 */
   private syncPanels(): void {
     const open = this.panelOpen;
-    if (open) { this.targetMenu.close(); this.touch.cancel(); }
+    if (open) { this.targetMenu.close(); this.touch.cancel(); this.clearInteractButton(); }
     this.bag.setTrading(this.shop.open);
     this.chat.setHudVisible(!open && !this.el.hidden);
     this.party.setVisible(!open && !this.el.hidden);
@@ -881,10 +902,64 @@ export class Hud {
   setSettings(settings: GameSettings): void {
     this.menu.setSettings(settings);
     this.mouseSkills.setControlMode(settings.controlMode);
+    this.touch.setHoldInteract(settings.holdInteract);
+    if (!settings.holdInteract) { this.setInteractHold(null); this.setInteractTarget(null); }
     this.status.hidden = !settings.showStats;
     this.el.style.setProperty('--hud-scale', String(settings.hudScale / 100));
     this.el.dataset.hudScale = String(settings.hudScale);
     this.setSoundOn(settings.sfxEnabled);
+  }
+
+  setInteractHold(text: string | null): void {
+    if (!text) { this.interactHold.hidden = true; return; }
+    if (this.interactHold.textContent !== text) this.interactHold.textContent = text;
+    this.interactHold.hidden = false;
+  }
+
+  setInteractTarget(name: string | null): void {
+    if (!name) { this.clearInteractButton(); this.interactButton.hidden = true; return; }
+    this.interactButton.title = name;
+    this.interactButton.setAttribute('aria-label', `按住交互：${name}`);
+    this.interactButton.hidden = false;
+  }
+
+  private pressInteractButton(event: PointerEvent): void {
+    if (event.button !== 0 || this.interactButtonPointer !== null) return;
+    const pointerId = event.pointerId;
+    this.interactButtonPointer = pointerId;
+    this.interactButtonFired = false;
+    try { this.interactButton.setPointerCapture(pointerId); } catch {}
+    this.interactButton.classList.add('holding');
+    this.setInteractHold('继续按住，确认交互…');
+    this.interactButtonTimer = setTimeout(() => {
+      if (this.interactButtonPointer !== pointerId) return;
+      this.interactButtonTimer = null;
+      this.interactButtonFired = true;
+      this.interactButton.classList.remove('holding');
+      this.setInteractHold(null);
+      this.onHoldInteract?.();
+    }, HOLD_INTERACT_MS);
+  }
+
+  private releaseInteractButton(event: PointerEvent, tapHint: boolean): void {
+    if (this.interactButtonPointer !== event.pointerId) return;
+    const fired = this.interactButtonFired;
+    const inside = !tapHint || !document.elementFromPoint ||
+      this.interactButton.contains(document.elementFromPoint(event.clientX, event.clientY));
+    this.clearInteractButton();
+    if (!fired && inside) this.onHoldInteractHint?.();
+  }
+
+  private clearInteractButton(): void {
+    if (this.interactButtonTimer !== null) { clearTimeout(this.interactButtonTimer); this.interactButtonTimer = null; }
+    const pointerId = this.interactButtonPointer;
+    this.interactButtonPointer = null;
+    this.interactButtonFired = false;
+    this.interactButton.classList.remove('holding');
+    if (pointerId !== null) {
+      try { if (this.interactButton.hasPointerCapture(pointerId)) this.interactButton.releasePointerCapture(pointerId); } catch {}
+    }
+    if (!this.interactHold.hidden) this.setInteractHold(null);
   }
 
   private setSoundOn(on: boolean): void {

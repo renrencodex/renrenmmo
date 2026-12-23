@@ -28,6 +28,7 @@ export class GameMenu {
   private readonly volumes: ((settings: GameSettings) => void)[];
   private readonly showStats: HTMLInputElement;
   private readonly combatFeedback: HTMLInputElement;
+  private readonly holdInteract: HTMLInputElement;
   private readonly autoAttack: HTMLInputElement;
   private readonly quality: NodeListOf<HTMLInputElement>;
   private readonly scales: NodeListOf<HTMLInputElement>;
@@ -118,6 +119,8 @@ export class GameMenu {
     this.showStats = element.querySelector('input[name="showStats"]')!;
     this.combatFeedback = element.querySelector('input[name="combatFeedback"]')!;
     this.combatFeedback.onchange = () => this.onChange?.({ combatFeedback: this.combatFeedback.checked });
+    this.holdInteract = element.querySelector('input[name="holdInteract"]')!;
+    this.holdInteract.onchange = () => this.onChange?.({ holdInteract: this.holdInteract.checked });
     this.autoAttack = element.querySelector('input[name="autoAttack"]')!;
     this.quality = element.querySelectorAll('input[name="quality"]');
     this.scales = element.querySelectorAll('input[name="hudScale"]');
@@ -200,15 +203,17 @@ export class GameMenu {
     for (const update of this.volumes) update(settings);
     this.showStats.checked = settings.showStats;
     this.combatFeedback.checked = settings.combatFeedback;
+    this.holdInteract.checked = settings.holdInteract;
     this.autoAttack.checked = settings.autoAttack;
     for (const radio of this.quality) radio.checked = radio.value === settings.quality;
     for (const radio of this.scales) radio.checked = Number(radio.value) === settings.hudScale;
     for (const radio of this.spaceActions) radio.checked = radio.value === settings.spaceAction;
     for (const radio of this.controlModes) radio.checked = radio.value === settings.controlMode;
     const spaceAction = settings.spaceAction === 'jump' ? '跳跃' : '闪避';
+    const interact = settings.holdInteract ? '长按 F / R 交互' : 'F 交互';
     this.controlHint.textContent = settings.controlMode === 'wasd'
-      ? `WASD 走位 · 鼠标左右键释放动作栏「鼠标键」中的技能，默认都是普通攻击 · F 交互 · Space ${spaceAction}`
-      : `鼠标走位 · 右键点或按住地面移动 · 左键攻击 · 数字键 1–9 放技能和喝药 · Space ${spaceAction}`;
+      ? `WASD 走位 · 鼠标左右键释放动作栏「鼠标键」中的技能，默认都是普通攻击 · ${interact} · Space ${spaceAction}`
+      : `鼠标走位 · 右键点或按住地面移动 · 左键攻击 · 数字键 1–9 放技能和喝药 · ${settings.holdInteract ? '长按 F / R 交互 · ' : ''}Space ${spaceAction}`;
   }
 
   show(): void {

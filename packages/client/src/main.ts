@@ -101,6 +101,7 @@ function applySettings(next: GameSettings): void {
   ui?.hud.setSettings(settings);
   game?.setQuality(settings.quality);
   game?.setAutoAttack(settings.autoAttack);
+  game?.setHoldInteract(settings.holdInteract);
   game?.setCombatFeedback(settings.combatFeedback);
   game?.setSpaceAction(settings.spaceAction);
   game?.setControlMode(settings.controlMode);
@@ -336,6 +337,7 @@ async function enterWorld(automatic = false): Promise<void> {
         game = new assets.Game(app, net, hud, sound, characters, assets.items, assets.landscape, assets.nature,
           msg.selfId, msg.seed, settings.quality, stage.renderer, prepared.map, prepared.atlases, prepared.terrainData, profile, models);
         game.setAutoAttack(settings.autoAttack);
+        game.setHoldInteract(settings.holdInteract);
         game.setCombatFeedback(settings.combatFeedback);
         game.setSpaceAction(settings.spaceAction);
         game.setControlMode(settings.controlMode);

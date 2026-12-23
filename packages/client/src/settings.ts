@@ -16,6 +16,7 @@ export interface GameSettings extends Record<VolumeKey, number> {
   hudScale: HudScale;
   showStats: boolean;
   autoAttack: boolean;
+  holdInteract: boolean;
   combatFeedback: boolean;
   spaceAction: SpaceAction;
   controlMode: ControlMode;
@@ -24,7 +25,7 @@ export interface GameSettings extends Record<VolumeKey, number> {
 export const DEFAULT_SETTINGS: Readonly<GameSettings> = {
   sfxEnabled: true, musicEnabled: true,
   volume: 100, musicVolume: 35, combatVolume: 80, ambientVolume: 40, uiVolume: 60,
-  quality: 'auto', hudScale: 100, showStats: false, autoAttack: true, combatFeedback: true,
+  quality: 'auto', hudScale: 100, showStats: false, autoAttack: true, holdInteract: true, combatFeedback: true,
   spaceAction: 'dodge', controlMode: 'wasd',
 };
 export const SETTINGS_KEY = 'mmo25d.settings';
@@ -62,6 +63,7 @@ export function loadSettings(storage?: Pick<Storage, 'getItem'>): GameSettings {
     if (saved.spaceAction === 'dodge' || saved.spaceAction === 'jump') settings.spaceAction = saved.spaceAction;
     if (saved.controlMode === 'mouse' || saved.controlMode === 'wasd') settings.controlMode = saved.controlMode;
     if (typeof saved.showStats === 'boolean') settings.showStats = saved.showStats;
+    if (typeof saved.holdInteract === 'boolean') settings.holdInteract = saved.holdInteract;
     if (typeof saved.autoAttack === 'boolean') settings.autoAttack = saved.autoAttack;
     else {
       // 旧版既有整份设置，也有按字段保存的设置；沿用玩家已关闭的战斗辅助偏好。

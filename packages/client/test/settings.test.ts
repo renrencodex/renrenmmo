@@ -125,6 +125,17 @@ describe('本机游戏设置', () => {
     expect(loadSettings(local).autoAttack).toBe(true);
   });
 
+  it('长按交互防误触默认开启，只接受布尔偏好，关闭后跨登录保存', () => {
+    const local = storage();
+    expect(loadSettings(local).holdInteract).toBe(true);
+    local.setItem('mmo25d.settings', '{"volume":42,"holdInteract":"false"}');
+    expect(loadSettings(local)).toMatchObject({ volume: 42, holdInteract: true });
+    saveSettings({ holdInteract: false }, local);
+    saveSettings({ volume: 70 }, local);
+    expect(loadSettings(local)).toMatchObject({ volume: 70, holdInteract: false });
+    expect(loadSettings(local).controlMode).toBe('wasd');
+  });
+
   it('场景画质接受新增的超清档，非法值回退到自动', () => {
     const local = storage();
     local.setItem('mmo25d.settings.quality', '"ultra"');

@@ -96,6 +96,7 @@ import type { RenderProfile } from './renderProfile';
 import { foregroundPlayers, installPlayerModels } from './crowd';
 import type { CrowdMember } from './crowd';
 import type { QualityMode, SpaceAction } from './settings';
+import { HOLD_INTERACT_MS } from './interactionHold';
 import type { MouseSlot } from './mouseSkills';
 import { WorldScene } from './scene';
 import type { SceneModels } from './entryModels';
@@ -210,6 +211,12 @@ function isTextInput(target: EventTarget | null): boolean {
     target instanceof HTMLElement && target.isContentEditable;
 }
 
+function interactKey(ev: KeyboardEvent): 'KeyF' | 'KeyR' | null {
+  if (ev.code === 'KeyF' || ev.key === 'f' || ev.key === 'F') return 'KeyF';
+  if (ev.code === 'KeyR' || ev.key === 'r' || ev.key === 'R') return 'KeyR';
+  return null;
+}
+
 /** 客户端主体：把网络消息变成场景里的角色，并驱动每一帧的更新和渲染。 */
 export class Game {
   private readonly duelSession = new DuelSession();
@@ -245,6 +252,12 @@ export class Game {
   private readonly autoAttack: AutoAttack;
   private spaceAction: SpaceAction = 'dodge';
   private controlMode: 'mouse' | 'wasd' = 'wasd';
+  /** 开启后点击场景对象只提示并记录目标，需长按 F/R 或触屏交互按钮确认。 */
+  private holdInteract = true;
+  private pendingScenePick: number | null = null;
+  private interactHold: { code: 'KeyF' | 'KeyR'; timer: ReturnType<typeof setTimeout> } | null = null;
+  private interactHintAt = -Infinity;
+  private readonly coarsePointer = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   private mouseAttackSlot: MouseSlot | null = null;
   /** 目标栏也可以查看友方和安全区玩家，只有可交战的点选才进入追击。 */
   private selectedId = 0;
@@ -435,6 +448,8 @@ export class Game {
     this.hud.onBeforePanelOpen = () => {
       this.cancelKeyboard(); this.relics.interrupt(); this.interactions.closeForge(); this.quest?.interrupt();
       this.headingToWarehouse = null;
+      this.clearInteractHold();
+      this.setPendingScenePick(null);
     };
     profile?.mark('actors');
     this.quality.setMode(qualityMode);
@@ -498,6 +513,11 @@ export class Game {
     };
     this.hud.touch.onRelease = () => this.sendAttack(false);
     this.hud.touch.onInteract = () => this.interactNearby();
+    this.hud.touch.onInteractHold = active => this.hud.setInteractHold?.(active ? '继续按住，确认交互…' : null);
+    this.hud.touch.onInteractHint = () => this.showInteractHoldHint();
+    this.hud.onHoldInteract = () => this.interactNearby();
+    this.hud.onHoldInteractHint = () => this.showInteractHoldHint(
+      this.pendingScenePick !== null ? this.scenePickName(this.pendingScenePick) : undefined);
     this.onLandscapeTouchChange();
 
     // 刚进入世界时，服务器那边药水先走一轮冷却。
@@ -1870,13 +1890,25 @@ export class Game {
     return true;
   }
 
-  private readonly onKeyUp = (ev: KeyboardEvent): void => {
+  private readonly onKeyUp = (ev: KeyboardEvent): void => this.handleKeyUp(ev);
+
+  private handleKeyUp(ev: KeyboardEvent): void {
+    const interact = interactKey(ev);
+    if (interact && this.interactHold?.code === interact) {
+      const code = this.interactHold.code;
+      this.clearInteractHold();
+      if (this.holdInteract && !this.selfDead && !this.hud.panelOpen) {
+        if (code === 'KeyR' && isPistol(this.equipment)) this.reload();
+        else this.showInteractHoldHint(
+          this.pendingScenePick !== null ? this.scenePickName(this.pendingScenePick) : undefined);
+      }
+    }
     if (!isMoveKey(ev.code)) return;
     const wasActive = this.movementActive;
     if (!this.keyboard.release(ev.code) || !wasActive) return;
     if (this.movementActive) this.updateKeyboard(performance.now(), true);
     else this.stopKeyboardOrder();
-  };
+  }
 
   private readonly onFocusIn = (ev: FocusEvent): void => {
     if (isTextInput(ev.target) || this.hud.editingActions) {
@@ -1892,6 +1924,8 @@ export class Game {
     this.input.cancelMouseSkills();
     this.input.cancelNavigation();
     this.cancelKeyboard();
+    this.clearInteractHold();
+    this.setPendingScenePick(null);
   };
 
   private readonly onVisibilityChange = (): void => {
@@ -1968,6 +2002,10 @@ export class Game {
     } else if (/^[0-9]$/.test(ev.key) && !this.selfDead) {
       ev.preventDefault(); this.hud.activateSlot((Number(ev.key) + 9) % 10);
     }
+    else if (this.holdInteract && interactKey(ev) && !this.hud.panelOpen) {
+      ev.preventDefault();
+      this.beginInteractHold(interactKey(ev)!);
+    }
     else if ((ev.key === 'f' || ev.key === 'F') && this.controlMode === 'wasd' && !this.hud.panelOpen) {
       ev.preventDefault();
       this.interactNearby();
@@ -1991,6 +2029,61 @@ export class Game {
       this.headingToWarehouse = null;
       this.hud.closePanels();
     }
+  }
+
+  private beginInteractHold(code: 'KeyF' | 'KeyR'): void {
+    if (this.interactHold) return;
+    const timer = setTimeout(() => {
+      if (!this.interactHold || this.interactHold.code !== code) return;
+      this.interactHold = null;
+      this.hud.setInteractHold?.(null);
+      if (!this.holdInteract || !this.selfView || this.selfDead || this.hud.panelOpen ||
+        this.quest?.dialog.open || this.relics?.panel?.mode || this.interactions?.panel?.hidden === false) return;
+      this.interactNearby();
+    }, HOLD_INTERACT_MS);
+    this.interactHold = { code, timer };
+    this.hud.setInteractHold?.('继续按住，确认交互…');
+  }
+
+  private clearInteractHold(): void {
+    if (!this.interactHold) return;
+    clearTimeout(this.interactHold.timer);
+    this.interactHold = null;
+    this.hud.setInteractHold?.(null);
+  }
+
+  private showInteractHoldHint(name?: string): void {
+    const now = performance.now();
+    if (now - this.interactHintAt < 700) return;
+    this.interactHintAt = now;
+    const prefix = this.coarsePointer ? '长按交互按钮' : '长按 F / R';
+    const text = name ? `${prefix}确认：${name}` : `${prefix}交互`;
+    this.floating.spawn(this.local.x, 2.1, this.local.z, text, 'loot-text');
+  }
+
+  private scenePickName(id: number): string | undefined {
+    const drop = this.drops?.get(id);
+    if (drop) return ITEMS[drop.item]?.name ?? '物品';
+    if (this.merchants?.some(shop => shop.id === id)) return MERCHANT_NAME;
+    if (this.warehouses?.some(npc => npc.id === id)) return WAREHOUSE_NPC_NAME;
+    const site = this.quest?.landmarks?.find(landmark => landmark.pickId === id && landmark.mesh.visible);
+    if (site) return site.kind === 'mentor' ? '战团导师' : site.kind === 'board' ? '任务告示牌' : site.kind === 'officer' ? '悬赏官' : '任务点';
+    const crate = this.relics?.crates ? [...this.relics.crates.values()].find(c => c.id === id && c.root.visible) : undefined;
+    if (crate) return '遗物箱';
+    return this.interactions?.targets?.find(target => target.pickId === id)?.object.name;
+  }
+
+  private previewScenePick(id: number): void {
+    const name = this.scenePickName(id);
+    if (name === undefined) return;
+    this.setPendingScenePick(id);
+    this.showInteractHoldHint(name);
+  }
+
+  private setPendingScenePick(id: number | null): void {
+    if (this.pendingScenePick === id) return;
+    this.pendingScenePick = id;
+    this.hud?.setInteractTarget?.(id === null ? null : this.scenePickName(id) ?? '目标');
   }
 
   private viewOf(id: number): EntityView | null {
@@ -2017,6 +2110,8 @@ export class Game {
 
   private useSkill(skill: SkillId): void {
     if (this.selfDead || this.selfName === null || !this.selfView || this.local.inCombatMotion) return;
+    this.clearInteractHold();
+    this.setPendingScenePick(null);
     // 场景里的鼠标绑定可以绕过动作栏，选敌和交互完成后再拦截不可释放的射击。
     if (isRangerShot(skill) && isPistol(this.equipment)) {
       const problem = firearmProblem(this.firearm);
@@ -2140,6 +2235,7 @@ export class Game {
 
   private onMoveInput(x: number, z: number): void {
     if (!this.requestMove(x, z)) return;
+    this.setPendingScenePick(null);
     this.relics.interrupt();
     this.interactions.close();
     this.quest?.interrupt();
@@ -2254,6 +2350,16 @@ export class Game {
   /** 鼠标右键、触摸和左键点中可交互对象时沿用同一入口。 */
   private handleScenePick(id: number): boolean {
     if (id === 0) return false;
+    if (this.holdInteract && !this.remotes.has(id)) {
+      if (this.scenePickName(id) === undefined) return false;
+      this.previewScenePick(id);
+      return true;
+    }
+    return this.performScenePick(id);
+  }
+
+  private performScenePick(id: number): boolean {
+    if (id === 0) return false;
     const drop = this.drops.get(id);
     if (drop) {
       // 寻路成功后才接管移动，走到物品跟前由服务器自动拾取。
@@ -2289,6 +2395,13 @@ export class Game {
   /** F 键和横屏交互键共用距离判定及点选入口。 */
   private interactNearby(): void {
     if (!this.selfView || this.selfDead) return;
+    const pending = this.pendingScenePick;
+    this.setPendingScenePick(null);
+    if (pending !== null && this.scenePickName(pending) !== undefined) {
+      if (this.joystick?.active) this.joystick.cancel();
+      this.performScenePick(pending);
+      return;
+    }
     let nearestId = 0;
     let closest = KEY_INTERACT_RANGE;
     const consider = (id: number, x: number, z: number, reach = 0): void => {
@@ -2306,7 +2419,7 @@ export class Game {
       return;
     }
     if (this.joystick?.active) this.joystick.cancel();
-    this.handleScenePick(nearestId);
+    this.performScenePick(nearestId);
   }
 
   /** Tab 选敌时，同距离按实体编号固定选择，避免快照顺序影响结果。 */
@@ -2336,10 +2449,16 @@ export class Game {
   /** 点中的对象和已有锁定优先。跑动中左键普攻落空时，先尝试锁定射程内的怪物。 */
   private onAttackPick(px: number, py: number, slot: MouseSlot = 0): boolean {
     if (!this.selfView || this.selfDead) return false;
-    const picked = this.pickAt(px, py);
+    let picked = this.pickAt(px, py);
     if (picked !== 0 && !this.remotes.has(picked)) {
-      this.handleScenePick(picked);
-      return false;
+      if (!this.holdInteract) {
+        this.handleScenePick(picked);
+        return false;
+      }
+      // 防误触：战斗中点到场景对象不抢占普攻，也不自动前往；交互改由长按确认。
+      const name = this.scenePickName(picked);
+      if (name !== undefined) this.showInteractHoldHint(name);
+      picked = 0;
     }
     const profile = attackProfile(this.equipment, this.relics.level);
     const assist = slot === 0 && !picked && !this.selectedId && !this.targeting.targetId &&
@@ -2434,7 +2553,14 @@ export class Game {
       return;
     }
     const picked = this.pickAt(px, py);
-    if (picked !== 0 && !this.remotes.has(picked) && this.handleScenePick(picked)) return;
+    if (picked !== 0 && !this.remotes.has(picked)) {
+      if (!this.holdInteract) {
+        if (this.handleScenePick(picked)) return;
+      } else {
+        const name = this.scenePickName(picked);
+        if (name !== undefined) this.showInteractHoldHint(name);
+      }
+    }
     const remote = this.remotes.get(picked);
     if (remote) {
       if (!this.canAttack(remote)) {
@@ -2466,6 +2592,8 @@ export class Game {
   /** 自动与手动选敌共用目标栏；手动再次点中同一只怪也必须接管并更新指令序号。 */
   private selectTarget(id: number, remote: Remote, automatic: boolean, mode: 'chase' | 'lock' | 'manual' | 'movingAttack' = 'chase'): void {
     this.tabClearedTarget = false;
+    this.setPendingScenePick(null);
+    if (!automatic) this.clearInteractHold();
     this.hud.touch?.cancelAttack();
     this.input?.cancelAttack();
     // 左键锁定和追击都允许服务端在射程内自动普攻，只有追击会主动下达移动。
@@ -2735,6 +2863,13 @@ export class Game {
     if (enabled) this.tabClearedTarget = false;
     this.autoAttack.enabled = enabled;
     this.autoAttack.reset();
+  }
+
+  setHoldInteract(enabled: boolean): void {
+    if (this.holdInteract === enabled) return;
+    this.holdInteract = enabled;
+    this.clearInteractHold();
+    this.setPendingScenePick(null);
   }
 
   setSpaceAction(action: SpaceAction): void { this.spaceAction = action; }
