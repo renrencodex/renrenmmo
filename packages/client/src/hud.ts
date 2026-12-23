@@ -13,6 +13,8 @@ import {
 import type { TouchLayoutGroupId, TouchLayoutMode, TouchLayoutState, TouchLayoutValue } from './touchLayout';
 import { MouseSkillBar } from './mouseSkills';
 import type { MouseAction, MouseSlot } from './mouseSkills';
+import { defaultKeyBindings, displayKey, hotbarKeyLabels, normalizeKeyBindings } from './keyBindings';
+import type { KeyBindings } from './keyBindings';
 import {
   attackDamage, bagTotals, canEquip, FACTION_NAMES, GAME_VERSION, ITEM_IDS, ITEMS, levelDamage, PLAYER_MAX_HP,
   totalXpForLevel, xpForNextLevel,
@@ -255,6 +257,10 @@ export class Hud {
   private touchLayoutDrag: { pointerId: number; id: TouchLayoutGroupId; startX: number; startY: number; start: TouchLayoutValue } | null = null;
   private touchLayoutFrame = 0;
   private currentItems: Inventory = {};
+  private keyBindings: KeyBindings = defaultKeyBindings();
+  private readonly cancelCastButton = document.createElement('button');
+  private readonly bagKey = keyHint('B');
+  private readonly reloadKey = keyHint('R');
   private readonly bagButton = document.createElement('button');
   private readonly menuButton = document.createElement('button');
   private readonly status = document.createElement('div');
@@ -306,7 +312,7 @@ export class Hud {
     this.manaBar.append(this.manaFill, this.manaText);
     this.player.details.append(this.manaBar, gold);
     this.castBar.className = 'mage-cast'; this.castBar.hidden = true;
-    const cancelCast = document.createElement('button'); cancelCast.type = 'button';
+    const cancelCast = this.cancelCastButton; cancelCast.type = 'button';
     cancelCast.textContent = '取消'; cancelCast.title = '取消施法（Esc）'; cancelCast.onclick = () => this.onCancelCast?.();
     this.castBar.append(this.castFill, this.castText, cancelCast);
     const xp = document.createElement('div');
@@ -397,10 +403,10 @@ export class Hud {
 
     this.bagButton.type = 'button';
     this.bagButton.className = 'hud-button hud-bag';
-    this.bagButton.title = '打开或关上背包（B 键）';
+    this.bagButton.title = '打开或关上背包（B）';
     this.bagButton.setAttribute('aria-controls', 'bag-panel');
     this.bagButton.setAttribute('aria-keyshortcuts', 'B');
-    this.bagButton.append(uiIcon('bag'), keyHint('B'), uiText('hud-action-label', '背包'));
+    this.bagButton.append(uiIcon('bag'), this.bagKey, uiText('hud-action-label', '背包'));
     this.bagButton.addEventListener('click', () => this.toggleBag());
 
 
@@ -452,7 +458,7 @@ export class Hud {
     this.reloadButton.type = 'button';
     this.reloadButton.className = 'hud-reload-button';
     this.reloadButton.setAttribute('aria-keyshortcuts', 'R');
-    this.reloadButton.append(uiText('hud-reload-label', '换弹'), keyHint('R'));
+    this.reloadButton.append(uiText('hud-reload-label', '换弹'), this.reloadKey);
     this.reloadButton.onclick = () => this.onReload?.();
     this.firearmPanel.append(ammunition, this.reloadButton);
     dock.append(this.firearmPanel);
@@ -570,6 +576,27 @@ export class Hud {
 
   get touchLayoutEditing(): boolean {
     return this.touchLayoutOpen;
+  }
+
+  get keybindingsRecording(): boolean {
+    return !!this.menu.recordingKeyBindings;
+  }
+
+  /** 更新电脑按键键帽、提示文案和菜单内的说明，默认键位保持不变。 */
+  setKeyBindings(bindings: KeyBindings): void {
+    this.keyBindings = normalizeKeyBindings(bindings);
+    const current = this.keyBindings;
+    const bagKey = displayKey(current.bag);
+    const reloadKey = displayKey(current.reload);
+    updateText(this.bagKey, bagKey);
+    this.bagButton.title = `打开或关上背包（${bagKey}）`;
+    this.bagButton.setAttribute('aria-keyshortcuts', bagKey);
+    updateText(this.reloadKey, reloadKey);
+    this.reloadButton.setAttribute('aria-keyshortcuts', reloadKey);
+    this.minimap.element.setAttribute('aria-keyshortcuts', displayKey(current.map));
+    this.cancelCastButton.title = `取消施法（${displayKey(current.cancel)}）`;
+    this.actionBar.setKeyLabels(hotbarKeyLabels(current));
+    this.menu.setKeyBindings?.(this.keyBindings);
   }
 
   /** 由独立 dialog（例如修改造型）接入统一的输入拦截。 */

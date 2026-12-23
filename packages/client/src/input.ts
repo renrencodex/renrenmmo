@@ -52,6 +52,7 @@ export class Input {
   private lastAltTapAt = -Infinity;
   private altDownAt: number | null = null;
   private altResetThisPress = false;
+  private cameraResetCodes = new Set(['AltLeft', 'AltRight']);
   private attackPointerId: number | null = null;
   private lastAttackKeepaliveAt = 0;
   private pressed = false;
@@ -496,8 +497,8 @@ export class Input {
   }
 
   private readonly onCameraKeyDown = (ev: KeyboardEvent): void => {
-    if (ev.code !== 'AltLeft' && ev.code !== 'AltRight') {
-      // 已按住的移动键自动重复不算插入了另一项操作，跑动中也能双击 Alt 回正。
+    if (!this.cameraResetCodes.has(ev.code)) {
+      // 已按住的移动键自动重复不算插入了另一项操作，跑动中也能双击回正键。
       if (!ev.repeat && (this.altDownAt !== null || this.lastAltTapAt !== -Infinity)) this.clearAltTap();
       return;
     }
@@ -522,8 +523,9 @@ export class Input {
   };
 
   private readonly onCameraKeyUp = (ev: KeyboardEvent): void => {
-    if (ev.code !== 'AltLeft' && ev.code !== 'AltRight') return;
-    if (this.rotation?.button === 2) this.cancelRotation();
+    if (!this.cameraResetCodes.has(ev.code)) return;
+    // Alt+右键旋转时，松开 Alt 仍要中止旋转；自定义回正键不接管这条鼠标手势。
+    if ((ev.code === 'AltLeft' || ev.code === 'AltRight') && this.rotation?.button === 2) this.cancelRotation();
     if (this.altDownAt === null) return;
     const tapped = !this.altResetThisPress && this.active &&
       ev.timeStamp - this.altDownAt <= ALT_TAP_MAX_MS;
@@ -532,6 +534,15 @@ export class Input {
     this.altResetThisPress = false;
     if (tapped) ev.preventDefault();
   };
+
+  /** 传入空数组以外的物理键码；默认同时监听左右 Alt。 */
+  setCameraResetKeys(codes: readonly string[]): void {
+    const next = new Set(codes.filter(Boolean));
+    const same = next.size === this.cameraResetCodes.size && [...next].every(code => this.cameraResetCodes.has(code));
+    if (same) return;
+    this.cameraResetCodes = next;
+    this.clearAltTap();
+  }
 
   private finishRotation(ev: PointerEvent): void {
     const click = this.rotation?.click;

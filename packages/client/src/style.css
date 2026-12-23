@@ -5320,3 +5320,37 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   .touch-layout-head strong { font-size: 14px; }
   .touch-layout-button { min-height: 38px; }
 }
+
+/* 电脑按键设置页：沿用设置面板的金属与铜金配色，双列排列并适配窄屏。 */
+.keybinding-panel { display: flex; flex-direction: column; gap: 10px; }
+.keybinding-head h3 { margin: 0; color: #f1d8a3; font: 700 19px var(--font-display); }
+.keybinding-intro { margin: 5px 0 0; color: #c8c2a9; font-size: 12px; line-height: 1.5; }
+.keybinding-status { min-height: 1.5em; margin: 0; padding: 5px 9px; border: 1px solid #59573f; border-radius: 2px; background: #1a241e; color: #ebd19d; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.keybinding-status:empty { display: none; }
+.keybinding-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: start; }
+.keybinding-group { min-width: 0; padding: 7px 9px 8px; border: 1px solid #59573f; background: #1a241e; }
+.keybinding-group h4 { margin: 0 0 6px; color: #d7cfb9; font-size: 12px; font-weight: 500; letter-spacing: .04em; }
+.keybinding-grid { display: grid; gap: 4px; }
+.keybinding-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 34px; padding: 4px 7px 4px 9px; border: 1px solid #514c3d; border-radius: 2px; color: #d7cfb9; background: linear-gradient(#2a342d, #1c261f); box-shadow: var(--inset); cursor: pointer; text-align: left; }
+.keybinding-row:hover, .keybinding-row:focus-visible { border-color: #c2a16b; color: #ffe6b1; outline: none; }
+.keybinding-name { min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.keybinding-row kbd { flex: none; min-width: 3.2em; padding: 2px 6px; border: 1px solid #756348; border-radius: 3px; background: #101713; color: #f3dca9; font: 500 12px var(--font-hud); text-align: center; white-space: nowrap; }
+.keybinding-row.recording { border-color: #d9b678; background: linear-gradient(#5c5037, #3c3829); box-shadow: inset 0 0 0 1px #d9b67888; }
+.keybinding-row.recording kbd { border-color: #e5c384; background: #2a2416; color: #ffe6b1; }
+.keybinding-footer { margin-top: 0; }
+#menu-keys:not([hidden]) { padding-bottom: 2px; }
+#keybindings-field .menu-hint { clear: both; }
+#keybindings-field #menu-keybindings { width: 100%; margin-top: 4px; }
+@media (max-width: 520px) and (orientation: portrait) {
+  .keybinding-groups { grid-template-columns: 1fr; }
+  .keybinding-row { min-height: 32px; }
+}
+@media (min-width: 700px) {
+  .game-menu:has(#menu-keys:not([hidden])) { width: min(700px, calc(100vw - 24px)); }
+  .keybinding-groups { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (orientation: landscape) and (max-height: 520px) and (min-width: 600px) {
+  .keybinding-groups { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .keybinding-row { min-height: 30px; }
+  .keybinding-footer { grid-column: auto; }
+}

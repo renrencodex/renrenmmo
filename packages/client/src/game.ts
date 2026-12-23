@@ -87,7 +87,10 @@ import type { HoverPoint } from './input';
 import { SnapshotBuffer } from './interpolation';
 import type { Sample } from './interpolation';
 import { LocalPlayer } from './localPlayer';
-import { DIRECTIONAL_PATH_MAX_EXPANSIONS, directionalMovePlan, KeyboardMovement, isMoveKey, sameHeading, shouldRefreshKeyboardGoal } from './keyboardMovement';
+import { DIRECTIONAL_PATH_MAX_EXPANSIONS, directionalMovePlan, KeyboardMovement, sameHeading, shouldRefreshKeyboardGoal } from './keyboardMovement';
+import type { MoveKey } from './keyboardMovement';
+import { defaultKeyBindings, displayKey, eventKeyCode, keyActionForCode, normalizeKeyBindings, slotActionIndex } from './keyBindings';
+import type { KeyActionId, KeyBindings } from './keyBindings';
 import type { Net } from './net';
 import { pickDropLabel, pickEntity, screenPickCandidate } from './picking';
 import type { PickCandidate } from './picking';
@@ -211,11 +214,14 @@ function isTextInput(target: EventTarget | null): boolean {
     target instanceof HTMLElement && target.isContentEditable;
 }
 
-function interactKey(ev: KeyboardEvent): 'KeyF' | 'KeyR' | null {
-  if (ev.code === 'KeyF' || ev.key === 'f' || ev.key === 'F') return 'KeyF';
-  if (ev.code === 'KeyR' || ev.key === 'r' || ev.key === 'R') return 'KeyR';
-  return null;
-}
+const MOVE_ACTION_KEYS: readonly [KeyActionId, MoveKey][] = [
+  ['moveForward', 'KeyW'],
+  ['moveBackward', 'KeyS'],
+  ['moveLeft', 'KeyA'],
+  ['moveRight', 'KeyD'],
+  ['moveForwardLeft', 'KeyQ'],
+  ['moveForwardRight', 'KeyE'],
+];
 
 /** 客户端主体：把网络消息变成场景里的角色，并驱动每一帧的更新和渲染。 */
 export class Game {
@@ -252,10 +258,11 @@ export class Game {
   private readonly autoAttack: AutoAttack;
   private spaceAction: SpaceAction = 'dodge';
   private controlMode: 'mouse' | 'wasd' = 'wasd';
-  /** 开启后点击场景对象只提示并记录目标，需长按 F/R 或触屏交互按钮确认。 */
+  private keyBindings: KeyBindings = defaultKeyBindings();
+  /** 开启后点击场景对象只提示并记录目标，需长按交互键/换弹键或触屏交互按钮确认。 */
   private holdInteract = true;
   private pendingScenePick: number | null = null;
-  private interactHold: { code: 'KeyF' | 'KeyR'; timer: ReturnType<typeof setTimeout> } | null = null;
+  private interactHold: { action: 'interact' | 'reload'; timer: ReturnType<typeof setTimeout> } | null = null;
   private interactHintAt = -Infinity;
   private readonly coarsePointer = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   private mouseAttackSlot: MouseSlot | null = null;
@@ -1893,21 +1900,58 @@ export class Game {
   private readonly onKeyUp = (ev: KeyboardEvent): void => this.handleKeyUp(ev);
 
   private handleKeyUp(ev: KeyboardEvent): void {
-    const interact = interactKey(ev);
-    if (interact && this.interactHold?.code === interact) {
-      const code = this.interactHold.code;
+    const code = eventKeyCode(ev);
+    const action = keyActionForCode(code, this.currentBindings());
+    if (this.interactHold && action === this.interactHold.action) {
+      const held = action;
       this.clearInteractHold();
       if (this.holdInteract && !this.selfDead && !this.hud.panelOpen) {
-        if (code === 'KeyR' && isPistol(this.equipment)) this.reload();
+        if (held === 'reload' && isPistol(this.equipment)) this.reload();
         else this.showInteractHoldHint(
           this.pendingScenePick !== null ? this.scenePickName(this.pendingScenePick) : undefined);
       }
     }
-    if (!isMoveKey(ev.code)) return;
+    const moveKey = this.movementKeyFor(code);
+    if (!moveKey) return;
     const wasActive = this.movementActive;
-    if (!this.keyboard.release(ev.code) || !wasActive) return;
+    if (!this.keyboard.release(moveKey) || !wasActive) return;
     if (this.movementActive) this.updateKeyboard(performance.now(), true);
     else this.stopKeyboardOrder();
+  }
+
+  private currentBindings(): KeyBindings {
+    return this.keyBindings ?? defaultKeyBindings();
+  }
+
+  private movementKeyFor(code: string): MoveKey | null {
+    const bindings = this.currentBindings();
+    for (const [action, key] of MOVE_ACTION_KEYS) {
+      if (bindings[action] === code) return key;
+    }
+    return null;
+  }
+
+  private targetKeyAllowed(): boolean {
+    return !!this.selfView && !this.selfDead && !this.hud.panelOpen && !this.hud.editingActions && !this.hud.touchLayoutEditing &&
+      !this.quest?.dialog.open && !this.relics?.panel?.mode && this.interactions?.panel?.hidden !== false;
+  }
+
+  private toggleNearestTarget(): void {
+    if (this.selectedId || this.targeting.targetId) {
+      this.tabClearedTarget = true;
+      this.cancelSelectedTarget();
+    } else this.selectNearestTarget();
+  }
+
+  private cancelFromKeyboard(): void {
+    if (this.mageCast) { this.cancelMageCast(); return; }
+    if (this.selectedId || this.targeting.targetId) this.cancelSelectedTarget();
+    this.interactions.close();
+    this.net.send({ t: 'cancelInteraction' });
+    this.hud.chat.collapse();
+    this.headingToShop = null;
+    this.headingToWarehouse = null;
+    this.hud.closePanels();
   }
 
   private readonly onFocusIn = (ev: FocusEvent): void => {
@@ -1948,100 +1992,113 @@ export class Game {
 
   private readonly onTabKeyDown = (ev: KeyboardEvent): void => this.handleTabKeyDown(ev);
 
-  /** 游戏内 Tab 在选中和取消目标间切换，始终不交给浏览器切换焦点。 */
+  /** 游戏内 Tab 始终不交给浏览器切换焦点；绑定到目标键时切换目标，绑定到其他功能时交给键盘处理。 */
   private handleTabKeyDown(ev: KeyboardEvent): void {
     if (ev.code !== 'Tab' || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     // 首次入场尚未确认操作方式，键盘用户需要用 Tab 从选项移到确认键。
     if (ev.target && ev.target instanceof Element && ev.target.closest('#control-intro')) return;
+    // 按键录制页需要用 Tab 完成绑定，不能在捕获阶段吞掉。
+    if (this.hud.keybindingsRecording) return;
+    const action = keyActionForCode('Tab', this.currentBindings());
+    if (action && action !== 'target') {
+      ev.preventDefault();
+      return;
+    }
     ev.preventDefault();
     ev.stopPropagation();
+    if (action !== 'target') return;
     if (ev.repeat || ev.isComposing || ev.keyCode === 229 || document.visibilityState !== 'visible') return;
-    if (!this.selfView || this.selfDead || this.hud.panelOpen || this.hud.editingActions || this.hud.touchLayoutEditing ||
-      this.quest?.dialog.open || this.relics.panel.mode || this.interactions.panel.hidden === false) return;
-    if (this.selectedId || this.targeting.targetId) {
-      this.tabClearedTarget = true;
-      this.cancelSelectedTarget();
-    }
-    else this.selectNearestTarget();
+    if (!this.targetKeyAllowed()) return;
+    this.toggleNearestTarget();
   }
 
   private handleKeyDown(ev: KeyboardEvent): void {
+    const bindings = this.currentBindings();
+    const code = eventKeyCode(ev);
     if (this.hud.mapOpen) {
-      if (ev.key === 'Escape' || ev.key === 'm' || ev.key === 'M') {
+      const action = keyActionForCode(code, bindings);
+      if (action === 'map' || action === 'cancel' || code === 'Escape') {
         ev.preventDefault(); this.hud.closeMap();
       }
       return;
     }
-    if (isMoveKey(ev.code)) {
+    const moveKey = this.movementKeyFor(code);
+    if (moveKey) {
       if (!this.keyboardAllowed(ev)) return;
       ev.preventDefault();
       if (ev.repeat) return;
       const wasActive = this.movementActive;
-      if (!this.keyboard.press(ev.code)) return;
+      if (!this.keyboard.press(moveKey)) return;
       if (!wasActive && this.movementActive) this.beginKeyboard();
       this.updateKeyboard(performance.now(), true);
       return;
     }
     if (this.quest?.dialog.open || this.relics.panel.mode) return;
     if (this.interactions.panel.hidden === false) {
-      if (ev.key === 'Escape') { ev.preventDefault(); this.interactions.close(); }
+      const action = keyActionForCode(code, bindings);
+      if (action === 'cancel' || code === 'Escape') { ev.preventDefault(); this.interactions.close(); }
       return;
     }
     if (this.hud.editingActions || this.hud.touchLayoutEditing || this.hud.menuOpen || ev.isComposing || ev.keyCode === 229) return;
     // 按住不放时的自动重复不算；正在输入框里打字时也不算。
     if (ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     const target = ev.target;
-    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement ||
-      target instanceof HTMLElement && target.isContentEditable) return;
-    if (ev.key === 'Enter' && !this.hud.panelOpen &&
-        !(target instanceof Element && target.closest('button, select, summary, a, [contenteditable="true"]')) &&
-        this.hud.chat.focusFromGame()) {
-      ev.preventDefault();
-      this.input.cancelRotation();
-      this.cancelKeyboard();
-    } else if (/^[0-9]$/.test(ev.key) && !this.selfDead) {
-      ev.preventDefault(); this.hud.activateSlot((Number(ev.key) + 9) % 10);
+    if (isTextInput(target)) return;
+    const action = keyActionForCode(code, bindings);
+    if (!action) {
+      if (code === 'Escape') { ev.preventDefault(); this.cancelFromKeyboard(); }
+      return;
     }
-    else if (this.holdInteract && interactKey(ev) && !this.hud.panelOpen) {
-      ev.preventDefault();
-      this.beginInteractHold(interactKey(ev)!);
+    const slot = slotActionIndex(action);
+    if (slot !== null) {
+      if (!this.selfDead) { ev.preventDefault(); this.hud.activateSlot(slot); }
+      return;
     }
-    else if ((ev.key === 'f' || ev.key === 'F') && this.controlMode === 'wasd' && !this.hud.panelOpen) {
-      ev.preventDefault();
-      this.interactNearby();
+    if (action === 'chat') {
+      if (!this.hud.panelOpen &&
+          !(target instanceof Element && target.closest('button, select, summary, a, [contenteditable="true"]')) &&
+          this.hud.chat.focusFromGame()) {
+        ev.preventDefault();
+        this.input.cancelRotation();
+        this.cancelKeyboard();
+      }
+      return;
     }
-    else if (ev.code === 'Space' && !this.hud.panelOpen && !this.selfDead) {
-      ev.preventDefault(); this.useSkill(this.spaceAction);
-    }
-    else if ((ev.key === 'r' || ev.key === 'R') && !this.hud.panelOpen) {
-      ev.preventDefault();
-      this.reload();
-    }
-    else if (ev.key === 'b' || ev.key === 'B') this.hud.toggleBag();
-    else if (ev.key === 'm' || ev.key === 'M') { ev.preventDefault(); this.hud.toggleMap(); }
-    else if (ev.key === 'Escape') {
-      if (this.mageCast) { ev.preventDefault(); this.cancelMageCast(); return; }
-      if (this.selectedId || this.targeting.targetId) this.cancelSelectedTarget();
-      this.interactions.close();
-      this.net.send({t:'cancelInteraction'});
-      this.hud.chat.collapse();
-      this.headingToShop = null;
-      this.headingToWarehouse = null;
-      this.hud.closePanels();
+    if ((action === 'interact' || action === 'reload' || action === 'action') && this.hud.panelOpen) return;
+    if (action === 'action' && this.selfDead) return;
+    if (action === 'target' && (document.visibilityState !== 'visible' || !this.targetKeyAllowed())) return;
+    if (action === 'cameraReset') return;
+    ev.preventDefault();
+    if (action === 'interact') {
+      if (this.holdInteract) this.beginInteractHold('interact');
+      else if (this.controlMode === 'wasd') this.interactNearby();
+    } else if (action === 'reload') {
+      if (this.holdInteract) this.beginInteractHold('reload');
+      else this.reload();
+    } else if (action === 'action') {
+      this.useSkill(this.spaceAction);
+    } else if (action === 'bag') {
+      this.hud.toggleBag();
+    } else if (action === 'map') {
+      this.hud.toggleMap();
+    } else if (action === 'target') {
+      this.toggleNearestTarget();
+    } else if (action === 'cancel') {
+      this.cancelFromKeyboard();
     }
   }
 
-  private beginInteractHold(code: 'KeyF' | 'KeyR'): void {
+  private beginInteractHold(action: 'interact' | 'reload'): void {
     if (this.interactHold) return;
     const timer = setTimeout(() => {
-      if (!this.interactHold || this.interactHold.code !== code) return;
+      if (!this.interactHold || this.interactHold.action !== action) return;
       this.interactHold = null;
       this.hud.setInteractHold?.(null);
       if (!this.holdInteract || !this.selfView || this.selfDead || this.hud.panelOpen ||
         this.hud.touchLayoutEditing || this.quest?.dialog.open || this.relics?.panel?.mode || this.interactions?.panel?.hidden === false) return;
       this.interactNearby();
     }, HOLD_INTERACT_MS);
-    this.interactHold = { code, timer };
+    this.interactHold = { action, timer };
     this.hud.setInteractHold?.('继续按住，确认交互…');
   }
 
@@ -2056,7 +2113,10 @@ export class Game {
     const now = performance.now();
     if (now - this.interactHintAt < 700) return;
     this.interactHintAt = now;
-    const prefix = this.coarsePointer ? '长按交互按钮' : '长按 F / R';
+    const bindings = this.currentBindings();
+    const prefix = this.coarsePointer
+      ? '长按交互按钮'
+      : `长按 ${displayKey(bindings.interact)} / ${displayKey(bindings.reload)}`;
     const text = name ? `${prefix}确认：${name}` : `${prefix}交互`;
     this.floating.spawn(this.local.x, 2.1, this.local.z, text, 'loot-text');
   }
@@ -2873,6 +2933,16 @@ export class Game {
   }
 
   setSpaceAction(action: SpaceAction): void { this.spaceAction = action; }
+
+  /** 更新电脑按键绑定，默认行为、提示文案与镜头回正键一起切换。 */
+  setKeyBindings(bindings: KeyBindings): void {
+    this.keyBindings = normalizeKeyBindings(bindings);
+    this.keyboard?.clear?.();
+    this.clearInteractHold();
+    const reset = this.keyBindings.cameraReset;
+    const resetCodes = reset === 'AltLeft' || reset === 'AltRight' ? ['AltLeft', 'AltRight'] : [reset];
+    this.input?.setCameraResetKeys?.(resetCodes);
+  }
 
   /** 切换战斗操作模式只丢弃正在按下的键和未完成的鼠标输入，不重置目标、冷却或战斗状态。 */
   setControlMode(mode: 'mouse' | 'wasd'): void {

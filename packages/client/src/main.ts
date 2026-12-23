@@ -28,6 +28,8 @@ import { newEntryId, Reconnect } from './reconnect';
 import { SoundPlayer } from './sound';
 import { loadSettings, saveSettings, SETTINGS_KEY } from './settings';
 import type { GameSettings } from './settings';
+import { KEY_BINDINGS_KEY, loadKeyBindings, normalizeKeyBindings, saveKeyBindings } from './keyBindings';
+import type { KeyBindings } from './keyBindings';
 
 const app = document.getElementById('app') as HTMLElement;
 const overlay = document.getElementById('overlay') as HTMLElement;
@@ -38,6 +40,8 @@ let ui: ReturnType<typeof createInterface> | undefined;
 const controlIntro = new ControlIntro(document.querySelector<HTMLDialogElement>('#control-intro')!,
   open => ui?.hud.setExternalPanel(open), controlMode => changeSettings({ controlMode }));
 let settings = loadSettings();
+let keyBindings: KeyBindings = loadKeyBindings();
+controlIntro.setKeyBindings(keyBindings);
 // 声音从登录页就准备着：浏览器要等用户点过、按过键才让出声，登录的那一下正好算数。
 const sound = new SoundPlayer(settings);
 const loginSound = document.querySelector<HTMLButtonElement>('#login-sound')!;
@@ -107,6 +111,13 @@ function applySettings(next: GameSettings): void {
   game?.setControlMode(settings.controlMode);
 }
 
+function applyKeyBindings(next: KeyBindings, persist = false): void {
+  keyBindings = persist ? saveKeyBindings(next) : normalizeKeyBindings(next);
+  ui?.hud.setKeyBindings(keyBindings);
+  game?.setKeyBindings(keyBindings);
+  controlIntro.setKeyBindings(keyBindings);
+}
+
 window.addEventListener('storage', (event) => {
   const key = event.key;
   if (session && (key === SESSION_KEY || key === null)) {
@@ -117,6 +128,7 @@ window.addEventListener('storage', (event) => {
     }
   }
   if (key === null || key === SETTINGS_KEY || key.startsWith(SETTINGS_KEY + '.')) applySettings(loadSettings());
+  if (key === null || key === KEY_BINDINGS_KEY) applyKeyBindings(loadKeyBindings());
 });
 
 auth.onAuthenticate = (mode, input) => { void authenticate(mode, input); };
@@ -227,11 +239,14 @@ async function enterWorld(automatic = false): Promise<void> {
       ui = entry.createInterface();
       const { hud, menu } = ui;
       menu.onChange = changeSettings;
+      menu.onKeyBindingsChange = next => applyKeyBindings(next, true);
       menu.onLogout = switchAccount;
       menu.password.onSubmit = submitPassword;
       hud.onToggleSound = () => changeSettings({ sfxEnabled: !settings.sfxEnabled });
       hud.onPanelSound = () => sound.play('click');
       hud.setSettings(settings);
+      hud.setKeyBindings(keyBindings);
+      controlIntro.setKeyBindings(keyBindings);
     }
   } catch (error) {
     if (session !== current || entryId !== id) return;
@@ -341,6 +356,7 @@ async function enterWorld(automatic = false): Promise<void> {
         game.setCombatFeedback(settings.combatFeedback);
         game.setSpaceAction(settings.spaceAction);
         game.setControlMode(settings.controlMode);
+        game.setKeyBindings(keyBindings);
         if (stage.fallback) hud.setBanner('WebGPU 暂不可用，已使用 WebGL 2。');
         for (const entry of buffered) game.handleMessage(entry);
         buffered.length = 0;

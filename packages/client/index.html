@@ -119,11 +119,15 @@
               <button type="button" id="menu-touch-layout" class="menu-action">调整控件位置和大小</button>
               <p class="menu-hint">打开后可拖动摇杆、战斗键和底部操作栏。横屏和普通模式分别保存。</p>
             </fieldset>
+            <fieldset id="keybindings-field"><legend>电脑按键</legend>
+              <button type="button" id="menu-keybindings" class="menu-action">调整电脑按键</button>
+              <p class="menu-hint">点击功能后按下新按键，相同按键会自动交换。</p>
+            </fieldset>
             <fieldset><legend>战斗操作模式</legend><div class="menu-segments control-modes">
               <label><input type="radio" name="controlMode" value="mouse" />鼠标走位</label>
               <label><input type="radio" name="controlMode" value="wasd" />WASD 走位</label>
             </div><p class="menu-hint" id="control-mode-hint"></p></fieldset>
-            <fieldset><legend>空格键动作</legend><div class="menu-segments space-actions">
+            <fieldset><legend>动作键功能</legend><div class="menu-segments space-actions">
               <label><input type="radio" name="spaceAction" value="dodge" />闪避</label>
               <label><input type="radio" name="spaceAction" value="jump" />跳跃</label>
             </div></fieldset>
@@ -136,6 +140,7 @@
           </div>
           <footer class="menu-footer"><button type="button" id="menu-defaults" class="menu-action">恢复默认设置</button></footer>
         </section>
+        <section id="menu-keys" role="region" aria-labelledby="menu-keys-title" hidden></section>
         <section id="menu-about" role="tabpanel" aria-labelledby="menu-about-tab" hidden>
           <div class="menu-about-card">
             <h3>人人大陆</h3>

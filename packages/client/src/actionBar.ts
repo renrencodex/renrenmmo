@@ -89,6 +89,7 @@ export class ActionBar {
   private dragFrom: number | undefined;
   private selected = 0;
   private pending: ActionBinding | undefined;
+  private keyLabels = Array.from({ length: ACTION_SLOT_COUNT }, (_, index) => keyFor(index));
   private state: ActionAvailability = { hp: 0, maxHp: 1, level: 1, items: {}, cooldowns: {}, potionReadyAt: 0 };
   private readonly cells: { button: HTMLButtonElement; count: HTMLElement; seconds: HTMLElement }[] = [];
 
@@ -97,7 +98,7 @@ export class ActionBar {
     this.element.setAttribute('aria-label', '技能与物品快捷栏');
     this.edit.type = 'button'; this.edit.className = 'hud-button action-edit';
     this.edit.append(uiIcon('settings'), uiText('hud-action-label', '快捷栏'));
-    this.edit.title = '设置快捷栏：拖动换位，右键设置，数字键使用';
+    this.edit.title = '设置快捷栏：拖动换位，右键设置，按键使用';
     this.edit.onclick = () => this.openEditor();
     this.editor.className = 'action-editor game-panel';
     this.editor.setAttribute('aria-label', '设置快捷栏');
@@ -132,6 +133,19 @@ export class ActionBar {
     this.render();
   }
 
+  /** 按键帽与标题改用当前自定义按键；默认仍是 1–9、0。 */
+  setKeyLabels(labels: readonly string[]): void {
+    const next = Array.from({ length: ACTION_SLOT_COUNT }, (_, index) => labels[index]?.trim() || keyFor(index));
+    if (next.every((label, index) => label === this.keyLabels[index])) return;
+    this.keyLabels = next;
+    this.render();
+    if (this.editor.open) this.renderEditor();
+  }
+
+  private keyLabel(index: number): string {
+    return this.keyLabels[index] ?? keyFor(index);
+  }
+
   setCharacter(name: string, classId: CharacterClass = 'adventurer'): void {
     const key = `renrenmmo:actionbar:v2:${classId}:${name.normalize('NFKC').toLowerCase()}`;
     if (this.storageKey === key && this.classId === classId) return;
@@ -152,8 +166,8 @@ export class ActionBar {
         : binding ? this.label(binding) : '设置';
       button.draggable = !!binding;
       button.replaceChildren(binding ? bindingIcon(binding) : uiText('empty-slot', '+'),
-        uiText('hud-key', keyFor(i)), count, seconds, uiText('hud-action-label', label));
-      button.setAttribute('aria-keyshortcuts', keyFor(i));
+        uiText('hud-key', this.keyLabel(i)), count, seconds, uiText('hud-action-label', label));
+      button.setAttribute('aria-keyshortcuts', this.keyLabel(i));
     });
     this.update(this.state, performance.now());
   }
@@ -194,7 +208,7 @@ export class ActionBar {
       updateText(count, quantity);
       updateText(seconds, countdown);
       const description = binding?.kind === 'skill' ? skillDescription(binding.id, this.pistol) + (SKILLS[binding.id].focusCost ? ` 消耗 ${SKILLS[binding.id].focusCost} 专注。` : '') + (SKILLS[binding.id].manaCost ? ` 消耗 ${SKILLS[binding.id].manaCost} 法力。` : '') + ` ${SKILLS[binding.id].level} 级解锁，冷却 ${SKILLS[binding.id].cooldownMs / 1000} 秒。${SKILLS[binding.id].cost ? `消耗 ${SKILLS[binding.id].cost} 战技徽记。` : '不消耗物品。'}` : binding?.kind === 'item' ? ITEMS[binding.id].description ?? (binding.id === 'bandage' ? '脱战站定后使用。' : '') : '';
-      const title = binding ? `${keyFor(i)} · ${this.label(binding)} ${description} ${reason}` : `${keyFor(i)} · 空快捷格，点击设置`;
+      const title = binding ? `${this.keyLabel(i)} · ${this.label(binding)} ${description} ${reason}` : `${this.keyLabel(i)} · 空快捷格，点击设置`;
       if (button.title !== title) { button.title = title; button.setAttribute('aria-label', title); }
       if (button.getAttribute('aria-disabled') !== String(!!reason)) button.setAttribute('aria-disabled', String(!!reason));
     });
@@ -214,7 +228,7 @@ export class ActionBar {
     this.bindings.forEach((binding, i) => {
       const b = document.createElement('button'); b.type = 'button'; b.className = 'action-editor-slot';
       b.append(binding ? bindingIcon(binding) : uiText('action-editor-empty-icon', '+'),
-        uiText('action-editor-slot-label', `${keyFor(i)} · ${binding ? this.label(binding) : '空'}`));
+        uiText('action-editor-slot-label', `${this.keyLabel(i)} · ${binding ? this.label(binding) : '空'}`));
       b.setAttribute('aria-pressed', String(i === this.selected));
       b.onclick = () => {
         if (this.pending) { this.bindings[i] = this.pending; this.save(); this.render(); this.editor.close(); }

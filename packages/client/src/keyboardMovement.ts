@@ -1,6 +1,6 @@
 import type { Point } from '@mmo/shared';
 
-type MoveKey = 'KeyW' | 'KeyA' | 'KeyS' | 'KeyD' | 'KeyQ' | 'KeyE';
+export type MoveKey = 'KeyW' | 'KeyA' | 'KeyS' | 'KeyD' | 'KeyQ' | 'KeyE';
 const LOOK_AHEAD = 4;
 const RENEW_DISTANCE = 1.5;
 const RENEW_INTERVAL_MS = 150;
