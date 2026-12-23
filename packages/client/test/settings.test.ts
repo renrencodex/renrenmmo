@@ -125,14 +125,14 @@ describe('本机游戏设置', () => {
     expect(loadSettings(local).autoAttack).toBe(true);
   });
 
-  it('长按交互防误触默认开启，只接受布尔偏好，关闭后跨登录保存', () => {
+  it('长按交互防误触默认关闭，只接受布尔偏好，开启后跨登录保存', () => {
     const local = storage();
-    expect(loadSettings(local).holdInteract).toBe(true);
+    expect(loadSettings(local).holdInteract).toBe(false);
     local.setItem('mmo25d.settings', '{"volume":42,"holdInteract":"false"}');
-    expect(loadSettings(local)).toMatchObject({ volume: 42, holdInteract: true });
-    saveSettings({ holdInteract: false }, local);
+    expect(loadSettings(local)).toMatchObject({ volume: 42, holdInteract: false });
+    saveSettings({ holdInteract: true }, local);
     saveSettings({ volume: 70 }, local);
-    expect(loadSettings(local)).toMatchObject({ volume: 70, holdInteract: false });
+    expect(loadSettings(local)).toMatchObject({ volume: 70, holdInteract: true });
     expect(loadSettings(local).controlMode).toBe('wasd');
   });
 

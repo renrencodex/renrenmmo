@@ -25,7 +25,7 @@ export interface GameSettings extends Record<VolumeKey, number> {
 export const DEFAULT_SETTINGS: Readonly<GameSettings> = {
   sfxEnabled: true, musicEnabled: true,
   volume: 100, musicVolume: 35, combatVolume: 80, ambientVolume: 40, uiVolume: 60,
-  quality: 'auto', hudScale: 100, showStats: false, autoAttack: true, holdInteract: true, combatFeedback: true,
+  quality: 'auto', hudScale: 100, showStats: false, autoAttack: true, holdInteract: false, combatFeedback: true,
   spaceAction: 'dodge', controlMode: 'wasd',
 };
 export const SETTINGS_KEY = 'mmo25d.settings';

@@ -260,7 +260,7 @@ export class Game {
   private controlMode: 'mouse' | 'wasd' = 'wasd';
   private keyBindings: KeyBindings = defaultKeyBindings();
   /** 开启后点击场景对象只提示并记录目标，需长按交互键/换弹键或触屏交互按钮确认。 */
-  private holdInteract = true;
+  private holdInteract = false;
   private pendingScenePick: number | null = null;
   private interactHold: { action: 'interact' | 'reload'; timer: ReturnType<typeof setTimeout> } | null = null;
   private interactHintAt = -Infinity;

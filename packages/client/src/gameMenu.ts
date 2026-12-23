@@ -282,7 +282,7 @@ export class GameMenu {
       ? `${move} 走位 · 鼠标左右键释放动作栏「鼠标键」中的技能，默认都是普通攻击 · ${interactHint} · ${action} ${spaceAction}`
       : `鼠标走位 · 右键点或按住地面移动 · 左键攻击 · 快捷栏按键放技能和喝药 · ${settings.holdInteract ? `长按 ${interact} / ${reload} 交互 · ` : ''}${action} ${spaceAction}`;
     this.holdInteractNote.textContent =
-      `开启后，点击矿脉、树木、宝箱、商人、仓库和掉落物不会自动前往；电脑长按 ${interact} 或 ${reload}、触屏长按交互按钮确认后才开始交互。关闭后点击即可直接前往。`;
+      `默认关闭：点击矿脉、树木、宝箱、商人、仓库和掉落物会直接前往并交互。开启后，点击只提示并记录目标，需电脑长按 ${interact} 或 ${reload}、触屏长按交互按钮确认后才开始交互，适合减少战斗中不小心点到。`;
     this.autoAttackNote.textContent =
       `站定且没有目标时，自动攻击射程内最近且无遮挡的怪物。打开背包或聊天仍有效。此开关只控制空闲索敌。用左键普攻点中敌人或按 ${target} 锁定后，进入射程就会自动攻击。按 ${target} 或 ${cancel} 可取消锁定。`;
   }
