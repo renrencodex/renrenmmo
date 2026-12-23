@@ -29,7 +29,7 @@ describe.skipIf(!chromiumPath)('快捷栏与聊天布局', () => {
         hud.setHp(100, 100);
         hud.showTarget('灰脊狼', 84, 84, { kind: 'monster', monsterKind: 'wolf' });
         hud.setThreat({ level: 'critical', percent: 100, text: '仇恨 100%' });
-        hud.party.setState({ partyId: 1, selfCharacterId: 2, leaderId: 2, createdAt: 0, lootMode: 'random',
+        hud.party.setState({ partyId: 1, selfCharacterId: 2, leaderId: 2, createdAt: 0, lootMode: 'random', xpMode: 'damage',
           members: [{ characterId: 2, name: '星辰守护者', hp: 25, maxHp: 100, level: 30, online: true, leader: true, dead: false }] });
         hud.party.show();
         const fills = ['.unit-player .unit-health-fill', '.unit-target .unit-health-fill', '.target-threat-fill', '.party-health span']

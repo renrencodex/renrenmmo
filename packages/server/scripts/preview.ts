@@ -269,7 +269,7 @@ wss.on('connection', (ws) => {
       case 'weeklyRefresh': if (id !== null) world.weeklyRefresh(id); break;
       case 'partySync': case 'partyCreate': case 'partyInvite': case 'partyReply': case 'partyLeave': case 'partyKick':
       case 'partyTransfer': case 'partyRecruitCreate': case 'partyRecruitCancel':
-      case 'partyRecruitApply': case 'partyRecruitJoin': case 'partyRecruitDecide': case 'lootMode':
+      case 'partyRecruitApply': case 'partyRecruitJoin': case 'partyRecruitDecide': case 'lootMode': case 'partyXpMode':
         if (id !== null) world.party(id, msg, now);
         break;
       case 'chatSend':

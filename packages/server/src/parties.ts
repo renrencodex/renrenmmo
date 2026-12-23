@@ -1,15 +1,15 @@
 import {
   MAX_LEVEL, PARTY_ACTIVITIES, PARTY_INVITE_MS, PARTY_SHARE_MIN_MS, PARTY_OFFLINE_GRACE_MS,
-  PARTY_RECRUIT_APPLICANT_LIMIT, PARTY_RECRUIT_COOLDOWN_MS, PARTY_RECRUIT_MS,
-  PARTY_SIZE, LOOT_MODES, readPartyRecruitNote,
+  PARTY_RECRUIT_APPLICANT_LIMIT, PARTY_RECRUIT_COOLDOWN_MS, PARTY_RECRUIT_MS, PARTY_SHARE_RADIUS,
+  PARTY_SIZE, LOOT_MODES, PARTY_XP_MODES, readPartyRecruitNote,
 } from '@mmo/shared';
-import type { ClientMsg, Faction, LootMode, PartyActivity, PartyErrorReason, PartyRecruitApplicant, PartyRecruitPost, PartyState } from '@mmo/shared';
+import type { ClientMsg, Faction, LootMode, PartyActivity, PartyErrorReason, PartyRecruitApplicant, PartyRecruitPost, PartyState, PartyXpMode } from '@mmo/shared';
 import type { Player } from './entity';
 
 type PartyRequest = Extract<ClientMsg, {
   t: 'partySync' | 'partyCreate' | 'partyInvite' | 'partyReply' | 'partyLeave' | 'partyKick' | 'partyTransfer'
   | 'partyRecruitCreate' | 'partyRecruitCancel' | 'partyRecruitApply' | 'partyRecruitJoin' | 'partyRecruitDecide'
-  | 'lootMode';
+  | 'lootMode' | 'partyXpMode';
 }>;
 
 interface Member {
@@ -30,6 +30,8 @@ interface Party {
   lastStateAt: number;
   /** 精锐、试炼场和巨龙装备的分配模式；建队时默认随机分配。 */
   lootMode: LootMode;
+  /** 普通怪和精英怪的经验分配模式；建队时默认按伤害贡献。 */
+  xpMode: PartyXpMode;
 }
 
 interface Invite {
@@ -141,6 +143,20 @@ export class Parties {
     return this.partyOf(characterId)?.lootMode ?? null;
   }
 
+  partyIdOf(characterId: number): number | null {
+    return this.partyOf(characterId)?.id ?? null;
+  }
+
+  xpModeOf(characterId: number): PartyXpMode | null {
+    return this.partyOf(characterId)?.xpMode ?? null;
+  }
+
+  /** 经验平分的接收者：怪物 40 米内、在线、存活且不在试炼场的队友。 */
+  xpShareRecipients(characterId: number, x: number, z: number): readonly Player[] {
+    return this.members(characterId).filter(mate => mate.disconnectedUntil === null &&
+      !mate.dead && mate.trialId === undefined && Math.hypot(mate.x - x, mate.z - z) <= PARTY_SHARE_RADIUS);
+  }
+
   request(p: Player, msg: PartyRequest, now: number): void {
     switch (msg.t) {
       case 'partySync': return this.sync(p);
@@ -156,7 +172,19 @@ export class Parties {
       case 'partyRecruitJoin': return this.joinRecruit(p, msg.postId, now);
       case 'partyRecruitDecide': return this.decideRecruit(p, msg.postId, msg.applicantId, msg.accept, now);
       case 'lootMode': return this.setLootMode(p, msg.mode, now);
+      case 'partyXpMode': return this.setXpMode(p, msg.mode, now);
     }
+  }
+
+  private setXpMode(p: Player, mode: PartyXpMode, now: number): void {
+    const party = this.partyOf(p.characterId);
+    if (!party) return this.error(p, 'notInParty');
+    if (party.leaderId !== p.characterId) return this.error(p, 'notLeader');
+    if (!PARTY_XP_MODES.includes(mode)) return this.error(p, 'unavailable');
+    if (party.xpMode === mode) return;
+    party.xpMode = mode;
+    this.notice(party, mode === 'damage' ? '经验分配改为按伤害贡献。' : '经验分配改为队伍平分。');
+    this.publish(party, now);
   }
 
   private setLootMode(p: Player, mode: LootMode, now: number): void {
@@ -443,7 +471,7 @@ export class Parties {
   private createParty(leader: Player, now: number): Party {
     const party: Party = {
       id: this.nextPartyId++, leaderId: leader.characterId, createdAt: now, members: [],
-      nextRecruitAt: 0, recruit: null, lastStateAt: 0, lootMode: 'random',
+      nextRecruitAt: 0, recruit: null, lastStateAt: 0, lootMode: 'random', xpMode: 'damage',
     };
     this.parties.set(party.id, party);
     party.members.push({ characterId: leader.characterId, name: leader.name, level: leader.level, joinedAt: now, offlineAt: null });
@@ -482,6 +510,7 @@ export class Parties {
       leaderId: party.leaderId,
       createdAt: party.createdAt,
       lootMode: party.lootMode,
+      xpMode: party.xpMode,
       members: party.members.map(member => {
         const p = this.host.playerByCharacter(member.characterId);
         return {

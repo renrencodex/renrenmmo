@@ -4165,6 +4165,7 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .party-start .party-inline-actions { flex-wrap: nowrap; }
 .party-publish-shortcut { width: 100%; }
 .party-members, .party-recruit-list, .party-applicants { display: grid; gap: 4px; }
+.party-body > .party-loot-mode { width: 100%; }
 .party-member { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 5px; padding: 4px 5px; border: 1px solid #a8966238; background: #0c171a55; }
 .party-member-name { font-family: var(--font-hud); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .party-member-heading { display: flex; gap: 5px; align-items: center; min-width: 0; }

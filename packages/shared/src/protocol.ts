@@ -41,8 +41,8 @@ import type { FirearmState } from './firearms';
 import { readDiscardRequestId, validDiscardSelection } from './discard';
 import type { DiscardRequest, DiscardReceipt, DiscardErrorReason } from './discard';
 import type { DuelRequest, DuelState, DuelErrorReason } from './duel';
-import { PARTY_ACTIVITIES, readPartyRecruitNote } from './party';
-import type { PartyActivity, PartyErrorReason, PartyInvitation, PartyRecruitApplicant, PartyRecruitPost, PartyState } from './party';
+import { PARTY_ACTIVITIES, PARTY_XP_MODES, readPartyRecruitNote } from './party';
+import type { PartyActivity, PartyErrorReason, PartyInvitation, PartyRecruitApplicant, PartyRecruitPost, PartyState, PartyXpMode } from './party';
 import { LOOT_MODES } from './loot';
 import type { LootMode } from './loot';
 import { RUNE_CANDIDATES, RUNE_RECIPES, readRune, readRuneTarget } from './runes';
@@ -322,6 +322,7 @@ export type ClientMsg =
   | { t: 'partyRecruitJoin'; postId: number }
   | { t: 'partyRecruitDecide'; postId: number; applicantId: number; accept: boolean }
   | { t: 'lootMode'; mode: LootMode }
+  | { t: 'partyXpMode'; mode: PartyXpMode }
   | { t: 'confirmProfession'; classId: CharacterClass }
   | ({ t: 'chooseCharacter' } & CharacterProfile)
   | { t: 'changeAppearance'; appearance: Appearance }
@@ -577,6 +578,9 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
     case 'lootMode':
       return Object.keys(m).length === 2 && LOOT_MODES.includes(m.mode as LootMode)
         ? { t: 'lootMode', mode: m.mode as LootMode } : null;
+    case 'partyXpMode':
+      return Object.keys(m).length === 2 && PARTY_XP_MODES.includes(m.mode as PartyXpMode)
+        ? { t: 'partyXpMode', mode: m.mode as PartyXpMode } : null;
     case 'chatSend': {
       const text = readChatText(m.text);
       const requestId = m.requestId;

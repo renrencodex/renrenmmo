@@ -11,7 +11,7 @@ import { updateMeterFill } from './ui';
 export type PartyRequest = Extract<ClientMsg, {
   t: 'partyCreate' | 'partyInvite' | 'partyReply' | 'partyLeave' | 'partyKick' | 'partyTransfer'
   | 'partyRecruitCreate' | 'partyRecruitCancel' | 'partyRecruitApply' | 'partyRecruitJoin' | 'partyRecruitDecide'
-  | 'lootMode';
+  | 'lootMode' | 'partyXpMode';
 }>;
 
 interface MemberRow {
@@ -48,6 +48,7 @@ export class PartyPanel {
   private readonly createButton = actionButton('创建队伍', () => this.createParty(), 'primary');
   private readonly publishShortcut = actionButton('发布招募', () => this.openPublish(), 'primary party-publish-shortcut');
   private readonly members = node('div', 'party-members');
+  private readonly xpMode = actionButton('', () => this.toggleXpMode(), 'party-loot-mode');
   private readonly lootMode = actionButton('', () => this.toggleLootMode(), 'party-loot-mode');
   private readonly memberRows = new Map<number, MemberRow>();
   private readonly footer = node('div', 'party-footer');
@@ -115,7 +116,7 @@ export class PartyPanel {
     startActions.append(this.createButton, actionButton('查看招募', () => { this.selectTab('recruit'); this.show(); }));
     this.empty.append(node('p', 'party-empty', '先创建队伍，再邀请伙伴或发布招募。'), startActions);
     this.footer.append(actionButton('离开队伍', () => this.onAction?.({ t: 'partyLeave' }), 'danger'));
-    this.partyBody.append(this.invitationCard, this.empty, this.members, this.lootMode, this.publishShortcut, this.footer);
+    this.partyBody.append(this.invitationCard, this.empty, this.members, this.xpMode, this.lootMode, this.publishShortcut, this.footer);
 
     this.activity.setOptions(PARTY_ACTIVITIES.map(value => ({ value, label: PARTY_ACTIVITY_NAMES[value] })));
     this.activity.value = PARTY_ACTIVITIES[0];
@@ -207,7 +208,11 @@ export class PartyPanel {
     this.renderInvitation(); this.empty.hidden = !!this.state;
     this.createButton.disabled = this.creating;
     this.createButton.textContent = this.creating ? '创建中…' : '创建队伍';
-    this.members.hidden = this.lootMode.hidden = this.footer.hidden = !this.state;
+    this.members.hidden = this.xpMode.hidden = this.lootMode.hidden = this.footer.hidden = !this.state;
+    const xpMode = this.state?.xpMode ?? 'damage';
+    this.xpMode.textContent = xpMode === 'damage' ? '经验：按伤害' : '经验：队伍平分';
+    this.xpMode.disabled = !this.isLeader();
+    this.xpMode.title = this.isLeader() ? '点击切换经验分配方式' : '只有队长能改经验分配方式';
     const mode = this.state?.lootMode ?? 'random';
     this.lootMode.textContent = mode === 'random' ? '掉落：随机分配' : '掉落：全员拾取';
     this.lootMode.disabled = !this.isLeader();
@@ -319,6 +324,10 @@ export class PartyPanel {
     return !!this.state && this.state.selfCharacterId === this.state.leaderId;
   }
   /** 只提交意图，模式以服务器随 partyState 下发的为准。 */
+  private toggleXpMode(): void {
+    if (!this.state || !this.isLeader()) return;
+    this.onAction?.({ t: 'partyXpMode', mode: this.state.xpMode === 'damage' ? 'split' : 'damage' });
+  }
   private toggleLootMode(): void {
     if (!this.state || !this.isLeader()) return;
     this.onAction?.({ t: 'lootMode', mode: this.state.lootMode === 'random' ? 'free' : 'random' });

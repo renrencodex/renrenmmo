@@ -954,7 +954,7 @@ export class World {
   }
 
   /** 队伍邀请、招募板与掉落分配模式入口。 */
-  party(id: number, request: Extract<ClientMsg, { t: 'partySync' | 'partyCreate' | 'partyInvite' | 'partyReply' | 'partyLeave' | 'partyKick' | 'partyTransfer' | 'partyRecruitCreate' | 'partyRecruitCancel' | 'partyRecruitApply' | 'partyRecruitJoin' | 'partyRecruitDecide' | 'lootMode' }>, now = this.clock): void {
+  party(id: number, request: Extract<ClientMsg, { t: 'partySync' | 'partyCreate' | 'partyInvite' | 'partyReply' | 'partyLeave' | 'partyKick' | 'partyTransfer' | 'partyRecruitCreate' | 'partyRecruitCancel' | 'partyRecruitApply' | 'partyRecruitJoin' | 'partyRecruitDecide' | 'lootMode' | 'partyXpMode' }>, now = this.clock): void {
     const p = this.players.get(id);
     if (p) this.parties.request(p, request, now);
   }
@@ -4137,6 +4137,9 @@ export class World {
     let totalDamage = 0;
     for (const contribution of monster.contributions.values()) totalDamage += contribution.damage;
     const xpBasis = Math.max(monster.maxHp, totalDamage);
+    const source = monster.elite ? 'elite' : 'monster';
+    const direct: { p: Player; milli: number }[] = [];
+    const pools = new Map<number, { recipients: readonly Player[]; milli: number }>();
     for (const [id, contribution] of monster.contributions) {
       if (now - contribution.lastAt > MONSTER_CONTRIBUTION_WINDOW_MS) continue;
       const p = this.players.get(id);
@@ -4144,17 +4147,44 @@ export class World {
       if (contribution.damage > killerDamage) { killerDamage = contribution.damage; killer = p; }
       const milli = monsterXpMilli(monster.level, !!monster.elite, p.level,
         contribution.damage / xpBasis, this.partyXpBonus(p));
-      if (milli > 0 && p.xp < MAX_TOTAL_XP) {
-        this.growth.xp(p, monster.elite ? 'elite' : 'monster',
-          Math.min(milli, (MAX_TOTAL_XP - p.xp) * XP_SCALE - p.quests.xpRemainder));
-        const sum = p.quests.xpRemainder + milli;
-        p.quests.xpRemainder = sum % XP_SCALE;
-        if (sum >= XP_SCALE) this.awardXp(p, Math.floor(sum / XP_SCALE));
-        else this.checkpoint(p);
+      if (milli > 0) {
+        if (this.parties.xpModeOf(p.characterId) === 'split') {
+          const partyId = this.parties.partyIdOf(p.characterId);
+          if (partyId !== null) {
+            let pool = pools.get(partyId);
+            if (!pool) {
+              pool = { recipients: this.parties.xpShareRecipients(p.characterId, monster.x, monster.z), milli: 0 };
+              pools.set(partyId, pool);
+            }
+            pool.milli += milli;
+          }
+        } else if (p.xp < MAX_TOTAL_XP) {
+          direct.push({ p, milli });
+        }
       }
       if (contribution.damage >= monster.maxHp * MONSTER_QUEST_CREDIT_RATIO) {
         this.creditMonsterQuest(p, monster.monsterKind as RegularMonsterKind, monster.level, { elite: monster.elite === true });
         credited.add(p.characterId);
+      }
+    }
+    const grant = (target: Player, milli: number): void => {
+      if (milli <= 0 || target.xp >= MAX_TOTAL_XP) return;
+      this.growth.xp(target, source, Math.min(milli, (MAX_TOTAL_XP - target.xp) * XP_SCALE - target.quests.xpRemainder));
+      const sum = target.quests.xpRemainder + milli;
+      target.quests.xpRemainder = sum % XP_SCALE;
+      if (sum >= XP_SCALE) this.awardXp(target, Math.floor(sum / XP_SCALE));
+      else this.checkpoint(target);
+    };
+    for (const { p, milli } of direct) grant(p, milli);
+    for (const pool of pools.values()) {
+      const recipients = pool.recipients.filter(mate => mate.xp < MAX_TOTAL_XP);
+      if (pool.milli <= 0 || recipients.length === 0) continue;
+      const base = Math.floor(pool.milli / recipients.length);
+      let remainder = pool.milli - base * recipients.length;
+      for (const mate of recipients) {
+        const share = base + (remainder > 0 ? 1 : 0);
+        if (remainder > 0) remainder--;
+        grant(mate, share);
       }
     }
     // 击杀者的队伍共享周悬赏击杀；委托击杀要求队友至少造成过 1 点伤害。

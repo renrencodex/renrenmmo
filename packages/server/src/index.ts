@@ -663,6 +663,7 @@ async function main(): Promise<void> {
         case 'partyRecruitJoin':
         case 'partyRecruitDecide':
         case 'lootMode':
+        case 'partyXpMode':
           if (client.player) world.party(client.player.playerId, msg, now);
           break;
         case 'chatSend':

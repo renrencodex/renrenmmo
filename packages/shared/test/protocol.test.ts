@@ -65,6 +65,14 @@ describe('protocol', () => {
       expect(decodeClientMsg(JSON.stringify({ ...move, keyboard: bad }))).toBeNull();
       expect(decodeClientMsg(JSON.stringify({ ...joystick, joystick: bad }))).toBeNull();
     }
+    for (const mode of ['damage', 'split'] as const) {
+      expect(decodeClientMsg(encode({ t: 'partyXpMode', mode }))).toEqual({ t: 'partyXpMode', mode });
+    }
+    for (const mode of ['equal', '', null, 1, ['damage']]) {
+      expect(decodeClientMsg(JSON.stringify({ t: 'partyXpMode', mode }))).toBeNull();
+    }
+    expect(decodeClientMsg(JSON.stringify({ t: 'partyXpMode', mode: 'split', extra: true }))).toBeNull();
+
     const ack = { t: 'moveStopped', seq: 3, time: 75, x: 8.2, z: 7 } as const;
     expect(decodeServerMsg(encode(ack))).toEqual(ack);
     for (const value of [{ seq: 0 }, { time: -1 }, { x: null }, { z: '7' }]) {

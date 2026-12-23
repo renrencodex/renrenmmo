@@ -24,6 +24,10 @@ export function readPartyRecruitNote(value: unknown): string | null {
 export type PartyActivity = 'trial' | 'elite' | 'weekly' | 'other';
 export const PARTY_ACTIVITIES: readonly PartyActivity[] = ['trial', 'elite', 'weekly', 'other'];
 
+/** 队伍击杀经验：按伤害贡献分配，或由附近存活队友平分。 */
+export type PartyXpMode = 'damage' | 'split';
+export const PARTY_XP_MODES: readonly PartyXpMode[] = ['damage', 'split'];
+
 export const PARTY_ACTIVITY_NAMES: Record<PartyActivity, string> = {
   trial: '小队试炼',
   elite: '精英怪',
@@ -53,6 +57,8 @@ export interface PartyState {
   createdAt: number;
   /** 精锐、试炼场和巨龙装备的分配模式；只有队长能改。 */
   lootMode: LootMode;
+  /** 普通怪和精英怪的经验分配模式；只有队长能改。 */
+  xpMode: PartyXpMode;
 }
 
 export interface PartyInvitation {

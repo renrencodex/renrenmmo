@@ -174,6 +174,77 @@ describe('组队基础', () => {
     expect(b.p.xp).toBe(0);
   });
 
+  it('队长切换经验分配为队伍平分后，40 米内存活队友均分打怪经验', () => {
+    const { world, add, state } = setup();
+    const a = add('甲'), b = add('乙'), c = add('丙');
+    for (const mate of [b, c]) {
+      world.party(a.id, { t: 'partyInvite', targetId: mate.id }, 0);
+      const invite = mate.messages.find(m => m.t === 'partyInvite');
+      if (invite?.t !== 'partyInvite') throw new Error('missing invite');
+      world.party(mate.id, { t: 'partyReply', inviteId: invite.invitation.inviteId, accept: true }, 0);
+    }
+    expect(state(a)?.xpMode).toBe('damage');
+    world.party(b.id, { t: 'partyXpMode', mode: 'split' }, 1);
+    expect(lastError(b.messages)).toMatchObject({ reason: 'notLeader' });
+    expect(state(b)?.xpMode).toBe('damage');
+    world.party(a.id, { t: 'partyXpMode', mode: 'split' }, 2);
+    expect(state(a)?.xpMode).toBe('split');
+    expect(state(b)?.xpMode).toBe('split');
+
+    a.p.xp = 0; a.p.level = 1; b.p.xp = 0; b.p.level = 1; c.p.xp = 0; c.p.level = 1;
+    const internals = world as unknown as {
+      monsters: Array<{ id: number; maxHp: number; contributions: Map<number, { damage: number; lastAt: number }> }>;
+      rewardRegularMonster(monster: unknown, now: number): void;
+    };
+    const reward = (id: number) => {
+      const monster = internals.monsters.find(m => m.id === id)!;
+      monster.contributions.set(a.id, { damage: monster.maxHp, lastAt: 0 });
+      internals.rewardRegularMonster(monster, 0);
+    };
+    // 三人附近：伤害者获得 10% 组队加成，3×2×1.1=6.6 点（6600 千分位），三人各 2200。
+    reward(world.spawnMonster(50.5, 51.5, 'wolf', 1));
+    expect(a.p.xp).toBe(2); expect(a.p.quests.xpRemainder).toBe(200);
+    expect(b.p.xp).toBe(2); expect(b.p.quests.xpRemainder).toBe(200);
+    expect(c.p.xp).toBe(2); expect(c.p.quests.xpRemainder).toBe(200);
+
+    // 切回按伤害贡献后，未出手的队友不再获得经验。
+    world.party(a.id, { t: 'partyXpMode', mode: 'damage' }, 3);
+    expect(state(c)?.xpMode).toBe('damage');
+    reward(world.spawnMonster(50.5, 51.5, 'wolf', 1));
+    expect(a.p.xp).toBe(8); expect(a.p.quests.xpRemainder).toBe(800);
+    expect(b.p.xp).toBe(2); expect(b.p.quests.xpRemainder).toBe(200);
+    expect(c.p.xp).toBe(2); expect(c.p.quests.xpRemainder).toBe(200);
+  });
+
+  it('经验平分只覆盖 40 米内存活且未在试炼场的队友，并合并全队贡献后均分', () => {
+    const { world, add, state } = setup();
+    const a = add('甲'), b = add('乙'), c = add('丙'), d = add('丁');
+    for (const mate of [b, c, d]) {
+      world.party(a.id, { t: 'partyInvite', targetId: mate.id }, 0);
+      const invite = mate.messages.find(m => m.t === 'partyInvite');
+      if (invite?.t !== 'partyInvite') throw new Error('missing invite');
+      world.party(mate.id, { t: 'partyReply', inviteId: invite.invitation.inviteId, accept: true }, 0);
+    }
+    world.party(a.id, { t: 'partyXpMode', mode: 'split' }, 1);
+    expect(state(a)?.xpMode).toBe('split');
+    a.p.xp = 0; a.p.level = 1; b.p.xp = 0; b.p.level = 1; c.p.xp = 0; c.p.level = 1; d.p.xp = 0; d.p.level = 1;
+    b.p.x = 100; b.p.z = 100; // 超出 40 米
+    c.p.dead = true;
+    const internals = world as unknown as {
+      monsters: Array<{ id: number; maxHp: number; contributions: Map<number, { damage: number; lastAt: number }> }>;
+      rewardRegularMonster(monster: unknown, now: number): void;
+    };
+    const monsterId = world.spawnMonster(50.5, 51.5, 'wolf', 1);
+    const monster = internals.monsters.find(m => m.id === monsterId)!;
+    monster.contributions.set(a.id, { damage: monster.maxHp * 0.5, lastAt: 0 });
+    monster.contributions.set(d.id, { damage: monster.maxHp * 0.5, lastAt: 0 });
+    internals.rewardRegularMonster(monster, 0);
+    // 甲、丁各按 50% 贡献生成 3150 千分位，合并成 6300 后两人各分 3150。
+    expect(a.p.xp).toBe(3); expect(a.p.quests.xpRemainder).toBe(150);
+    expect(d.p.xp).toBe(3); expect(d.p.quests.xpRemainder).toBe(150);
+    expect(b.p.xp).toBe(0); expect(c.p.xp).toBe(0);
+  });
+
   it('短暂离线仍有队伍席位的参战成员按永久编号计入分配模式', () => {
     const { world, add } = setup();
     const a = add('甲'), b = add('乙'), c = add('丙');
