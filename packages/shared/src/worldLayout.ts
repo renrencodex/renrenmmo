@@ -68,16 +68,22 @@ const DISCOVERY_PLANS = [
 ] as const;
 export interface Discovery extends Point { name: string; biome: Biome }
 
-/** 只投影布局锚点和地貌轮廓。以中轴对称取整，避免半格时两岸相差一格。 */
-function buildValleyLayout(size: number) {
+/** 只投影布局锚点和地貌轮廓。以中轴对称取整，避免半格时两岸相差一格。
+ * capital 为当前标准地图：两脉并城到河谷中央归桥城；旧布局仍供迁移与旧图重建使用。
+ */
+function buildValleyLayout(size: number, capital = true) {
   const center = size / 2, scale = size / VALLEY_V12_SIZE;
   const length = (d: number) => Math.sign(d) * Math.round(Math.abs(d) * scale);
   const axis = (n: number) => center + length(n - VALLEY_V12_SIZE / 2);
   const point = (x: number, z: number) => ({ x: axis(x), z: axis(z) });
-  const homes = { stonewatch: axis(352), tidebound: axis(672) };
+  const homes = capital
+    ? { stonewatch: Math.floor(center), tidebound: Math.floor(center) }
+    : { stonewatch: axis(352), tidebound: axis(672) };
   const half = length(128);
   const starters: readonly (CellRect & { faction: Faction })[] = (['stonewatch', 'tidebound'] as const)
-    .map(faction => ({ faction, x: homes[faction] - half, z: center - half, w: half * 2, d: half * 2 }));
+    .map(faction => capital
+      ? { faction, x: center - half, z: center - half, w: half * 2, d: half * 2 }
+      : { faction, x: homes[faction] - half, z: center - half, w: half * 2, d: half * 2 });
   return {
     center, scale, length, axis, point, homes, starters,
     crossings: BRIDGE_PLANS.map(b => ({ ...b, row: axis(b.row) })),
@@ -90,10 +96,11 @@ function buildValleyLayout(size: number) {
   };
 }
 
-const current = buildValleyLayout(MAP_SIZE);
-const previous = buildValleyLayout(VALLEY_V12_SIZE);
-export function valleyLayout(size: number) {
-  if (size === MAP_SIZE) return current;
+const current = buildValleyLayout(MAP_SIZE, true);
+const legacy = buildValleyLayout(MAP_SIZE, false);
+const previous = buildValleyLayout(VALLEY_V12_SIZE, false);
+export function valleyLayout(size: number, legacyHomes = false) {
+  if (size === MAP_SIZE) return legacyHomes ? legacy : current;
   if (size === VALLEY_V12_SIZE) return previous;
   throw new Error('未知的七桥河谷尺寸 ' + size);
 }
@@ -104,6 +111,13 @@ export const { crossings: CROSSINGS, homes: HOME_X, starters: STARTER_REGIONS, m
 export function habitatCenter(home: Village, kind: RegularMonsterKind, level: number): Point {
   const east = home.faction === 'tidebound', sign = east ? 1 : -1;
   const { axis, length } = current;
+  if (home.name === '归桥城') {
+    // 归桥城向外一圈圈升级：1–10 级贴近城郊，11–20 级在城外田野，21 级后走向四角边地。
+    if (level >= 21) return { x: east ? 665 : 59, z: level <= 25 ? 90 : 648 };
+    const angle = ({ wolf: -.82, slime: .05, mushroom: .92, bull: 1.65, ghost: -1.7, skullGhost: -2.55, demon: 2.5 } as Record<RegularMonsterKind, number>)[kind];
+    const ring = level <= 10 ? 38 + level * 4.4 : 156 + (level - 11) * 9;
+    return { x: home.x + sign * Math.abs(Math.cos(angle)) * ring, z: home.z + Math.sin(angle) * ring };
+  }
   const nearby = (dx: number, z: number) => ({ x: home.x + sign * length(dx), z: axis(z) });
   if (level >= 21) return { x: east ? 665 : 59, z: level <= 25 ? 90 : 648 };
   if (kind === 'wolf') return nearby(43, 447);

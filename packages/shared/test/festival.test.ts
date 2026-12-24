@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ACHIEVEMENTS, DAILY_CHEST_REWARDS, DAILY_GOALS, NEWYEAR_DAILY_POINTS, NEWYEAR_DAYS, NEWYEAR_END, NEWYEAR_FORTUNES, NEWYEAR_SHOP,
+  ACHIEVEMENTS, DAILY_CHEST_REWARDS, DAILY_GOALS, FESTIVAL_ERRORS, NEWYEAR_DAILY_POINTS, NEWYEAR_DAYS, NEWYEAR_END, NEWYEAR_FORTUNES, NEWYEAR_SHOP,
   NEWYEAR_SIGN_REWARDS, NEWYEAR_START, NEWYEAR_TASKS, WEEKLY_BONUS_THRESHOLDS, achievementKey, achievementTierReady,
   beijingDayKey, creditDaily, creditEvent, createDailyState, createMetaState, createNewYearState, dailyChestReady,
   decodeClientMsg, frameUnlocked, imprintMilestoneReady, imprintPoints, milestoneAvailable, mountOwned,
   newYearDailyClaimedPoints, newYearFortuneIndex, newYearReadyTaskIndexes, newYearReadyTaskPoints,
-  newYearSignDay, newYearTaskProgress, newYearTaskReady, newyearActive, readMetaState,
+  newYearSignDay, newYearTaskProgress, newYearTaskReady, newyearActive, newyearClosedReason, newyearCountdown, newyearPhase, readMetaState,
   readNewYearState, refreshNewYearDay, titleUnlocked, touchActiveDay,
 } from '../src/index';
 
@@ -87,6 +87,22 @@ describe('元旦活动「岁启新元」', () => {
     expect(newYearSignDay(NEWYEAR_START + 2 * DAY + 3600_000)).toBe(2);
     expect(newYearSignDay(NEWYEAR_END - 1)).toBe(2);
     expect(newYearSignDay(NEWYEAR_END)).toBe(-1);
+  });
+
+  it('入口阶段与开启倒计时在 2027-01-01 00:00 北京时间准时切换', () => {
+    expect(newyearPhase(NEWYEAR_START - 1)).toBe('before');
+    expect(newyearPhase(NEWYEAR_START)).toBe('active');
+    expect(newyearPhase(NEWYEAR_END - 1)).toBe('active');
+    expect(newyearPhase(NEWYEAR_END)).toBe('ended');
+    expect(newyearClosedReason(NEWYEAR_START - 1)).toBe('notStarted');
+    expect(newyearClosedReason(NEWYEAR_START)).toBeNull();
+    expect(newyearClosedReason(NEWYEAR_END)).toBe('eventEnded');
+    expect(FESTIVAL_ERRORS.notStarted).toContain('2027 年 1 月 1 日 00:00');
+    expect(newyearCountdown(NEWYEAR_START)).toEqual({ days: 0, hours: 0, minutes: 0, seconds: 0 });
+    expect(newyearCountdown(NEWYEAR_START - 1)).toEqual({ days: 0, hours: 0, minutes: 0, seconds: 1 });
+    expect(newyearCountdown(NEWYEAR_START - (DAY + 2 * 3600_000 + 3 * 60_000 + 4_000))).toEqual({ days: 1, hours: 2, minutes: 3, seconds: 4 });
+    expect(newyearCountdown(NEWYEAR_START - (DAY + 2 * 3600_000 + 3 * 60_000 + 4_500))).toEqual({ days: 1, hours: 2, minutes: 3, seconds: 5 });
+    expect(newyearCountdown(NEWYEAR_START + 60_000)).toEqual({ days: 0, hours: 0, minutes: 0, seconds: 0 });
   });
 
   it('每日活动任务互不重复，做满一天合计 100 积分，跨日重置', () => {

@@ -7,7 +7,8 @@ import { MONSTERS, REGULAR_MONSTER_KINDS, XP_SCALE } from './monsters';
 import type { Point } from './pathfinding';
 import { MAX_LEVEL, xpForNextLevel } from './progression';
 import type { Faction } from './villages';
-import { villagePosition } from './villages';
+import { capitalServicePoint, villagePosition } from './villages';
+import { CAPITAL_CITY } from './capital';
 import { storyClue } from './story';
 import type { StoryClueId } from './story';
 import { PATROL_SITE_IDS, SUPPLY_ITEMS, readWeeklyState, weeklySnapshot } from './weekly';
@@ -293,11 +294,13 @@ export function questSnapshot(state: QuestState, characterId: number, level?: nu
 
 export function mentorPosition(size: number, faction: Faction): Point {
   const home = villagePosition(size, faction);
+  if (capitalServicePoint(size)) return { ...CAPITAL_CITY.servicePoints.mentor };
   return { x: home.x + (faction === 'stonewatch' ? -5.5 : 5.5), z: home.z - 4.5 };
 }
 
 export function contractBoardPosition(size: number, faction: Faction): Point {
   const home = villagePosition(size, faction);
+  if (capitalServicePoint(size)) return { ...CAPITAL_CITY.servicePoints.contractBoard };
   return { x: home.x, z: home.z + 5.5 };
 }
 

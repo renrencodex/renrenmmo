@@ -51,7 +51,7 @@ export type FestivalOp = (typeof FESTIVAL_OPS)[number];
 
 export type FestivalErrorReason =
   | 'unavailable' | 'notReady' | 'claimed' | 'notEnough' | 'bagFull'
-  | 'dead' | 'busy' | 'inCombat' | 'notOwned' | 'eventEnded' | 'signEnded' | 'monthly';
+  | 'dead' | 'busy' | 'inCombat' | 'notOwned' | 'notStarted' | 'eventEnded' | 'signEnded' | 'monthly';
 
 export const FESTIVAL_ERRORS: Record<FestivalErrorReason, string> = {
   unavailable: '当前无法领取这份奖励，请查看最新进度。',
@@ -63,6 +63,7 @@ export const FESTIVAL_ERRORS: Record<FestivalErrorReason, string> = {
   busy: '正在结算物品，请稍等片刻。',
   inCombat: '战斗中无法上坐骑，先脱离战斗。',
   notOwned: '还没有获得这个坐骑。',
+  notStarted: '「岁启新元」活动尚未开启，将在 2027 年 1 月 1 日 00:00 准时开放。',
   eventEnded: '「岁启新元」活动已结束，明年再见。',
   signEnded: '签到已经结束。',
   monthly: '本月还没有完成足够的周常，无法领取月度大礼。',
@@ -89,18 +90,55 @@ function safeInt(value: unknown, min: number, max: number, fallback: number): nu
   return typeof value === 'number' && Number.isSafeInteger(value) ? Math.max(min, Math.min(max, value)) : fallback;
 }
 
+/** 活动前、活动中、活动后。入口只在 activity 开始前和进行中显示。 */
+export type NewyearPhase = 'before' | 'active' | 'ended';
+
+export function newyearPhase(now = Date.now()): NewyearPhase {
+  if (now < NEWYEAR_START) return 'before';
+  if (now < NEWYEAR_END) return 'active';
+  return 'ended';
+}
+
 export function newyearActive(now = Date.now()): boolean {
-  return now >= NEWYEAR_START && now < NEWYEAR_END;
+  return newyearPhase(now) === 'active';
+}
+
+/** 活动未开放时返回对应错误（区分「未开始」与「已结束」），开放中返回 null。 */
+export function newyearClosedReason(now = Date.now()): 'notStarted' | 'eventEnded' | null {
+  const phase = newyearPhase(now);
+  return phase === 'before' ? 'notStarted' : phase === 'ended' ? 'eventEnded' : null;
+}
+
+export function newyearStartsAt(): number {
+  return NEWYEAR_START;
+}
+
+export function newyearEndsAt(): number {
+  return NEWYEAR_END;
+}
+
+export interface NewyearCountdown {
+  days: number;
+  hours: number;
+  minutes: number;
+  seconds: number;
+}
+
+/** 距离活动开启的整秒倒计时（向上取整，到点归零）。 */
+export function newyearCountdown(now = Date.now()): NewyearCountdown {
+  const seconds = Math.max(0, Math.ceil((NEWYEAR_START - now) / 1000));
+  return {
+    days: Math.floor(seconds / 86_400),
+    hours: Math.floor(seconds % 86_400 / 3_600),
+    minutes: Math.floor(seconds % 3_600 / 60),
+    seconds: seconds % 60,
+  };
 }
 
 /** 活动进行到第几天（0 起）；不在活动内返回 -1。 */
 export function newyearDay(now = Date.now()): number {
   if (!newyearActive(now)) return -1;
   return Math.min(NEWYEAR_DAYS - 1, Math.max(0, Math.floor((now - NEWYEAR_START) / 86_400_000)));
-}
-
-export function newyearEndsAt(): number {
-  return NEWYEAR_END;
 }
 
 // ---------- 每日「河谷晨钟」 ----------
@@ -116,9 +154,9 @@ export interface DailyGoalDef {
 }
 
 export const DAILY_GOALS: readonly DailyGoalDef[] = [
-  { kind: 'hunt', name: '晨钟初鸣', desc: '击退 12 只怪物', target: 12, reward: { gold: 60 } },
-  { kind: 'collect', name: '拾翠归囊', desc: '拾取 6 件物品', target: 6, reward: { gold: 50, sigils: 1 } },
-  { kind: 'skill', name: '磨砺战技', desc: '施放 5 次技能', target: 5, reward: { gold: 50 } },
+  { kind: 'hunt', name: '讨伐怪物', desc: '击退 12 只怪物', target: 12, reward: { gold: 60 } },
+  { kind: 'collect', name: '拾取物资', desc: '拾取 6 件物品', target: 6, reward: { gold: 50, sigils: 1 } },
+  { kind: 'skill', name: '施放战技', desc: '施放 5 次技能', target: 5, reward: { gold: 50 } },
 ] as const;
 
 /** 完成的晨钟目标达到 1 / 2 / 3 个时可领的活跃宝箱。 */

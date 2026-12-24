@@ -17,6 +17,7 @@ export * from './loot';
 export * from './sets';
 export * from './firearms';
 export * from './map';
+export * from './capital';
 export * from './monsters';
 export * from './movement';
 export * from './pathfinding';

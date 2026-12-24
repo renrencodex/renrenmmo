@@ -1034,11 +1034,6 @@ input, select { font-weight: 400; }
   transform: rotate(45deg);
 }
 
-.hud-sound { --slot-glow: #52826e53; }
-.hud-sound.off { --slot-glow: #85705d35; }
-.hud-sound.off > .ui-icon { color: #aeaa93; }
-.hud-sound:not(.off) .sound-off-icon, .hud-sound.off .sound-on-icon { display: none; }
-
 .hud-bottom {
   container: hud-bottom / inline-size;
   position: absolute;
@@ -1767,7 +1762,7 @@ button.bag-cell { cursor: pointer; }
 #controls-guide p { margin: 6px 0 0; }
 
 @media (hover: hover) {
-  :is(.hud-button, button.bag-cell, .weapon-slot, .shop-row, .panel-close, .shop-bulk, .auth-actions button):hover:not(:disabled) {
+  :is(.hud-button, button.bag-cell, .weapon-slot, .shop-row, .panel-close, .shop-bulk, .menu-sound-toggle, .auth-actions button):hover:not(:disabled) {
     border-color: #dfbb7e;
     filter: brightness(1.15);
   }
@@ -1850,7 +1845,7 @@ button.bag-cell { cursor: pointer; }
 
 @media (pointer: coarse) {
   .hud-key, .shop-hint { display: none; }
-  .panel-close, .shop-bulk { min-width: 44px; min-height: 44px; }
+  .panel-close, .shop-bulk, .menu-sound-toggle { min-width: 44px; min-height: 44px; }
   .shop-row, .weapon-slot { min-height: 49px; }
   .auth-actions button, #controls-guide summary { min-height: 44px; }
   .avatar-fields .game-select, .avatar-rotate { min-height: 44px; min-width: 44px; }
@@ -2334,6 +2329,16 @@ button.bag-cell { cursor: pointer; }
 .game-menu .panel-header { position: static; flex: none; margin: 0 0 10px; padding: 0 0 9px; background: none; }
 .game-menu .panel-title { gap: 10px; font-size: 22px; }
 .game-menu .panel-close { display: grid; place-items: center; padding: 5px; }
+.menu-sound-toggle {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-height: var(--control-height); min-width: var(--control-height); padding: 0 8px;
+  border: 1px solid #987549; border-radius: 2px; background: linear-gradient(#654335, #332620);
+  color: #f6e4bb; box-shadow: var(--inset); cursor: pointer; touch-action: manipulation;
+  font: 500 12px var(--font-ui); white-space: nowrap;
+}
+.menu-sound-toggle .ui-icon { width: 16px; height: 16px; flex: none; }
+.menu-sound-toggle.off { color: #aeaa93; filter: saturate(.7); }
+.menu-sound-toggle:not(.off) .menu-sound-off, .menu-sound-toggle.off .menu-sound-on { display: none; }
 .menu-tabs { display: flex; flex: none; gap: 3px; margin-bottom: 9px; }
 .menu-tabs button, .menu-action, .menu-segments label {
   border: 1px solid #756348; border-radius: 2px; color: #d7cfb9; font-weight: 500;
@@ -2543,7 +2548,7 @@ button.bag-cell { cursor: pointer; }
     --avatar-hit-padding: max(0px, (44px / var(--unit-scale) - var(--portrait-size)) / 2);
   }
   .target-context-action { min-height: 44px; }
-  .game-menu :is(.panel-close, .menu-action, .menu-tabs button, .menu-toggle, input[type=range], .menu-segments label) { min-height: 44px; }
+  .game-menu :is(.panel-close, .menu-sound-toggle, .menu-action, .menu-tabs button, .menu-toggle, input[type=range], .menu-segments label) { min-height: 44px; }
   .game-menu .panel-close { min-width: 44px; }
   .password-reveal { min-height: 44px; }
   .menu-pref fieldset legend { height: 44px; }
@@ -3347,7 +3352,7 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   color: #f5dfb0; font: 700 17px/1.4 var(--font-display);
 }
 .auth-release h2::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, #c8a66677, transparent); }
-.auth-release-list { overflow-y: auto; scrollbar-width: thin; scrollbar-color: #937a50 transparent; }
+.auth-release-list { max-height: max(184px, 100dvh - 520px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: #937a50 transparent; }
 .auth-release-entry + .auth-release-entry {
   margin-top: 8px; padding-top: 8px; border-top: 1px solid #bfa57638;
 }
@@ -3709,7 +3714,7 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .mouse-slot .hud-skill-seconds { font-size: 12px; }
 .mouse-edit { width: 45px; height: 48px; min-height: 48px; gap: 1px; font-size: 11px; }
 .mouse-edit .ui-icon { width: 17px; height: 17px; }
-.hud-actions.action-utilities { grid-template-columns: repeat(3, 56px); width: auto; flex: 0 0 auto; gap: 3px; }
+.hud-actions.action-utilities { grid-template-columns: repeat(3, 46px); width: auto; flex: 0 0 auto; gap: 3px; }
 .action-utilities .hud-button { height: 24px; min-height: 24px; display: flex; gap: 2px; padding: 1px; }
 .action-utilities .hud-button .ui-icon { width: 15px; height: 15px; flex-shrink: 0; }
 .action-utilities .hud-action-label { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 11px; line-height: 13px; }
@@ -3723,7 +3728,7 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   .action-slots { width: 457px; }
   .mouse-slot { width: 58px; }
   .mouse-edit { width: 40px; }
-  .hud-actions.action-utilities { grid-template-columns: repeat(3, 49px); }
+  .hud-actions.action-utilities { grid-template-columns: repeat(3, 45px); }
   .action-utilities .hud-button .ui-icon { width: 10px; }
 }
 @container hud-bottom (width < 752px) {
@@ -4742,6 +4747,40 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   .control-mouse text { font-size: 21px; }
 }
 
+/* 人机验证：用大号数字让触屏也能稳定点选，不提供 Esc 取消。 */
+.game-panel.verify-panel {
+  position: fixed; inset: 0; margin: auto; width: min(380px, calc(100vw - 20px));
+  max-width: calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right) - 20px);
+  max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px);
+  padding: 16px 18px 14px; color: var(--cream); overflow: auto; text-align: center;
+  background: radial-gradient(ellipse at top, #466c554a, transparent 72%), var(--metal);
+}
+.verify-panel[open] { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.verify-panel::backdrop { background: #040b08c8; backdrop-filter: blur(4px); }
+.verify-panel h2 { margin: 0; font: 700 22px/1.3 var(--font-title); letter-spacing: .06em; color: #fff0c8; }
+.verify-prompt { margin: 0; color: #f1dfb8; font-size: 15px; line-height: 1.6; }
+.verify-options { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.verify-option {
+  position: relative; display: grid; place-items: center; min-height: 68px; padding: 8px 6px;
+  border: 1px solid #987549; border-radius: 6px; color: var(--cream);
+  background: linear-gradient(#654335, #332620); font: 700 28px/1 var(--font-ui);
+  font-variant-numeric: tabular-nums; cursor: pointer; touch-action: manipulation; user-select: none;
+}
+.verify-option:not(:disabled):hover { border-color: var(--gold); filter: brightness(1.12); }
+.verify-option:focus-visible { outline: 2px solid #fff1c1; outline-offset: 2px; }
+.verify-option.picked { border-color: var(--gold); color: #ffda90; background: #3c3824ad; cursor: default; }
+.verify-order:empty { display: none; }
+.verify-order {
+  position: absolute; top: 4px; right: 6px; min-width: 18px; height: 18px; padding: 0 4px;
+  border-radius: 9px; background: var(--gold); color: #241f12; font: 700 12px/18px var(--font-ui); text-align: center;
+}
+.verify-hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+@media (max-width: 380px) {
+  .game-panel.verify-panel { padding: 10px 12px; gap: 9px; }
+  .verify-options { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .verify-option { min-height: 58px; font-size: 24px; }
+}
+
 /* 重塑确认沿用游戏面板的边框与阵营徽记，窄屏只滚动说明区。 */
 .game-panel.reshape-confirm {
   position: fixed; inset: 0; margin: auto; width: min(440px, calc(100vw - 20px));
@@ -5157,6 +5196,20 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .landmark-sign.rich-vein { color:#ffce62 }
 .landmark-sign.silver-vein { color: #e3bcff; }
 .landmark-sign.core-vein { color: #ffdf82; background: #402453e8; border-color: #d3a950; }
+.landmark-sign.city-shop-label {
+  background: linear-gradient(#5a2a21f2, #2d1b15f2);
+  border-color: #d0a45c;
+  color: #f7e5b8;
+  letter-spacing: .05em;
+  box-shadow: 0 1px 5px #1c120eaa;
+}
+.landmark-sign.city-gate-label {
+  background: linear-gradient(#3d3a32e8, #22231fe8);
+  border-color: #b7a478;
+  color: #f4dfaa;
+  font-size: 11px;
+  letter-spacing: .18em;
+}
 
 /* 手机横屏双拇指操作区。平板和竖屏继续使用原十格与四个入口。 */
 .touch-stick, .touch-actions, .touch-page, .touch-more { display: none; }
@@ -5308,18 +5361,19 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   .touch-more::before { content: ''; width: 4px; height: 4px; border-radius: 50%; background: var(--gold); box-shadow: -7px 0 var(--gold), 7px 0 var(--gold); margin: 6px 0; }
   .touch-extras { display: none; }
   .touch-extras.open {
-    /* 以五格的中心对齐菜单，翻页键始终留在右边。 */
-    --slots-center: calc((var(--middle) - var(--chat-space) + var(--page-space) + var(--slot-gap)) / 2);
+    /* 对齐五格区域，翻页键始终留在右边可单独点击；五个入口在格宽内均分。 */
+    --slots-width: calc(5 * var(--slot) + 4 * var(--slot-gap));
     position: absolute; z-index: 1; bottom: 0; display: flex;
-    right: calc(100% + var(--bag-offset) + var(--slots-center)); transform: translateX(50%);
-    gap: 4px; padding: 0 4px; background: #141d18; border: 1px solid var(--bronze); border-radius: 4px;
+    right: calc(100% + var(--bag-offset) + (var(--middle) - var(--chat-space) - var(--slots-width) + var(--slot-gap) + var(--page-space)) / 2);
+    width: var(--slots-width); box-sizing: border-box;
+    gap: 2px; padding: 0 1px; background: #141d18; border: 1px solid var(--bronze); border-radius: 4px;
   }
-  .touch-extras.open .hud-button { width: 50px; }
+  .touch-extras.open .hud-button { flex: 1 1 0; width: auto; min-width: 0; padding-inline: 1px; gap: 1px; }
   /* 上排放不下时用五格区域临时展示菜单，翻页和战斗键仍可用。 */
   .hud-dock:has(.touch-extras.open) .action-slots { visibility: hidden; }
   @container hud-bottom (width >= 620px) {
     .hud-dock:not(:has(.hud-firearm:not([hidden]), .mage-cast:not([hidden]))) {
-      & .touch-extras.open { bottom: var(--upper); right: calc(100% + var(--bag-offset)); transform: none; padding-block: 4px; }
+      & .touch-extras.open { bottom: var(--upper); padding-block: 1px; }
       & .action-slots { visibility: inherit; }
     }
   }
@@ -5394,39 +5448,81 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   .world-interaction button { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 }
 
-/* 盼头入口：靠在小地图左侧的金红圆牌，独立于动作栏网格，不挤占操作条。 */
+/* 岁启新元入口：靠在小地图左侧的竖式红木金边挂牌（活动结束后由脚本隐藏）。 */
 #hud .hud-festival {
   position: absolute; z-index: 2;
-  top: calc(var(--hud-top) + (var(--map-size) * var(--hud-scale) - 44px) / 2);
+  top: calc(var(--hud-top) + (var(--map-size) * var(--hud-scale) - 80px) / 2);
   right: calc(var(--hud-right) + var(--map-size) * var(--hud-scale) + 6px);
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0;
-  width: 44px; height: 44px; min-height: 0; padding: 1px;
-  border: 1px solid #e8c17a; border-radius: 50%;
-  background: radial-gradient(circle at 45% 26%, #b84030, #741f1d 68%, #3c1112);
-  box-shadow: 0 0 0 2px #2a1512, inset 0 0 0 2px #e4b56b52, 0 3px 9px #000b;
-  color: #ffe6ad; cursor: pointer; pointer-events: auto; touch-action: manipulation;
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+  width: 44px; height: 80px; min-height: 0; padding: 0;
+  border: 0; border-radius: 0; background: none; box-shadow: none;
+  color: #ffe7b3; cursor: pointer; pointer-events: auto; touch-action: manipulation;
 }
-#hud .hud-festival:hover:not(:disabled) { border-color: #ffe2a2; filter: brightness(1.14); }
+#hud .hud-festival:hover:not(:disabled) { filter: brightness(1.14); }
 #hud .hud-festival:active:not(:disabled) { filter: brightness(.9); }
-.hud-festival .hud-festival-icon { font: 700 19px/1 var(--font-display); color: #ffe4a3; text-shadow: 0 1px 2px #000; }
-.hud-festival .hud-action-label { font-size: 10px; line-height: 11px; color: #ffe9c2; }
+#hud .hud-festival:focus-visible { outline: 2px solid #f0c675; outline-offset: 2px; }
+.hud-festival > span { pointer-events: none; }
+.hud-festival-rod {
+  position: relative; flex: none; width: 30px; height: 4px; border-radius: 2px;
+  background: linear-gradient(180deg, #fff0bd, #d9a454 48%, #8b5d2b);
+  box-shadow: 0 1px 3px #000c;
+}
+.hud-festival-rod::before, .hud-festival-rod::after {
+  content: ''; position: absolute; top: -2px; width: 5px; height: 8px; border-radius: 2px;
+  background: linear-gradient(180deg, #f8db93, #9a6a31); box-shadow: 0 1px 2px #0008;
+}
+.hud-festival-rod::before { left: -1px; }
+.hud-festival-rod::after { right: -1px; }
+.hud-festival-plaque {
+  position: relative; display: grid; place-items: center; flex: none;
+  width: 34px; height: 66px; margin-top: 1px; padding: 4px 0;
+  border: 1px solid #d9aa5f; border-radius: 2px 2px 3px 3px;
+  background:
+    linear-gradient(90deg, #0000004a, transparent 22%, #ffffff0a 48%, transparent 76%, #0000004d),
+    repeating-linear-gradient(45deg, #ffffff08 0 1px, transparent 1px 4px),
+    linear-gradient(180deg, #a73a2e 0%, #862620 48%, #571618 100%);
+  box-shadow: inset 0 0 0 2px #4b1716, inset 0 0 0 3px #d9aa5e5e, 0 4px 9px #000c;
+}
+.hud-festival-label {
+  color: #ffe8b7; font: 600 12px/1 var(--font-display); letter-spacing: 2px;
+  writing-mode: vertical-rl; text-orientation: upright; white-space: nowrap;
+  text-shadow: 0 1px 2px #250707, 0 0 6px #e8ab4c40;
+}
+.hud-festival-tassel { position: relative; flex: none; width: 10px; height: 10px; margin-top: -1px; }
+.hud-festival-tassel::before {
+  content: ''; position: absolute; left: 50%; top: 0; width: 1px; height: 5px;
+  background: #d6a65e; transform: translateX(-50%);
+}
+.hud-festival-tassel::after {
+  content: ''; position: absolute; left: 50%; top: 4px; width: 6px; height: 6px;
+  background: linear-gradient(#cf4b37, #7c1f1b);
+  clip-path: polygon(28% 0, 72% 0, 100% 100%, 50% 78%, 0 100%);
+  transform: translateX(-50%);
+}
 .hud-festival.notice::after {
-  content: ''; position: absolute; top: -1px; right: -1px; width: 10px; height: 10px;
+  content: ''; position: absolute; top: 0; right: 2px; width: 9px; height: 9px; z-index: 3;
   border: 1px solid #fff0b8; border-radius: 50%; background: #ffb545;
   box-shadow: 0 0 7px #ffc55a;
 }
 @media (max-width: 360px) {
-  #hud .hud-festival { width: 36px; height: 36px; top: calc(var(--hud-top) + (var(--map-size) * var(--hud-scale) - 36px) / 2); }
-  .hud-festival .hud-festival-icon { font-size: 16px; }
-  .hud-festival .hud-action-label { font-size: 9px; line-height: 9px; }
+  #hud .hud-festival { width: 38px; height: 72px; top: calc(var(--hud-top) + (var(--map-size) * var(--hud-scale) - 72px) / 2); }
+  .hud-festival-rod { width: 26px; }
+  .hud-festival-plaque { width: 30px; height: 58px; }
+  .hud-festival-label { font-size: 11px; letter-spacing: 1px; }
+  .hud-festival-tassel { height: 8px; }
 }
 @media (orientation: landscape) and (max-height: 520px) {
-  #hud .hud-festival { top: var(--hud-top); width: 38px; height: 38px; }
-  .hud-festival .hud-festival-icon { font-size: 16px; }
-  .hud-festival .hud-action-label { font-size: 9px; line-height: 9px; }
+  /* 矮横屏把入口收成 2×2 字的小挂牌，贴着地图顶对齐，不遮冒险日志。 */
+  #hud .hud-festival { top: var(--hud-top); width: 40px; height: 38px; }
+  .hud-festival-rod, .hud-festival-tassel { display: none; }
+  .hud-festival-plaque { width: 38px; height: 38px; margin-top: 0; padding: 3px 0; }
+  .hud-festival-label {
+    writing-mode: horizontal-tb; text-orientation: mixed; width: 25px;
+    font-size: 12px; line-height: 14px; letter-spacing: 0; white-space: normal; text-align: center;
+  }
 }
 
-/* 新岁盼头面板：深绿鎏金底，红色只留给元旦限定与可领取提醒。 */
+/* 岁启新元活动面板：深绿鎏金底，红色只留给元旦限定与可领取提醒。 */
 .game-panel.festival-panel {
   width: min(760px, calc(100vw - 20px)); max-height: calc(100dvh - 24px); padding: 15px;
   font: 13px/1.55 var(--font-ui); font-variant-numeric: tabular-nums;
@@ -5436,7 +5532,14 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
     var(--metal);
 }
 .festival-panel .panel-header { flex: none; margin: 0 0 8px; }
-.festival-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; flex: none; margin-bottom: 8px; }
+.festival-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; flex: none; margin-bottom: 8px; }
+/* 每日任务页嵌在游戏菜单里，由外层菜单统一滚动。 */
+#menu-daily .festival-content { flex: none; overflow: visible; padding: 0 1px 2px; }
+#menu-daily .festival-message { margin-top: 4px; }
+.hud-menu.notice::after {
+  content: ''; position: absolute; top: 4px; right: 4px; z-index: 3; width: 7px; height: 7px;
+  border-radius: 50%; background: #ffb545; box-shadow: 0 0 5px #ffc55a;
+}
 .festival-tab {
   min-height: 34px; padding: 4px 6px; border: 1px solid #7e6b48; border-radius: 3px;
   color: #cbbd9e; background: linear-gradient(#29342a, #18221b); font: 600 13px var(--font-ui); cursor: pointer;
@@ -5446,6 +5549,56 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .festival-message { flex: none; min-height: 18px; margin-top: 6px; color: #ffd58a; font-size: 12px; text-align: center; }
 .festival-message:empty { visibility: hidden; }
 .festival-page { display: grid; gap: 9px; }
+.festival-countdown-page { padding: 2px 0; }
+.festival-countdown {
+  position: relative; display: grid; justify-items: center; gap: 10px; width: 100%;
+  padding: 24px 18px 20px; border: 1px solid #c58a55; border-radius: 4px; overflow: hidden;
+  background:
+    radial-gradient(ellipse at 50% 0%, #b23d2d4a, transparent 58%),
+    repeating-linear-gradient(135deg, #ffffff05 0 1px, transparent 1px 5px),
+    linear-gradient(165deg, #30372a 0%, #1a251d 55%, #121b16 100%);
+  box-shadow: inset 0 0 0 1px #f0c4771a, inset 0 0 42px #00000052, 0 8px 22px #0007;
+  text-align: center;
+}
+.festival-countdown::before {
+  content: ''; position: absolute; inset: 6px; border: 1px solid #dab06b30; border-radius: 2px; pointer-events: none;
+}
+.festival-countdown-title {
+  width: min(230px, 58%); height: auto; margin-top: 2px;
+  filter: drop-shadow(0 4px 8px #000c); user-select: none;
+}
+.festival-countdown-kicker {
+  display: inline-flex; align-items: center; gap: 8px; color: #e9be76;
+  font: 600 11px/1 var(--font-ui); letter-spacing: .34em; text-indent: .34em;
+}
+.festival-countdown-kicker::before, .festival-countdown-kicker::after {
+  content: ''; width: 22px; height: 1px;
+  background: linear-gradient(90deg, transparent, #c69752);
+}
+.festival-countdown-kicker::after { transform: scaleX(-1); }
+.festival-countdown-sub { margin: 0; color: #d8c6a3; font: 600 13px/1.4 var(--font-display); letter-spacing: .12em; }
+.festival-countdown-clock {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px;
+  justify-content: center; width: 100%; max-width: 400px; margin-top: 2px;
+}
+.festival-countdown-unit {
+  display: grid; gap: 4px; justify-items: center; min-width: 0; padding: 12px 4px 8px;
+  border: 1px solid #a87a4f; border-radius: 3px;
+  background: linear-gradient(160deg, #5c251fd9, #1b211ae6 72%);
+  box-shadow: inset 0 0 0 1px #e0b46b1c, inset 0 0 16px #d7974a1f, 0 3px 8px #0007;
+}
+.festival-countdown-value {
+  color: #ffe2a1; font: 700 clamp(26px, 5vw, 38px)/1 var(--font-number); font-variant-numeric: tabular-nums;
+  letter-spacing: .02em; text-shadow: 0 2px 8px #b7482e88, 0 1px 2px #000c;
+}
+.festival-countdown-label { color: #cdb68d; font: 600 11px/1 var(--font-ui); letter-spacing: .18em; text-indent: .18em; }
+.festival-countdown-time { margin: 2px 0 0; color: #f0d6a0; font: 600 12px/1.5 var(--font-ui); }
+.festival-countdown-note { margin: 0; color: #a9ad99; font-size: 11px; line-height: 1.5; }
+.festival-countdown-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 2px; }
+.festival-countdown-chip {
+  padding: 3px 10px; border: 1px solid #857250; border-radius: 2px;
+  color: #d7c6a1; background: #121c16a6; font-size: 11px; line-height: 1.4;
+}
 .festival-head { display: grid; gap: 2px; }
 .festival-heading { margin: 0; color: #ffe1a4; font: 600 16px/1.35 var(--font-display); }
 .festival-note, .festival-empty { margin: 0; color: #b9b39d; font-size: 12px; line-height: 1.55; }
@@ -5567,6 +5720,10 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   .game-panel.festival-panel { width: calc(100vw - 12px); padding: 9px; font-size: 12px; }
   .festival-panel .panel-header { margin-bottom: 5px; }
   .festival-banner-title { font-size: 16px; }
+  .festival-countdown { gap: 8px; padding: 18px 12px 16px; }
+  .festival-countdown-title { width: min(190px, 62%); }
+  .festival-countdown-clock { gap: 6px; }
+  .festival-countdown-unit { padding: 10px 2px 7px; }
   .festival-daily { grid-template-columns: 1fr; }
   .festival-sign-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .festival-summary-head { grid-template-columns: 1fr; }
@@ -5588,6 +5745,17 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   .festival-tabs { margin-bottom: 4px; }
   .festival-tab { min-height: 32px; }
   .festival-content { padding-inline: 2px; }
+  .festival-countdown { gap: 3px; padding: 6px 14px; }
+  .festival-countdown-title { width: 92px; margin-top: 0; }
+  .festival-countdown-kicker { display: none; }
+  .festival-countdown-sub { font-size: 11px; }
+  .festival-countdown-clock { max-width: 310px; gap: 5px; margin-top: 0; }
+  .festival-countdown-unit { gap: 1px; padding: 4px 3px 3px; }
+  .festival-countdown-value { font-size: 22px; }
+  .festival-countdown-label { font-size: 10px; }
+  .festival-countdown-time { margin-top: 0; font-size: 11px; }
+  .festival-countdown-note { font-size: 10px; }
+  .festival-countdown-chips { display: none; }
 }
 
 /* 头像框与称号：59px 头像等比例叠加金环，名字上方的铭牌限制尺寸，避免原图铺满屏幕。 */
@@ -5619,7 +5787,7 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 }
 .action-utilities .hud-platform-icon { font: 700 16px/1 var(--font-display); color: #bfe4df; text-shadow: 0 1px 2px #000; }
 
-/* 冒险者平台：悬赏、玩家市场与联盟。深青底色区分市场功能，金色强调可操作项。 */
+/* 悬赏、玩家市场与联盟各自打开同一套深青面板，标题随入口切换。 */
 .game-panel.platform-panel {
   width: min(880px, calc(100vw - 20px)); max-height: calc(100dvh - 24px); padding: 15px;
   font: 13px/1.55 var(--font-ui); font-variant-numeric: tabular-nums;
@@ -5630,15 +5798,6 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 }
 .platform-panel .panel-header { flex: none; margin: 0 0 8px; }
 .platform-panel .panel-title { color: #f6e4ba; }
-.platform-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; flex: none; margin-bottom: 8px; }
-.platform-tab {
-  min-height: 38px; padding: 5px 8px; border: 1px solid #66796f; border-radius: 4px;
-  color: #c3d3c8; background: linear-gradient(#24312c, #151f1c); font: 600 14px var(--font-ui); cursor: pointer;
-}
-.platform-tab[aria-pressed='true'] {
-  color: #fff1c9; border-color: #dfba74; background: linear-gradient(#4f604a, #2a3529);
-  box-shadow: inset 0 -2px #dfba74, 0 0 12px #d9a94a24;
-}
 .platform-content {
   flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
   padding: 2px 4px 4px 2px; scrollbar-width: thin; scrollbar-color: #75968c #131c1a;
@@ -5647,28 +5806,6 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 .platform-message:empty { visibility: hidden; }
 .platform-message.error { color: #ffab9a; }
 .platform-page { display: grid; gap: 9px; }
-.platform-wallet {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
-  padding: 8px 10px; border: 1px solid #8b9a7a73; border-radius: 4px;
-  background: linear-gradient(95deg, #26362f, #17211d); box-shadow: inset 0 0 14px #0004;
-}
-.platform-wallet-main { display: flex; align-items: center; gap: 7px 10px; flex-wrap: wrap; min-width: 0; }
-.platform-wallet-title { color: #d9c79f; font: 600 12px var(--font-display); letter-spacing: .06em; }
-.platform-wallet-gold { display: inline-flex; align-items: center; gap: 3px; color: #ffdc8c; font: 700 14px var(--font-number); }
-.platform-wallet-gold .item-icon { width: 18px; height: 18px; }
-.platform-wallet-item {
-  display: inline-flex; align-items: center; gap: 3px; max-width: 190px; padding: 2px 6px;
-  border: 1px solid #8b7b56; border-radius: 10px; color: #f0e2c2; background: #1a251f;
-  font: 600 11px var(--font-ui); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.platform-wallet-item .item-icon { width: 15px; height: 15px; flex: none; }
-.platform-wallet-actions { display: flex; align-items: center; gap: 5px; }
-.platform-subtabs { display: flex; gap: 4px; flex-wrap: wrap; }
-.platform-subtab {
-  min-height: 30px; padding: 3px 12px; border: 1px solid #5e7268; border-radius: 15px;
-  color: #aebfaf; background: #16201d; font: 600 12px var(--font-ui); cursor: pointer; white-space: nowrap;
-}
-.platform-subtab[aria-pressed='true'] { color: #ffe8b2; border-color: #c9a35e; background: #3b3423; box-shadow: inset 0 0 8px #d6a94a25; }
 .platform-body { display: grid; gap: 8px; min-width: 0; }
 .platform-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .platform-head-text { display: grid; gap: 2px; min-width: 0; }
@@ -5799,7 +5936,6 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 @media (max-width: 620px) {
   .game-panel.platform-panel { width: calc(100vw - 12px); padding: 9px; font-size: 12px; max-height: calc(100dvh - 12px); }
   .platform-panel .panel-header { margin-bottom: 6px; }
-  .platform-tab { min-height: 40px; font-size: 13px; }
   .platform-subtab { min-height: 36px; padding-inline: 10px; }
   .platform-form-row { grid-template-columns: 1fr; }
   .platform-btn, .platform-seg { min-height: 38px; }
@@ -5809,19 +5945,122 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
   .platform-panel .panel-close { min-width: 44px; min-height: 44px; }
   .platform-bag-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: 170px; }
   .platform-inline .platform-input { width: 92px; }
-  .platform-wallet-item { max-width: 150px; }
   .platform-alliance-badge { width: 34px; height: 34px; }
 }
 @media (max-height: 520px) and (orientation: landscape) {
   .game-panel.platform-panel { width: min(880px, calc(100vw - 12px)); max-height: calc(100dvh - 8px); padding: 6px 10px; }
   .platform-panel .panel-header { margin-bottom: 3px; padding-bottom: 3px; }
-  .platform-tabs { margin-bottom: 4px; }
-  .platform-tab { min-height: 32px; font-size: 12px; }
-  .platform-subtab { min-height: 28px; }
   .platform-content { padding-top: 0; }
   .platform-card { padding: 6px 8px; gap: 5px; }
   .platform-btn { min-height: 28px; }
   .platform-input { min-height: 28px; }
   .platform-bag-grid { max-height: 105px; }
   .platform-chat-log { max-height: 120px; min-height: 60px; }
+}
+
+/* 双页签平台面板、右上角主操作、弹层表单、议价对话与邮箱。 */
+.platform-panel .platform-header { align-items: center; gap: 8px; }
+.platform-header-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; min-width: 0; }
+.platform-header-actions .platform-btn.small { min-height: 30px; padding: 3px 11px; font-size: 12px; }
+.platform-channel-btn { position: relative; display: inline-flex; align-items: center; gap: 5px; }
+.platform-tab-badge {
+  display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px;
+  border-radius: 999px; color: #fff; background: #cf4f3d; font: 700 10px/1 var(--font-number);
+  box-shadow: 0 0 0 1px #1a1a14;
+}
+.platform-tabs {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 3px;
+  border: 1px solid #4d6259; border-radius: 6px; background: #111a17cc;
+}
+.platform-tab {
+  min-height: 34px; padding: 5px 10px; border: 1px solid transparent; border-radius: 4px;
+  color: #a8b9ad; background: transparent; font: 600 13px var(--font-ui); cursor: pointer; white-space: nowrap;
+}
+.platform-tab[aria-pressed='true'] {
+  color: #fff0c8; border-color: #c9a35e; background: linear-gradient(#463c27, #2a261b);
+  box-shadow: inset 0 0 8px #d6a94a22;
+}
+.platform-chip-row { display: flex; flex-wrap: wrap; gap: 5px; }
+.platform-chip {
+  min-height: 28px; padding: 3px 10px; border: 1px solid #55685e; border-radius: 14px;
+  color: #aebfaf; background: #16201d; font: 600 12px var(--font-ui); cursor: pointer; white-space: nowrap;
+}
+.platform-chip[aria-pressed='true'] { color: #ffe8b2; border-color: #c9a35e; background: #3b3423; }
+.platform-toolbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 8px 10px; border: 1px solid #4f665c; border-radius: 5px; background: #131d1ab8;
+}
+.platform-select { width: 100%; min-height: 30px; padding: 3px 7px; }
+.platform-form .platform-segmented { display: flex; gap: 5px; flex-wrap: wrap; }
+.platform-form .platform-segmented .platform-seg { flex: 1 1 0; }
+.platform-sheet-layer { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 12px; }
+.platform-sheet-layer[hidden] { display: none; }
+.platform-sheet-backdrop { position: absolute; inset: 0; background: #050a08c9; backdrop-filter: blur(2px); }
+.platform-sheet {
+  position: relative; display: flex; flex-direction: column; width: min(540px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px); min-height: 0; padding: 14px; border: 2px solid #a58a52; border-radius: 6px;
+  color: #e8dfc8; background:
+    radial-gradient(ellipse at 92% 0%, #2d6f6b38, transparent 52%),
+    linear-gradient(155deg, #202a28, #131b1a 58%, #1c211d);
+  box-shadow: 0 18px 50px #000b;
+}
+.platform-sheet-head {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin: -14px -14px 8px; padding: 10px 14px; border-bottom: 1px solid #5d6f62; background: #1a2421f2;
+}
+.platform-sheet-title { margin: 0; color: #f6e4ba; font: 600 16px/1.35 var(--font-display); }
+.platform-sheet-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 2px; }
+.platform-sheet-body .platform-form { border: 0; padding: 0; background: transparent; }
+.platform-sheet-actions { display: flex; justify-content: flex-end; gap: 6px; flex-wrap: wrap; padding-top: 2px; }
+.platform-sheet .platform-message { flex: none; margin-top: 6px; }
+.platform-thread .platform-chat-thread { display: grid; gap: 5px; padding-top: 6px; border-top: 1px solid #4f6258; }
+.platform-bubble { max-width: 88%; padding: 5px 8px; border: 1px solid #566b60; border-radius: 6px; background: #121b18; }
+.platform-bubble.buyer { justify-self: start; border-color: #4e7480; background: #142128; }
+.platform-bubble.seller { justify-self: end; border-color: #806d42; background: #2a2418; }
+.platform-bubble.current { box-shadow: inset 0 0 0 1px #d7ae62aa; }
+.platform-bubble-text { color: #f0e5cb; font: 600 12px/1.45 var(--font-ui); overflow-wrap: anywhere; }
+.platform-bubble-meta { margin-top: 2px; color: #9aa89c; font-size: 11px; }
+.platform-mail.unread { border-color: #c9a35e; box-shadow: inset 3px 0 0 #d7ae62; }
+.platform-mail-text { margin: 0; color: #e6dfcb; font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.platform-mail-attachments {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; padding: 6px 8px;
+  border: 1px solid #4f6359; border-radius: 4px; background: #101816b8;
+}
+.platform-member-row .platform-inline { flex: none; }
+
+/* 底栏邮箱红点。 */
+.hud-mail { position: relative; }
+.hud-badge {
+  position: absolute; top: -4px; right: -3px; z-index: 3; display: inline-grid; place-items: center;
+  min-width: 14px; height: 14px; padding: 0 3px; border-radius: 999px; pointer-events: none;
+  color: #fff; background: #cf4f3d; font: 700 9px/1 var(--font-number);
+  box-shadow: 0 0 0 1px #1a1a14, 0 0 6px #d64a3880;
+}
+.hud-badge[hidden] { display: none; }
+.hud-mail.notice .hud-platform-icon { color: #ffd27a; text-shadow: 0 0 6px #ffc35b99; }
+.menu-wide-action { width: 100%; }
+
+@media (max-width: 620px) {
+  .platform-tab { min-height: 38px; }
+  .platform-chip { min-height: 34px; }
+  .platform-header-actions .platform-btn.small { min-height: 38px; padding-inline: 9px; }
+  .platform-toolbar { padding: 7px 8px; }
+  .platform-sheet-layer { padding: 6px; }
+  .platform-sheet { width: calc(100vw - 12px); max-height: calc(100dvh - 12px); padding: 10px; }
+  .platform-sheet-head { margin: -10px -10px 8px; padding: 8px 10px; }
+  .platform-sheet-actions .platform-btn { flex: 1 1 0; }
+  .platform-bubble { max-width: 94%; }
+  .platform-member-row { align-items: flex-start; flex-wrap: wrap; }
+  .platform-member-row .platform-inline { width: 100%; justify-content: flex-end; }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .platform-tab { min-height: 30px; }
+  .platform-chip { min-height: 28px; }
+  .platform-header-actions .platform-btn.small { min-height: 28px; }
+  .platform-sheet-layer { padding: 4px; }
+  .platform-sheet { width: min(620px, calc(100vw - 10px)); max-height: calc(100dvh - 8px); padding: 8px 10px; }
+  .platform-sheet-head { margin: -8px -10px 5px; padding: 6px 10px; }
+  .platform-sheet-body .platform-form { gap: 6px; }
+  .platform-sheet .platform-close { min-width: 36px; min-height: 36px; }
+  .platform-toolbar { padding: 5px 8px; }
 }

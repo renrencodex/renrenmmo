@@ -62,10 +62,11 @@ function reachableLand(map: GameMap, village: Village): Uint8Array {
 // 林场允许追击和阵营冲突。初始驻点与重生候选要给正在劳动的玩家留出巡逻和索敌距离。
 const workMargin = MONSTER_AGGRO_RADIUS + Math.max(...Object.values(MONSTER_AMBIENT).map(a => a.radius)) + 1;
 function validSpawn(map: GameMap, villages: readonly Village[], point: Point): boolean {
+  const capital = villages[0]?.name === '归桥城';
   const terrain = map.terrain[Math.floor(point.z) * map.size + Math.floor(point.x)];
   return isWalkable(map, point.x, point.z)
     && riverBank(map, point.x, point.z) !== 'island'
-    && (!map.expansion || Math.abs(point.x - map.size / 2) > 96 ||
+    && (!map.expansion || capital || Math.abs(point.x - map.size / 2) > 96 ||
       map.bridges.every(b => Math.hypot(point.x - b.x - b.w / 2, point.z - b.z - b.d / 2) >= (b.id === 'middle' ? 46 : 28)))
     && !houseFootprints(map).some(house => point.x >= house.x && point.x < house.x + house.w
       && point.z >= house.z && point.z < house.z + house.d)
@@ -80,24 +81,30 @@ function validSpawn(map: GameMap, villages: readonly Village[], point: Point): b
 function starterSpawns(map: GameMap, villages: readonly Village[], limit: number, seed: number): MonsterSpawn[] {
   const placed: MonsterSpawn[] = [];
   if (limit <= 0) return placed;
+  const city = villages.length > 1 && villages[0].name === '归桥城';
   for (const village of villages) {
     const reachable = reachableLand(map, village);
     const random = mulberry32(seed ^ (village.faction === 'stonewatch' ? 17 : 31));
     for (const config of STARTER_MONSTERS) for (const side of [-1, 1]) {
       const quota = Math.min(config.perVillage / 2, limit - placed.length);
       if (quota <= 0) return placed;
+      // 并城后两脉共用一个城心，把外圈半径放宽到约百米，避免 60 只城郊怪挤在同一条环带里没有替换驻点。
+      const minRadius = city ? 54 : config.minRadius;
+      const preferredRadius = city ? 66 : config.preferredRadius;
+      const maxRadius = city ? (config.kind === 'wolf' ? 96 : 104) : config.maxRadius;
       const candidates: (Point & { distance: number; priority: number; random: number })[] = [];
-      for (let z = Math.max(0, Math.floor(village.z - config.maxRadius)); z < Math.min(map.size, village.z + config.maxRadius); z++) {
-        for (let x = Math.max(0, Math.floor(village.x - config.maxRadius)); x < Math.min(map.size, village.x + config.maxRadius); x++) {
+      for (let z = Math.max(0, Math.floor(village.z - maxRadius)); z < Math.min(map.size, village.z + maxRadius); z++) {
+        for (let x = Math.max(0, Math.floor(village.x - maxRadius)); x < Math.min(map.size, village.x + maxRadius); x++) {
           const point = { x: x + .5, z: z + .5 };
           const distance = Math.hypot(point.x - village.x, point.z - village.z);
           const northSouth = (point.z - village.z) * side;
           const terrain = map.terrain[z * map.size + x];
-          if (!reachable[z * map.size + x] || distance < config.minRadius || distance > config.maxRadius
+          if (!reachable[z * map.size + x] || distance < minRadius || distance > maxRadius
             || northSouth < STARTER_SECTOR_OFFSET || terrain === Terrain.Road || terrain === Terrain.Village
+            || (city && (village.faction === 'stonewatch' ? point.x > village.x : point.x < village.x))
             || !validSpawn(map, villages, point)) continue;
           candidates.push({ ...point, distance,
-            priority: distance <= config.preferredRadius && northSouth >= distance * .5 ? 0 : 1,
+            priority: distance <= preferredRadius && northSouth >= distance * .5 ? 0 : 1,
             random: random(),
           });
         }
@@ -112,8 +119,8 @@ function starterSpawns(map: GameMap, villages: readonly Village[], limit: number
       let selected = 0;
       // 先给各等级留出完整距离带，避免三档都挤在最内圈，重生时只剩一格可选。
       for (let offset = 0; offset < levels && selected < quota; offset++) {
-        const min = config.minRadius + (config.maxRadius - config.minRadius) * offset / levels;
-        const max = config.minRadius + (config.maxRadius - config.minRadius) * (offset + 1) / levels;
+        const min = minRadius + (maxRadius - minRadius) * offset / levels;
+        const max = minRadius + (maxRadius - minRadius) * (offset + 1) / levels;
         let inLevel = 0;
         for (const point of candidates) {
           if (point.distance < min || point.distance > max
@@ -124,7 +131,7 @@ function starterSpawns(map: GameMap, villages: readonly Village[], limit: number
           if (++inLevel === perLevel || selected === quota) break;
         }
       }
-    }
+      }
   }
   return placed;
 }
@@ -308,21 +315,32 @@ export class MonsterHabitatPlanner {
   private planExpanded(count: number, seed: number): MonsterSpawnPlan {
     const habitats = new Map<string, MonsterHabitat>();
     const starters = starterSpawns(this.map, this.villages, Math.max(0, count - WILD_MONSTER_COUNT), seed);
-    for (const s of starters) {
-      const v = this.villages.find(v => v.faction === s.starterVillage)!;
-      const config = STARTER_MONSTERS.find(c => c.kind === s.kind)!;
-      const side = Math.sign(s.z - v.z);
-      const id = s.habitatId = ['starter', v.faction, s.kind, side, s.level].join(':');
-      if (habitats.has(id)) continue;
-      const def = MONSTERS[s.kind];
-      const step = (config.maxRadius - config.minRadius) / (def.maxLevel - def.minLevel + 1);
-      const min = config.minRadius + (s.level - def.minLevel) * step;
-      const points = this.candidates(v, config.maxRadius, p => (p.z - v.z) * side >= STARTER_SECTOR_OFFSET &&
-        distance(p, v) >= min && distance(p, v) <= min + step && this.component(p) === this.component(s));
-      const members = starters.filter(t => t.starterVillage === v.faction && t.level === s.level && (t.z - v.z) * side > 0);
-      habitats.set(id, { id, starterVillage: v.faction,
-        points: [...members.map(({ x, z }) => ({ x, z })), ...shuffled(points, mulberry32(seed ^ hashId(id))).slice(0, 160)]
-          .filter((p, i, list) => list.findIndex(q => q.x === p.x && q.z === p.z) === i) });
+    const capital = this.villages[0]?.name === '归桥城';
+    for (const v of this.villages) for (const config of STARTER_MONSTERS) for (const side of [-1, 1]) {
+      const own = starters.filter(s => s.starterVillage === v.faction && s.kind === config.kind
+        && Math.sign(s.z - v.z) === side);
+      const levels = [...new Set(own.map(s => s.level))].sort((a, b) => a - b);
+      const ranges = levels.map(level => {
+        const distances = own.filter(s => s.level === level).map(s => distance(s, v));
+        return { min: Math.min(...distances), max: Math.max(...distances) };
+      });
+      const outerRadius = capital ? (config.kind === 'wolf' ? 96 : 104) : config.maxRadius;
+      for (const [i, level] of levels.entries()) {
+        const min = i === 0 ? 0 : (ranges[i - 1].max + ranges[i].min) / 2;
+        const max = i === levels.length - 1 ? outerRadius : (ranges[i].max + ranges[i + 1].min) / 2;
+        const members = own.filter(s => s.level === level);
+        const representative = members[0];
+        const id = ['starter', v.faction, config.kind, side, level].join(':');
+        const points = this.candidates(v, outerRadius, p =>
+          (p.z - v.z) * side >= STARTER_SECTOR_OFFSET
+          && distance(p, v) >= min && distance(p, v) <= max
+          && (!capital || (v.faction === 'stonewatch' ? p.x <= v.x : p.x >= v.x))
+          && this.component(p) === this.component(representative));
+        habitats.set(id, { id, starterVillage: v.faction,
+          points: [...members.map(({ x, z }) => ({ x, z })), ...shuffled(points, mulberry32(seed ^ hashId(id))).slice(0, 1200)]
+            .filter((p, index, list) => list.findIndex(q => q.x === p.x && q.z === p.z) === index) });
+        for (const member of members) member.habitatId = id;
+      }
     }
 
     const spawns: MonsterSpawn[] = [];
@@ -336,15 +354,17 @@ export class MonsterHabitatPlanner {
       const side = bank ? 'east' : 'west';
       const anchor = habitatCenter(v, kind, level);
       const band = elite ? 'elite:' + (level <= 25 ? 25 : 30) : kind;
-      const id = [level <= 10 ? 'valley' : 'frontier', band, side].join(':');
+      const tier = level <= 10 ? 'valley' : level <= 20 ? 'frontier' : 'outer';
+      const id = [tier, band, side].join(':');
       let habitat = habitats.get(id);
       if (!habitat) {
-        const points = this.candidates(anchor, level <= 10 ? 32 : MONSTER_HABITAT_RADIUS, p =>
+        const radius = capital ? 84 : (level <= 10 ? 32 : MONSTER_HABITAT_RADIUS);
+        const points = this.candidates(anchor, radius, p =>
           riverBank(this.map, p.x, p.z) === side && this.component(p) > 0 &&
-          (level <= 10 ? inStarterRegion(this.map, p.x, p.z) : distanceFromStarter(this.map, p) >= 60));
+          (level <= 10 ? inStarterRegion(this.map, p.x, p.z) : (level >= 21 ? distance(p, v) >= 130 : distanceFromStarter(this.map, p) >= 60)));
         const candidates = shuffled(points, mulberry32(seed ^ hashId(id)));
         const component = candidates.length ? this.component(candidates[0]) : -1;
-        habitat = { id, points: candidates.filter(p => this.component(p) === component).slice(0, 640) };
+        habitat = { id, points: candidates.filter(p => this.component(p) === component).slice(0, capital ? 6400 : 640) };
         habitats.set(id, habitat);
       }
       for (let i = cursors.get(id) ?? 0; i < habitat.points.length; i++) {
@@ -365,9 +385,42 @@ export class MonsterHabitatPlanner {
       for (let copy = 0; copy < def.count / def.baseCount && spawns.length < count; copy++) place(kind, level);
     }
     spawns.push(...starters);
+    // 21–30 级仍维持原来的总配额，但真正带「精锐」标记的只有其中约一成；普通高阶怪混在边地。
+    const eliteRandom = mulberry32(seed ^ 0x21e1a7e5);
     for (let level = 21; level <= 30; level++) {
       const kind = level <= 25 ? (level % 2 ? 'ghost' : 'skullGhost') : (level % 2 ? 'skullGhost' : 'demon');
-      for (let copy = 0; copy < ELITE_MONSTER_COUNT / 10 && spawns.length < count; copy++) place(kind, level, true);
+      for (let copy = 0; copy < ELITE_MONSTER_COUNT / 10; copy++) {
+        if (spawns.length >= count) break;
+        const elite = eliteRandom() < 0.1;
+        place(kind, level, elite);
+      }
+    }
+    // 同一片栖息地里偶尔混进一两只明显高几级的怪，让低阶区也有压迫感和偶然性。
+    const mixRandom = mulberry32(seed ^ 0x5eed1e);
+    const groups = new Map<string, MonsterSpawn[]>();
+    for (const spawn of spawns) {
+      if (spawn.elite) continue;
+      const group = groups.get(spawn.habitatId!);
+      if (group) group.push(spawn); else groups.set(spawn.habitatId!, [spawn]);
+    }
+    for (const [id, group] of groups) {
+      if (group.length < 3) continue;
+      const roll = mixRandom();
+      if (roll > 0.42) continue;
+      const picks = group.slice().sort((a, b) => hashId(id + a.x + ':' + a.z) - hashId(id + b.x + ':' + b.z));
+      const countToPromote = group.length >= 12 && roll < 0.16 ? 2 : 1;
+      let promoted = 0;
+      for (const spawn of picks) {
+        if (promoted >= countToPromote) break;
+        if (spawn.starterVillage && spawn.level >= 9) continue;
+        const jump = 3 + Math.floor(mixRandom() * 6);
+        const nextLevel = Math.min(spawn.starterVillage ? 15 : 30, spawn.level + jump);
+        // 非城郊怪被拉高到 7 级以上时，仍要给新手区留出安全间距。
+        if (!spawn.starterVillage && nextLevel >= 7
+          && starters.some(s => distance(s, spawn) < STARTER_HIGH_LEVEL_MARGIN)) continue;
+        spawn.level = nextLevel;
+        promoted++;
+      }
     }
     return { spawns, habitats };
   }

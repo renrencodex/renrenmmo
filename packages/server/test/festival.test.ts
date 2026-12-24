@@ -354,6 +354,20 @@ describe('长期盼头服务端', () => {
     expect(conn.take().some((m) => m.t === 'festivalError' && m.reason === 'inCombat')).toBe(true);
   });
 
+  it('活动开始前拒绝元旦签到、任务与兑换，并明确提示尚未开启', () => {
+    const { world, conn, id } = setup(NEWYEAR_START - HOUR);
+    expect(world.festivalAction(id, 'newyearSign')).toBe(false);
+    expect(conn.take().some((m) => m.t === 'festivalError' && m.reason === 'notStarted')).toBe(true);
+    expect(world.festivalAction(id, 'newyearTask', 0)).toBe(false);
+    expect(conn.take().some((m) => m.t === 'festivalError' && m.reason === 'notStarted')).toBe(true);
+    expect(world.festivalAction(id, 'newyearClaimAll')).toBe(false);
+    expect(conn.take().some((m) => m.t === 'festivalError' && m.reason === 'notStarted')).toBe(true);
+    expect(world.festivalAction(id, 'newyearShop', 0)).toBe(false);
+    expect(conn.take().some((m) => m.t === 'festivalError' && m.reason === 'notStarted')).toBe(true);
+    expect(world.festivalAction(id, 'newyearWorld', 0)).toBe(false);
+    expect(conn.take().some((m) => m.t === 'festivalError' && m.reason === 'notStarted')).toBe(true);
+  });
+
   it('活动结束后已拥有的头像框、称号与坐骑仍可佩戴、卸下与骑乘', () => {
     const after = NEWYEAR_END + DAY;
     const { world, conn, id, p } = setup(after);

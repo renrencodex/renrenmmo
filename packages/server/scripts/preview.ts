@@ -148,7 +148,7 @@ const server = createServer(async (req, res) => {
     const body = JSON.parse((await readBody(req)) || '{}') as { x: number; z: number };
     p.x = body.x; p.z = body.z; p.path = null; p.moving = false;
     // 传送后要更新视野格子，否则附近的进出视野消息和战斗广播都收不到。
-    (world as unknown as { afterMove(e: unknown): void }).afterMove(p);
+    (world as unknown as { view: { afterMove(e: unknown): void } }).view.afterMove(p);
     world.requestKeyframe(p.id);
     json(res, 200, { id: p.id, x: p.x, z: p.z });
     return;
@@ -316,7 +316,7 @@ wss.on('connection', (ws) => {
       case 'mount':
         if (id !== null) world.mountAction(id, msg.on, now);
         break;
-      case 'platform': case 'market': case 'bounty': case 'alliance':
+      case 'platform': case 'market': case 'bounty': case 'alliance': case 'mail':
         if (id !== null) world.platformAction(id, msg);
         break;
       default: break;

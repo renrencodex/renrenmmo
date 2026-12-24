@@ -4,7 +4,8 @@ import type { RegularMonsterKind } from './monsters';
 import type { Point } from './pathfinding';
 import { MAX_LEVEL, xpForNextLevel } from './progression';
 import type { Faction } from './villages';
-import { villagePosition } from './villages';
+import { capitalServicePoint, villagePosition } from './villages';
+import { CAPITAL_CITY } from './capital';
 
 /**
  * 每周悬赏：每周一 0 点（UTC+8）生成 6 条固定任务，全部可接、一趟打完、一趟交完。
@@ -507,6 +508,7 @@ export function weeklySnapshot(state: WeeklyState, characterId: number, level = 
 
 export function bountyOfficerPosition(size: number, faction: Faction): Point {
   const home = villagePosition(size, faction);
-  return { x: home.x + (faction === 'stonewatch' ? -6.5 : 6.5), z: home.z + 5.5 };
+  if (capitalServicePoint(size)) return { ...CAPITAL_CITY.servicePoints.bountyOfficer };
+  return { x: home.x + (faction === 'stonewatch' ? -6.5 : 6.5), z: home.z + 8.8 };
 }
 

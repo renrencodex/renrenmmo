@@ -1,27 +1,34 @@
 import {
-  ALLIANCE_CAP_LEVEL1, ALLIANCE_CREATE_COST, ALLIANCE_CREATE_LEVEL, ALLIANCE_WAR_COST, ALLIANCE_WAR_MS,
-  BOUNTY_DURATION_MS, BOUNTY_KILL_COOLDOWN_MS, ITEMS, MARKET_DURATION_MS, MARKET_FEE_PERCENT, MARKET_TAX_PERCENT,
-  bagTotals, buyProblem, clonePlatformStack, cloneSlots, marketSellerIncome, marketTotalCost, platformSystemGoods,
-  putInBag, readPlatformStack, validAllianceName, validAllianceTag, validPlatformPrice,
+  ALLIANCE_CAP_LEVEL1, ALLIANCE_CREATE_COST, ALLIANCE_CREATE_LEVEL, ALLIANCE_PENDING_LIMIT,
+  ALLIANCE_WAR_COST, ALLIANCE_WAR_MS,
+  BOUNTY_DURATION_MS, BOUNTY_KILL_COOLDOWN_MS, ITEMS, MAIL_DAILY_LIMIT, MAIL_DURATION_MS,
+  MAIL_GOLD_FEE_PERCENT, MAIL_ITEM_FEE,
+  MARKET_DURATION_MS, MARKET_FEE_PERCENT, MARKET_TAX_PERCENT,
+  bagTotals, buyProblem, clonePlatformStack, cloneSlots, mailGoldFee, mailGoldNet,
+  marketSellerIncome, marketTotalCost, platformSystemGoods, putInBag, readPlatformStack,
+  validAllianceName, validAllianceTag, validPlatformPrice,
 } from '@mmo/shared';
 import type {
-  AllianceChatView, AllianceMemberView, AllianceRole, AllianceState, AllianceSummary, AllianceWarView,
-  BagSlots, BagStack, BountyState, BountyView, MarketListingView, MarketOfferView, MarketState,
-  MyMarketListingView, PlatformClientMsg, PlatformErrorReason, PlatformWalletView,
+  AllianceChatView, AllianceJoinMode, AllianceMemberView, AlliancePendingView, AllianceRole, AllianceState,
+  AllianceSummary, AllianceWarView, BagSlots, BagStack, BountyState, BountyView, MailState, MailView,
+  MarketListingView, MarketOfferView, MarketState, MarketThreadView, MyMarketListingView, PlatformClientMsg,
+  PlatformErrorReason, PlatformFeature,
 } from '@mmo/shared';
 import type { ItemId } from '@mmo/shared';
 import type { Player } from './entity';
 
 /** 平台变化后持久化用的可序列化快照。数据库只保存这一份 JSON。 */
 export interface PlatformSnapshot {
-  version: 1;
+  version: 1 | 2;
   nextIds: PlatformIds;
   alliances: StoredAlliance[];
   listings: StoredListing[];
   offers: StoredOffer[];
   bounties: StoredBounty[];
   wars: StoredWar[];
-  wallets: [number, StoredWallet][];
+  mail?: StoredMail[];
+  /** 旧版 v1 快照里的平台钱包，只在恢复时迁移为系统邮件。 */
+  wallets?: [number, StoredWallet][];
   killCooldowns: [string, number][];
 }
 
@@ -32,6 +39,7 @@ interface PlatformIds {
   alliance: number;
   war: number;
   chat: number;
+  mail: number;
 }
 
 interface StoredMember {
@@ -43,6 +51,13 @@ interface StoredMember {
   contributed: number;
 }
 
+interface StoredApplication {
+  characterId: number;
+  name: string;
+  level: number;
+  createdAt: number;
+}
+
 interface StoredAlliance {
   id: number;
   name: string;
@@ -52,7 +67,9 @@ interface StoredAlliance {
   level: number;
   funds: number;
   createdAt: number;
+  joinMode: AllianceJoinMode;
   members: StoredMember[];
+  applications: StoredApplication[];
   chat: AllianceChatView[];
 }
 
@@ -106,6 +123,25 @@ interface StoredBounty {
   paidOut?: boolean;
 }
 
+interface StoredMail {
+  id: number;
+  fromCharId: number;
+  fromName: string;
+  toCharId?: number;
+  toName: string;
+  toNameKey: string;
+  text: string;
+  gold: number;
+  netGold: number;
+  fee: number;
+  items: BagStack[];
+  createdAt: number;
+  expiresAt?: number;
+  claimed?: boolean;
+  expired?: boolean;
+  read?: boolean;
+}
+
 interface StoredWallet {
   gold: number;
   items: BagStack[];
@@ -136,14 +172,14 @@ export interface PlatformHost {
 
 class PlatformsImpl {
   private readonly subscribers = new Set<number>();
-  private nextIds: PlatformIds = { listing: 1, offer: 1, bounty: 1, alliance: 1, war: 1, chat: 1 };
+  private nextIds: PlatformIds = { listing: 1, offer: 1, bounty: 1, alliance: 1, war: 1, chat: 1, mail: 1 };
   private readonly alliances = new Map<number, StoredAlliance>();
   private readonly wars = new Map<number, StoredWar>();
   private readonly memberships = new Map<number, number>();
   private readonly listings = new Map<number, StoredListing>();
   private readonly offers = new Map<number, StoredOffer>();
   private readonly bounties = new Map<number, StoredBounty>();
-  private readonly wallets = new Map<number, StoredWallet>();
+  private readonly mails = new Map<number, StoredMail>();
   private readonly killCooldowns = new Map<string, number>();
 
   constructor(private readonly host: PlatformHost) {}
@@ -152,10 +188,15 @@ class PlatformsImpl {
     this.subscribers.clear();
     this.alliances.clear(); this.wars.clear(); this.memberships.clear();
     this.listings.clear(); this.offers.clear(); this.bounties.clear();
-    this.wallets.clear(); this.killCooldowns.clear();
-    this.nextIds = { listing: 1, offer: 1, bounty: 1, alliance: 1, war: 1, chat: 1 };
-    if (!snapshot || snapshot.version !== 1) return;
-    this.nextIds = { ...this.nextIds, ...snapshot.nextIds };
+    this.mails.clear(); this.killCooldowns.clear();
+    this.nextIds = { listing: 1, offer: 1, bounty: 1, alliance: 1, war: 1, chat: 1, mail: 1 };
+    if (!snapshot || (snapshot.version !== 1 && snapshot.version !== 2)) return;
+    this.nextIds = {
+      listing: snapshot.nextIds?.listing ?? 1, offer: snapshot.nextIds?.offer ?? 1,
+      bounty: snapshot.nextIds?.bounty ?? 1, alliance: snapshot.nextIds?.alliance ?? 1,
+      war: snapshot.nextIds?.war ?? 1, chat: snapshot.nextIds?.chat ?? 1,
+      mail: snapshot.nextIds?.mail ?? 1,
+    };
     for (const raw of snapshot.alliances ?? []) {
       if (!raw || typeof raw.id !== 'number' || !validAllianceName(raw.name) || !validAllianceTag(raw.tag)) continue;
       const members: StoredMember[] = [];
@@ -165,10 +206,17 @@ class PlatformsImpl {
         }
       }
       if (!members.some(m => m.role === 'leader' && m.characterId === raw.leaderCharId)) continue;
+      const applications: StoredApplication[] = [];
+      for (const app of raw.applications ?? []) {
+        if (app && Number.isSafeInteger(app.characterId) && typeof app.name === 'string')
+          applications.push({ characterId: app.characterId, name: app.name, level: app.level ?? 1, createdAt: app.createdAt ?? 0 });
+      }
       const alliance: StoredAlliance = {
         id: raw.id, name: raw.name, tag: raw.tag, motto: typeof raw.motto === 'string' ? raw.motto : '',
         leaderCharId: raw.leaderCharId, level: 1, funds: Math.max(0, Math.floor(raw.funds ?? 0)),
-        createdAt: raw.createdAt ?? 0, members,
+        createdAt: raw.createdAt ?? 0,
+        joinMode: raw.joinMode === 'approval' ? 'approval' : 'open',
+        members, applications,
         chat: Array.isArray(raw.chat) ? raw.chat.slice(-80).filter(c => c && typeof c.text === 'string') : [],
       };
       this.alliances.set(alliance.id, alliance);
@@ -212,25 +260,63 @@ class PlatformsImpl {
       });
       this.nextIds.bounty = Math.max(this.nextIds.bounty, raw.id + 1);
     }
+    for (const raw of snapshot.mail ?? []) {
+      if (!raw || !Number.isSafeInteger(raw.id) || raw.id <= 0 || typeof raw.toName !== 'string' ||
+          typeof raw.fromName !== 'string' || typeof raw.text !== 'string') continue;
+      const items = Array.isArray(raw.items)
+        ? raw.items.map(readPlatformStack).filter((s): s is BagStack => s !== null)
+        : [];
+      const toName = raw.toName || '冒险者';
+      const toNameKey = typeof raw.toNameKey === 'string' && raw.toNameKey ? raw.toNameKey : toName.toLowerCase();
+      const gold = Math.max(0, Math.floor(raw.gold ?? 0));
+      const netGold = Math.max(0, Math.floor(raw.netGold ?? gold));
+      const mail: StoredMail = {
+        id: raw.id, fromCharId: Number.isSafeInteger(raw.fromCharId) ? raw.fromCharId as number : 0,
+        fromName: raw.fromName || '系统',
+        ...(Number.isSafeInteger(raw.toCharId) ? { toCharId: raw.toCharId as number } : {}),
+        toName, toNameKey, text: raw.text,
+        gold, netGold, fee: Math.max(0, Math.floor(raw.fee ?? 0)), items,
+        createdAt: raw.createdAt ?? 0,
+        ...(raw.expiresAt !== undefined ? { expiresAt: raw.expiresAt } : {}),
+        claimed: raw.claimed === true, expired: raw.expired === true, read: raw.read === true,
+      };
+      this.mails.set(mail.id, mail);
+      this.nextIds.mail = Math.max(this.nextIds.mail, mail.id + 1);
+    }
+    // 旧版平台钱包余额一次性转入系统邮件，避免升级后丢失。
+    let migrated = false;
     for (const [charId, raw] of snapshot.wallets ?? []) {
-      const items = Array.isArray(raw?.items) ? raw.items.map(readPlatformStack).filter((s): s is BagStack => s !== null) : [];
-      this.wallets.set(charId, { gold: Math.max(0, Math.floor(raw?.gold ?? 0)), items });
+      if (!Number.isSafeInteger(charId) || !raw) continue;
+      const items = Array.isArray(raw.items) ? raw.items.map(readPlatformStack).filter((s): s is BagStack => s !== null) : [];
+      const gold = Math.max(0, Math.floor(raw.gold ?? 0));
+      if (gold > 0 || items.length) {
+        this.createSystemMail(charId, '冒险者', '旧平台钱包余额已转入邮箱，请领取。', gold, items);
+        migrated = true;
+      }
     }
     for (const [key, until] of snapshot.killCooldowns ?? []) if (typeof until === 'number') this.killCooldowns.set(key, until);
+    if (migrated) this.host.persist(this.toSnapshot());
   }
 
   toSnapshot(): PlatformSnapshot {
     return {
-      version: 1,
+      version: 2,
       nextIds: { ...this.nextIds },
       alliances: [...this.alliances.values()].map(a => ({
-        ...a, members: [...a.members.values()].map(m => ({ ...m })), chat: a.chat.map(c => ({ ...c })),
+        ...a,
+        members: a.members.map(m => ({ ...m })),
+        applications: a.applications.map(app => ({ ...app })),
+        chat: a.chat.map(c => ({ ...c })),
       })),
       wars: [...this.wars.values()].map(w => ({ ...w })),
       listings: [...this.listings.values()].map(l => ({ ...l, stack: clonePlatformStack(l.stack) })),
       offers: [...this.offers.values()].map(o => ({ ...o })),
       bounties: [...this.bounties.values()].map(b => ({ ...b, ...(b.rewardItem ? { rewardItem: clonePlatformStack(b.rewardItem) } : {}) })),
-      wallets: [...this.wallets.entries()].map(([id, w]): [number, StoredWallet] => [id, { gold: w.gold, items: w.items.map(clonePlatformStack) }]),
+      mail: [...this.mails.values()].map(m => ({
+        ...m,
+        ...(m.toCharId !== undefined ? { toCharId: m.toCharId } : {}),
+        items: m.items.map(clonePlatformStack),
+      })),
       killCooldowns: [...this.killCooldowns.entries()],
     };
   }
@@ -241,7 +327,7 @@ class PlatformsImpl {
 
   private get now(): number { return this.host.now(); }
 
-  private sendError(p: Player, feature: 'market' | 'bounty' | 'alliance', reason: PlatformErrorReason): false {
+  private sendError(p: Player, feature: PlatformFeature, reason: PlatformErrorReason): false {
     p.conn.send({ t: 'platformError', feature, reason });
     return false;
   }
@@ -250,33 +336,32 @@ class PlatformsImpl {
     p.conn.send({ t: 'platformNotice', text });
   }
 
-  private refuse(p: Player, feature: 'market' | 'bounty' | 'alliance', reason: PlatformErrorReason): false {
+  private refuse(p: Player, feature: PlatformFeature, reason: PlatformErrorReason): false {
     return this.sendError(p, feature, reason);
   }
 
-  // ---- 钱包与物品 ----
-
-  private wallet(charId: number): StoredWallet {
-    let wallet = this.wallets.get(charId);
-    if (!wallet) { wallet = { gold: 0, items: [] }; this.wallets.set(charId, wallet); }
-    return wallet;
-  }
-
-  private creditWallet(charId: number, gold: number, item?: BagStack): void {
-    if (gold <= 0 && !item) return;
-    const wallet = this.wallet(charId);
-    if (gold > 0) wallet.gold += gold;
-    if (item) wallet.items.push(clonePlatformStack(item));
-  }
-
-  private walletView(charId: number): PlatformWalletView {
-    const wallet = this.wallets.get(charId);
-    return { gold: wallet?.gold ?? 0, items: (wallet?.items ?? []).map(clonePlatformStack) };
-  }
+  // ---- 背包与守卫 ----
 
   private fitsInBag(p: Player, stack: BagStack): boolean {
     const copy = { gold: p.bag.gold, slots: cloneSlots(p.bag.slots), ...(p.bag.capacity ? { capacity: p.bag.capacity } : {}) };
     return putInBag(copy, stack.item, stack.count, stack.affixes, stack.enhance ?? 0, stack.gem) === stack.count;
+  }
+
+  private fitsAttachments(p: Player, gold: number, items: BagStack[]): boolean {
+    if (gold > 0 && p.bag.gold + gold > ITEMS.gold.maxCount) return false;
+    const copy = { gold: p.bag.gold + Math.max(0, gold), slots: cloneSlots(p.bag.slots), ...(p.bag.capacity ? { capacity: p.bag.capacity } : {}) };
+    for (const stack of items) {
+      const placed = putInBag(copy, stack.item, stack.count, stack.affixes, stack.enhance ?? 0, stack.gem);
+      if (placed !== stack.count) return false;
+    }
+    return true;
+  }
+
+  private giveAttachments(p: Player, gold: number, items: BagStack[]): void {
+    if (gold > 0) p.bag.gold += gold;
+    for (const stack of items) {
+      putInBag(p.bag, stack.item, stack.count, stack.affixes, stack.enhance ?? 0, stack.gem);
+    }
   }
 
   private takeSlot(p: Player, index: number, count: number): BagStack | null {
@@ -294,10 +379,223 @@ class PlatformsImpl {
     return taken;
   }
 
-  private guard(p: Player, feature: 'market' | 'bounty' | 'alliance'): boolean {
+  private guard(p: Player, feature: PlatformFeature): boolean {
     if (p.dead) return this.refuse(p, feature, 'dead');
     if (p.lootWrites > 0) return this.refuse(p, feature, 'busy');
     return true;
+  }
+
+  // ---- 邮箱 ----
+
+  private createSystemMail(toCharId: number, toName: string, text: string, gold: number, items: BagStack[]): StoredMail {
+    const name = toName || '冒险者';
+    const now = this.now;
+    const mail: StoredMail = {
+      id: this.nextIds.mail++, fromCharId: 0, fromName: '系统', toCharId,
+      toName: name, toNameKey: name.toLowerCase(), text,
+      gold: Math.max(0, gold), netGold: Math.max(0, gold), fee: 0,
+      items: items.map(clonePlatformStack),
+      createdAt: now, claimed: false, expired: false, read: false,
+    };
+    this.mails.set(mail.id, mail);
+    return mail;
+  }
+
+  private onlineByName(name: string): Player | undefined {
+    const key = name.toLowerCase();
+    return this.host.onlinePlayers().find(p => p.name.toLowerCase() === key);
+  }
+
+  private mailMatchesRecipient(mail: StoredMail, p: Player): boolean {
+    return mail.toCharId === p.characterId || (mail.toCharId === undefined && mail.toNameKey === p.name.toLowerCase());
+  }
+
+  private deliverSystemMail(toCharId: number, toName: string, text: string, gold = 0, items: BagStack[] = []): StoredMail | null {
+    if (gold <= 0 && items.length === 0) return null;
+    const mail = this.createSystemMail(toCharId, toName, text, gold, items);
+    const target = this.host.playerByCharacter(toCharId);
+    if (target) this.pushMailState(target);
+    return mail;
+  }
+
+  private pushMailState(p: Player): void {
+    p.conn.send({ t: 'mailState', state: this.mailStateFor(p, this.now) });
+  }
+
+  private pushMailStateByChar(charId: number): void {
+    const p = this.host.playerByCharacter(charId);
+    if (p) this.pushMailState(p);
+  }
+
+  private mailView(mail: StoredMail, outbox: boolean): MailView {
+    return {
+      id: mail.id,
+      system: mail.fromCharId === 0,
+      fromName: mail.fromName,
+      toName: mail.toName,
+      text: mail.text,
+      gold: outbox ? mail.gold : mail.netGold,
+      netGold: mail.netGold,
+      fee: outbox ? mail.fee : 0,
+      items: mail.items.map(clonePlatformStack),
+      createdAt: mail.createdAt,
+      ...(mail.expiresAt !== undefined ? { expiresAt: mail.expiresAt } : {}),
+      claimed: mail.claimed === true,
+      expired: mail.expired === true,
+      read: mail.read === true,
+    };
+  }
+
+  private mailStateFor(p: Player, now: number): MailState {
+    const inbox: MailView[] = [];
+    const sent: MailView[] = [];
+    for (const mail of this.mails.values()) {
+      if (this.mailMatchesRecipient(mail, p) && !mail.expired) inbox.push(this.mailView(mail, false));
+      if (mail.fromCharId === p.characterId && mail.fromCharId !== 0) sent.push(this.mailView(mail, true));
+    }
+    inbox.sort((a, b) => b.createdAt - a.createdAt || b.id - a.id);
+    sent.sort((a, b) => b.createdAt - a.createdAt || b.id - a.id);
+    const unread = inbox.filter(m => !m.read && !m.expired).length;
+    const unclaimed = inbox.filter(m => !m.claimed && !m.expired && (m.netGold > 0 || m.items.length > 0)).length;
+    const dailyUsed = [...this.mails.values()].filter(m => m.fromCharId === p.characterId && m.fromCharId !== 0 && m.createdAt > now - 24 * 60 * 60 * 1000).length;
+    return {
+      inbox: inbox.slice(0, 80), sent: sent.slice(0, 80),
+      unread, unclaimed, dailyLimit: MAIL_DAILY_LIMIT, dailyUsed,
+      goldFeePercent: MAIL_GOLD_FEE_PERCENT, itemFee: MAIL_ITEM_FEE, serverNow: now,
+    };
+  }
+
+  private expireMails(now: number): boolean {
+    let changed = false;
+    for (const mail of this.mails.values()) {
+      if (mail.fromCharId === 0 || mail.expiresAt === undefined || mail.expired || mail.claimed || now < mail.expiresAt) continue;
+      mail.expired = true;
+      mail.claimed = true;
+      changed = true;
+      if (mail.netGold > 0 || mail.items.length > 0) {
+        const returned = this.createSystemMail(
+          mail.fromCharId, mail.fromName,
+          `你寄给「${mail.toName}」的邮件已过期，附件已退回（手续费不退）。`,
+          mail.netGold, mail.items,
+        );
+        void returned;
+        this.pushMailStateByChar(mail.fromCharId);
+      }
+    }
+    if (changed) this.expiredChanged = true;
+    return changed;
+  }
+
+  private mailSync(p: Player): boolean {
+    this.expireMails(this.now);
+    this.pushMailState(p);
+    if (this.expiredChanged) { this.expiredChanged = false; this.save(); }
+    return true;
+  }
+
+  private mailRead(p: Player): boolean {
+    let changed = false;
+    for (const mail of this.mails.values()) {
+      if (!this.mailMatchesRecipient(mail, p) || mail.expired || mail.read) continue;
+      mail.read = true;
+      changed = true;
+    }
+    if (changed) {
+      this.pushMailState(p);
+      this.save();
+    }
+    return true;
+  }
+
+  private mailClaim(p: Player, id: number): boolean {
+    this.expireMails(this.now);
+    const mail = this.mails.get(id);
+    if (!mail || !this.mailMatchesRecipient(mail, p) || mail.expired) return this.refuse(p, 'mail', 'notFound');
+    if (mail.claimed) return this.refuse(p, 'mail', 'invalid');
+    if (mail.netGold <= 0 && mail.items.length === 0) return this.refuse(p, 'mail', 'invalid');
+    if (!this.fitsAttachments(p, mail.netGold, mail.items)) return this.refuse(p, 'mail', 'full');
+    this.giveAttachments(p, mail.netGold, mail.items);
+    mail.claimed = true;
+    mail.read = true;
+    this.host.commitInventory(p);
+    this.pushMailState(p);
+    if (mail.fromCharId > 0) this.pushMailStateByChar(mail.fromCharId);
+    this.save();
+    return true;
+  }
+
+  private mailClaimAll(p: Player): boolean {
+    this.expireMails(this.now);
+    const claimable = [...this.mails.values()]
+      .filter(m => this.mailMatchesRecipient(m, p) && !m.expired && !m.claimed && (m.netGold > 0 || m.items.length > 0))
+      .sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
+    let changed = false;
+    for (const mail of claimable) {
+      if (!this.fitsAttachments(p, mail.netGold, mail.items)) continue;
+      this.giveAttachments(p, mail.netGold, mail.items);
+      mail.claimed = true;
+      mail.read = true;
+      changed = true;
+      if (mail.fromCharId > 0) this.pushMailStateByChar(mail.fromCharId);
+    }
+    if (!changed) return this.refuse(p, 'mail', claimable.length ? 'full' : 'notFound');
+    this.host.commitInventory(p);
+    this.pushMailState(p);
+    this.save();
+    return true;
+  }
+
+  private mailSend(p: Player, toNameRaw: string, text: string, gold: number, itemIndexes: number[]): boolean {
+    const now = this.now;
+    const toName = toNameRaw.trim();
+    if (!toName) return this.refuse(p, 'mail', 'invalid');
+    if (toName.toLowerCase() === p.name.toLowerCase()) return this.refuse(p, 'mail', 'self');
+    if (itemIndexes.length > 3 || new Set(itemIndexes).size !== itemIndexes.length) return this.refuse(p, 'mail', 'invalid');
+    const recent = [...this.mails.values()].filter(m => m.fromCharId === p.characterId && m.fromCharId !== 0 && m.createdAt > now - 24 * 60 * 60 * 1000).length;
+    if (recent >= MAIL_DAILY_LIMIT) return this.refuse(p, 'mail', 'dailyLimit');
+    const items: BagStack[] = [];
+    for (const index of itemIndexes) {
+      if (!Number.isSafeInteger(index) || index < 0 || index >= p.bag.slots.length) return this.refuse(p, 'mail', 'invalid');
+      const stack = p.bag.slots[index];
+      if (!stack) return this.refuse(p, 'mail', 'missing');
+      items.push(clonePlatformStack(stack));
+    }
+    if (!text && gold <= 0 && items.length === 0) return this.refuse(p, 'mail', 'invalid');
+    const goldFee = mailGoldFee(gold);
+    const netGold = mailGoldNet(gold);
+    if (gold > 0 && netGold <= 0) return this.refuse(p, 'mail', 'invalid');
+    const itemFee = items.length > 0 ? MAIL_ITEM_FEE : 0;
+    const totalGold = gold + itemFee;
+    if (p.bag.gold < totalGold) return this.refuse(p, 'mail', 'gold');
+    p.bag.gold -= totalGold;
+    for (const index of itemIndexes) p.bag.slots[index] = null;
+    const recipient = this.onlineByName(toName);
+    const toNameFinal = recipient?.name ?? toName;
+    const mail: StoredMail = {
+      id: this.nextIds.mail++, fromCharId: p.characterId, fromName: p.name,
+      ...(recipient ? { toCharId: recipient.characterId } : {}),
+      toName: toNameFinal, toNameKey: toNameFinal.toLowerCase(), text,
+      gold, netGold, fee: goldFee + itemFee, items,
+      createdAt: now, expiresAt: now + MAIL_DURATION_MS, claimed: false, expired: false, read: false,
+    };
+    this.mails.set(mail.id, mail);
+    this.host.commitInventory(p);
+    this.pushMailState(p);
+    if (recipient) this.pushMailState(recipient);
+    this.save();
+    this.notify(p, '邮件已寄出。');
+    return true;
+  }
+
+  private handleMail(p: Player, msg: Extract<PlatformClientMsg, { t: 'mail' }>): boolean {
+    switch (msg.op) {
+      case 'sync': return this.mailSync(p);
+      case 'read': return this.mailRead(p);
+      case 'close': return true;
+      case 'claimAll': return this.mailClaimAll(p);
+      case 'claim': return this.mailClaim(p, msg.id);
+      case 'send': return this.mailSend(p, msg.toName, msg.text, msg.gold, msg.itemIndexes);
+    }
   }
 
   // ---- 入口 ----
@@ -314,9 +612,11 @@ class PlatformsImpl {
         this.subscribers.delete(p.characterId);
         return true;
       }
-      if (!this.guard(p, 'market')) return false;
-      if (msg.op === 'claimItem') return this.claimItem(p, msg.index);
-      return this.claimAll(p);
+      return true;
+    }
+    if (msg.t === 'mail') {
+      if (!this.guard(p, 'mail')) return false;
+      return this.handleMail(p, msg);
     }
     if (msg.t === 'market') {
       if (!this.guard(p, 'market')) return false;
@@ -333,7 +633,11 @@ class PlatformsImpl {
   private expiredChanged: boolean = false;
 
   private expireAll(now: number): boolean {
-    const changed = this.expireMarket(now) || this.expireBounties(now) || this.settleWars(now);
+    const market = this.expireMarket(now);
+    const bounties = this.expireBounties(now);
+    const wars = this.settleWars(now);
+    const mails = this.expireMails(now);
+    const changed = market || bounties || wars || mails;
     if (changed) this.expiredChanged = true;
     return changed;
   }
@@ -344,6 +648,7 @@ class PlatformsImpl {
     p.conn.send({ t: 'marketState', state: this.marketStateFor(p, now) });
     p.conn.send({ t: 'bountyState', state: this.bountyStateFor(p, now) });
     p.conn.send({ t: 'allianceState', state: this.allianceStateFor(p, now) });
+    p.conn.send({ t: 'mailState', state: this.mailStateFor(p, now) });
     if (this.expiredChanged) {
       this.expiredChanged = false;
       this.save();
@@ -361,6 +666,13 @@ class PlatformsImpl {
       p.conn.send({ t: 'allianceState', state: this.allianceStateFor(p, now) });
     }
     this.save();
+  }
+
+  /** 玩家上线或重连后推送一次邮箱状态，便于底栏显示未读/未领红点。 */
+  playerJoined(p: Player): void {
+    this.expireMails(this.now);
+    this.pushMailState(p);
+    if (this.expiredChanged) { this.expiredChanged = false; this.save(); }
   }
 
   // ---- 交易行 ----
@@ -384,20 +696,29 @@ class PlatformsImpl {
       if (listing.status !== 'active' || now < listing.expiresAt) continue;
       listing.status = 'expired';
       changed = true;
-      for (const offer of this.offers.values()) {
-        if (offer.listingId !== listing.id || offer.status !== 'open') continue;
-        if (offer.escrow > 0) this.creditWallet(offer.buyerCharId, offer.escrow);
-        offer.escrow = 0;
-        offer.status = 'declined';
-      }
+      this.closeOffers(listing.id);
+      this.deliverSystemMail(
+        listing.sellerCharId, listing.sellerName,
+        `你上架的「${ITEMS[listing.stack.item].name}」已到期，物品已通过邮箱退回。`,
+        0, [clonePlatformStack(listing.stack)],
+      );
+      const seller = this.host.playerByCharacter(listing.sellerCharId);
+      if (seller) this.notify(seller, '上架商品已到期，物品已通过邮箱退回。');
     }
     return changed;
   }
 
   private closeOffers(listingId: number, keepId?: number, refund = true): void {
+    const listing = this.listings.get(listingId);
+    const itemName = listing ? ITEMS[listing.stack.item].name : '商品';
     for (const offer of this.offers.values()) {
       if (offer.listingId !== listingId || offer.status !== 'open' || offer.id === keepId) continue;
-      if (refund && offer.escrow > 0) this.creditWallet(offer.buyerCharId, offer.escrow);
+      if (refund && offer.escrow > 0) {
+        this.deliverSystemMail(
+          offer.buyerCharId, offer.buyerName,
+          `「${itemName}」的议价已结束，冻结的 ${offer.escrow} 金币已退回邮箱。`, offer.escrow,
+        );
+      }
       offer.escrow = 0;
       offer.status = 'declined';
     }
@@ -429,17 +750,18 @@ class PlatformsImpl {
     this.expireMarket(this.now);
     const listing = this.listings.get(id);
     if (!listing || listing.sellerCharId !== p.characterId) return this.refuse(p, 'market', 'notFound');
-    if (listing.status === 'sold') return this.refuse(p, 'market', 'sold');
-    if (listing.status === 'cancelled') return this.refuse(p, 'market', 'sold');
+    if (listing.status === 'expired') return this.refuse(p, 'market', 'expired');
+    if (listing.status !== 'active') return this.refuse(p, 'market', 'sold');
     this.closeOffers(listing.id);
     const stack = listing.stack;
+    const name = ITEMS[stack.item].name;
     let bagChanged = false;
     if (this.fitsInBag(p, stack)) {
       putInBag(p.bag, stack.item, stack.count, stack.affixes, stack.enhance ?? 0, stack.gem);
       bagChanged = true;
     } else {
-      this.creditWallet(p.characterId, 0, stack);
-      this.notify(p, '背包已满，取回的物品放进了平台钱包。');
+      this.deliverSystemMail(p.characterId, p.name, `背包已满，下架的「${name}」已通过邮箱退回。`, 0, [clonePlatformStack(stack)]);
+      this.notify(p, '背包已满，下架的物品已通过邮箱退回。');
     }
     listing.status = 'cancelled';
     if (bagChanged) this.host.commitInventory(p);
@@ -457,7 +779,12 @@ class PlatformsImpl {
     if (!this.fitsInBag(p, listing.stack)) return this.refuse(p, 'market', 'full');
     p.bag.gold -= total;
     putInBag(p.bag, listing.stack.item, listing.stack.count, listing.stack.affixes, listing.stack.enhance ?? 0, listing.stack.gem);
-    this.creditWallet(listing.sellerCharId, marketSellerIncome(listing.price));
+    const income = marketSellerIncome(listing.price);
+    this.deliverSystemMail(
+      listing.sellerCharId, listing.sellerName,
+      `你上架的「${ITEMS[listing.stack.item].name}」已成交，扣除手续费后的货款 ${income} 金币已通过邮箱投递。`,
+      income,
+    );
     listing.status = 'sold';
     listing.buyerCharId = p.characterId;
     listing.buyerName = p.name;
@@ -465,7 +792,7 @@ class PlatformsImpl {
     this.closeOffers(listing.id);
     this.host.commitInventory(p);
     const seller = this.host.playerByCharacter(listing.sellerCharId);
-    if (seller) this.notify(seller, `你上架的「${ITEMS[listing.stack.item].name}」已成交，货款已进入平台钱包。`);
+    if (seller) this.notify(seller, `你上架的「${ITEMS[listing.stack.item].name}」已成交，货款已通过邮箱投递。`);
     this.broadcast();
     return true;
   }
@@ -499,25 +826,30 @@ class PlatformsImpl {
     });
     this.host.commitInventory(p);
     const seller = this.host.playerByCharacter(listing.sellerCharId);
-    if (seller) this.notify(seller, `${p.name} 对你的「${ITEMS[listing.stack.item].name}」出价 ${price} 金币。`);
+    if (seller) this.notify(seller, `${p.name} 对你的「${ITEMS[listing.stack.item].name}」出价 ${price} 金币，可到「我的交易」里处理。`);
     this.broadcast();
     return true;
   }
 
   private completeSale(listing: StoredListing, offer: StoredOffer, buyer: Player | undefined, now: number): boolean {
     const buyerCharId = offer.buyerCharId;
-    if (buyer) {
-      if (this.fitsInBag(buyer, listing.stack)) {
-        putInBag(buyer.bag, listing.stack.item, listing.stack.count, listing.stack.affixes, listing.stack.enhance ?? 0, listing.stack.gem);
-        this.host.commitInventory(buyer);
-      } else {
-        this.creditWallet(buyerCharId, 0, listing.stack);
-        this.notify(buyer, '背包已满，成交物品放进了平台钱包。');
-      }
+    const itemName = ITEMS[listing.stack.item].name;
+    if (buyer && this.fitsInBag(buyer, listing.stack)) {
+      putInBag(buyer.bag, listing.stack.item, listing.stack.count, listing.stack.affixes, listing.stack.enhance ?? 0, listing.stack.gem);
     } else {
-      this.creditWallet(buyerCharId, 0, listing.stack);
+      this.deliverSystemMail(
+        buyerCharId, offer.buyerName,
+        `你购买的「${itemName}」已成交，物品已通过邮箱投递。`, 0, [clonePlatformStack(listing.stack)],
+      );
+      if (buyer) this.notify(buyer, '背包已满，成交物品已通过邮箱投递。');
     }
-    this.creditWallet(listing.sellerCharId, marketSellerIncome(offer.price));
+    const income = marketSellerIncome(offer.price);
+    this.deliverSystemMail(
+      listing.sellerCharId, listing.sellerName,
+      `你上架的「${itemName}」以 ${offer.price} 金币成交，扣除手续费后的货款 ${income} 金币已通过邮箱投递。`,
+      income,
+    );
+    offer.escrow = 0;
     listing.status = 'sold';
     listing.buyerCharId = buyerCharId;
     listing.buyerName = offer.buyerName;
@@ -525,7 +857,7 @@ class PlatformsImpl {
     offer.status = 'accepted';
     this.closeOffers(listing.id, offer.id);
     const seller = this.host.playerByCharacter(listing.sellerCharId);
-    if (seller) this.notify(seller, `你上架的「${ITEMS[listing.stack.item].name}」以 ${offer.price} 金币成交，货款已进入平台钱包。`);
+    if (seller) this.notify(seller, `你上架的「${itemName}」以 ${offer.price} 金币成交，货款已通过邮箱投递。`);
     return true;
   }
 
@@ -553,14 +885,34 @@ class PlatformsImpl {
   }
 
   private offerDecline(p: Player, offerId: number): boolean {
+    this.expireMarket(this.now);
     const offer = this.offers.get(offerId);
     if (!offer || offer.status !== 'open') return this.refuse(p, 'market', 'notFound');
     const listing = this.listings.get(offer.listingId);
     if (!listing) return this.refuse(p, 'market', 'notFound');
     if (p.characterId !== offer.buyerCharId && p.characterId !== listing.sellerCharId) return this.refuse(p, 'market', 'permission');
-    if (offer.escrow > 0) this.creditWallet(offer.buyerCharId, offer.escrow);
+    const itemName = ITEMS[listing.stack.item].name;
+    const sellerOrBuyer = p.characterId === listing.sellerCharId;
+    if (offer.escrow > 0) {
+      const text = !sellerOrBuyer && offer.by === 'buyer'
+        ? `你已撤回报价，冻结的 ${offer.escrow} 金币已退回邮箱。`
+        : sellerOrBuyer
+        ? `卖家拒绝了你的出价，冻结的 ${offer.escrow} 金币已退回邮箱。`
+        : `你拒绝了卖家的还价，冻结的 ${offer.escrow} 金币已退回邮箱。`;
+      this.deliverSystemMail(offer.buyerCharId, offer.buyerName, text, offer.escrow);
+    }
     offer.escrow = 0;
     offer.status = 'declined';
+    if (sellerOrBuyer) {
+      const buyer = this.host.playerByCharacter(offer.buyerCharId);
+      if (buyer) this.notify(buyer, `卖家拒绝了「${itemName}」的出价，冻结金额已退回邮箱。`);
+    } else if (offer.by === 'seller') {
+      const seller = this.host.playerByCharacter(listing.sellerCharId);
+      if (seller) this.notify(seller, `买家拒绝了「${itemName}」的还价。`);
+    } else {
+      const seller = this.host.playerByCharacter(listing.sellerCharId);
+      if (seller) this.notify(seller, `${p.name} 撤回了对「${itemName}」的出价。`);
+    }
     this.broadcast();
     return true;
   }
@@ -572,9 +924,16 @@ class PlatformsImpl {
     if (!offer || offer.status !== 'open') return this.refuse(p, 'market', 'notFound');
     const listing = this.listings.get(offer.listingId);
     if (!listing || listing.status !== 'active') return this.refuse(p, 'market', 'sold');
+    if (price > listing.price) return this.refuse(p, 'market', 'price');
     if (offer.by === 'buyer') {
       if (listing.sellerCharId !== p.characterId) return this.refuse(p, 'market', 'permission');
-      if (offer.escrow > 0) this.creditWallet(offer.buyerCharId, offer.escrow);
+      if (offer.escrow > 0) {
+        this.deliverSystemMail(
+          offer.buyerCharId, offer.buyerName,
+          `卖家对「${ITEMS[listing.stack.item].name}」还价为 ${price} 金币，先前冻结的 ${offer.escrow} 金币已退回邮箱。`,
+          offer.escrow,
+        );
+      }
       offer.escrow = 0;
       offer.status = 'countered';
       this.offers.set(this.nextIds.offer++, {
@@ -582,12 +941,11 @@ class PlatformsImpl {
         by: 'seller', price, escrow: 0, createdAt: this.now, status: 'open',
       });
       const buyer = this.host.playerByCharacter(offer.buyerCharId);
-      if (buyer) this.notify(buyer, `卖家对你的出价还价为 ${price} 金币，可以到市场「我的出价」里接受或拒绝。`);
+      if (buyer) this.notify(buyer, `卖家对「${ITEMS[listing.stack.item].name}」还价为 ${price} 金币，可到「我的交易」里接受或继续还价。`);
       this.broadcast();
       return true;
     }
     if (offer.buyerCharId !== p.characterId) return this.refuse(p, 'market', 'permission');
-    if (price > listing.price) return this.refuse(p, 'market', 'price');
     const escrow = marketTotalCost(price);
     if (p.bag.gold < escrow) return this.refuse(p, 'market', 'gold');
     p.bag.gold -= escrow;
@@ -598,6 +956,8 @@ class PlatformsImpl {
       by: 'buyer', price, escrow, createdAt: this.now, status: 'open',
     });
     this.host.commitInventory(p);
+    const seller = this.host.playerByCharacter(listing.sellerCharId);
+    if (seller) this.notify(seller, `${p.name} 对「${ITEMS[listing.stack.item].name}」还价为 ${price} 金币。`);
     this.broadcast();
     return true;
   }
@@ -613,69 +973,54 @@ class PlatformsImpl {
         createdAt: l.createdAt, expiresAt: l.expiresAt,
       };
       if (l.status === 'active') listings.push({ ...viewBase, mine: l.sellerCharId === mine });
-      if (l.sellerCharId === mine && (l.status === 'active' || l.status === 'expired' || l.status === 'sold')) {
-        const offers: MarketOfferView[] = [];
-        for (const o of this.offers.values()) {
-          if (o.listingId !== l.id || o.status !== 'open') continue;
-          offers.push({
-            id: o.id, listingId: l.id, item: l.stack.item, count: l.stack.count, price: o.price,
-            by: o.by, otherName: o.buyerName, createdAt: o.createdAt,
-          });
-        }
-        myListings.push({ ...viewBase, active: l.status === 'active', offers });
+      if (l.sellerCharId === mine && myListings.length < 40) {
+        myListings.push({
+          ...viewBase, active: l.status === 'active',
+          status: l.status as MyMarketListingView['status'],
+        });
       }
     }
-    const offers: MarketOfferView[] = [];
-    for (const o of [...this.offers.values()].sort((a, b) => b.createdAt - a.createdAt)) {
-      if (o.status !== 'open' || o.buyerCharId !== mine) continue;
-      const l = this.listings.get(o.listingId);
-      if (!l || l.status !== 'active') continue;
-      offers.push({
-        id: o.id, listingId: l.id, item: l.stack.item, count: l.stack.count, price: o.price,
-        by: o.by, otherName: l.sellerName, createdAt: o.createdAt,
+    const grouped = new Map<string, { listing: StoredListing; buyerCharId: number; buyerName: string; offers: StoredOffer[]; lastAt: number }>();
+    for (const o of this.offers.values()) {
+      const listing = this.listings.get(o.listingId);
+      if (!listing) continue;
+      if (listing.sellerCharId !== mine && o.buyerCharId !== mine) continue;
+      const key = `${o.listingId}:${o.buyerCharId}`;
+      let group = grouped.get(key);
+      if (!group) {
+        group = { listing, buyerCharId: o.buyerCharId, buyerName: o.buyerName, offers: [], lastAt: 0 };
+        grouped.set(key, group);
+      }
+      group.offers.push(o);
+      group.lastAt = Math.max(group.lastAt, o.createdAt);
+    }
+    const threads: (MarketThreadView & { _lastAt: number })[] = [];
+    for (const key of grouped.keys()) {
+      const group = grouped.get(key)!;
+      const offers = group.offers.slice().sort((a, b) => a.createdAt - b.createdAt || a.id - b.id);
+      const last = offers[offers.length - 1];
+      if (!last) continue;
+      const myRole: MarketThreadView['myRole'] = group.listing.sellerCharId === mine ? 'seller' : 'buyer';
+      const pendingForMe = group.listing.status === 'active' && last.status === 'open' &&
+        ((myRole === 'seller' && last.by === 'buyer') || (myRole === 'buyer' && last.by === 'seller'));
+      const offerViews: MarketOfferView[] = offers.map(o => ({
+        id: o.id, listingId: group.listing.id, item: group.listing.stack.item, count: group.listing.stack.count,
+        price: o.price, by: o.by, byName: o.by === 'buyer' ? group.buyerName : group.listing.sellerName,
+        createdAt: o.createdAt, status: o.status,
+      }));
+      threads.push({
+        id: key, listingId: group.listing.id, item: group.listing.stack.item, count: group.listing.stack.count,
+        listingPrice: group.listing.price, sellerName: group.listing.sellerName, buyerName: group.buyerName,
+        myRole, listingStatus: group.listing.status, pendingForMe, offers: offerViews,
+        _lastAt: group.lastAt,
       });
     }
+    threads.sort((a, b) => b._lastAt - a._lastAt);
+    const threadViews: MarketThreadView[] = threads.slice(0, 40).map(({ _lastAt, ...view }) => view);
     return {
-      listings, myListings, offers, wallet: this.walletView(mine),
+      listings, myListings, threads: threadViews,
       systemGoods: platformSystemGoods(), feePercent: MARKET_FEE_PERCENT, taxPercent: MARKET_TAX_PERCENT, serverNow: now,
     };
-  }
-
-  private claimAll(p: Player): boolean {
-    const wallet = this.wallet(p.characterId);
-    let changed = false;
-    const room = Math.max(0, ITEMS.gold.maxCount - p.bag.gold);
-    if (wallet.gold > 0 && room > 0) {
-      const add = Math.min(room, wallet.gold);
-      p.bag.gold += add;
-      wallet.gold -= add;
-      changed = true;
-    }
-    for (let i = 0; i < wallet.items.length;) {
-      const stack = wallet.items[i]!;
-      if (this.fitsInBag(p, stack)) {
-        putInBag(p.bag, stack.item, stack.count, stack.affixes, stack.enhance ?? 0, stack.gem);
-        wallet.items.splice(i, 1);
-        changed = true;
-      } else i++;
-    }
-    if (!changed) return this.refuse(p, 'market', 'full');
-    this.host.commitInventory(p);
-    this.notify(p, '已将平台钱包里的收益领取到背包。');
-    this.broadcast();
-    return true;
-  }
-
-  private claimItem(p: Player, index: number): boolean {
-    const wallet = this.wallet(p.characterId);
-    const stack = wallet.items[index];
-    if (!stack) return this.refuse(p, 'market', 'missing');
-    if (!this.fitsInBag(p, stack)) return this.refuse(p, 'market', 'full');
-    putInBag(p.bag, stack.item, stack.count, stack.affixes, stack.enhance ?? 0, stack.gem);
-    wallet.items.splice(index, 1);
-    this.host.commitInventory(p);
-    this.broadcast();
-    return true;
   }
 
   // ---- 悬赏平台 ----
@@ -693,13 +1038,21 @@ class PlatformsImpl {
   private refundBounty(b: StoredBounty): void {
     if (b.refunded) return;
     b.refunded = true;
-    this.creditWallet(b.creatorCharId, b.rewardGold, b.rewardItem);
+    const items = b.rewardItem ? [clonePlatformStack(b.rewardItem)] : [];
+    this.deliverSystemMail(
+      b.creatorCharId, b.creatorName,
+      `悬赏「${b.title}」已退回，冻结的奖励已通过邮箱返还。`, b.rewardGold, items,
+    );
   }
 
-  private payBounty(b: StoredBounty, charId: number): void {
+  private payBounty(b: StoredBounty, charId: number, toName: string): void {
     if (b.paidOut) return;
     b.paidOut = true;
-    this.creditWallet(charId, b.rewardGold, b.rewardItem);
+    const items = b.rewardItem ? [clonePlatformStack(b.rewardItem)] : [];
+    this.deliverSystemMail(
+      charId, toName || '冒险者',
+      `悬赏「${b.title}」已完成，奖励已通过邮箱投递。`, b.rewardGold, items,
+    );
   }
 
   private expireBounties(now: number): boolean {
@@ -734,7 +1087,6 @@ class PlatformsImpl {
         return this.refuse(p, 'bounty', 'exists');
     }
     if (msg.kind === 'collect' && (!msg.item || !msg.required)) return this.refuse(p, 'bounty', 'invalid');
-    // 所有检查通过后再扣冻结奖励。
     if (msg.rewardGold > 0) p.bag.gold -= msg.rewardGold;
     if (msg.rewardItemIndex !== undefined) p.bag.slots[msg.rewardItemIndex] = null;
     const bounty: StoredBounty = {
@@ -795,16 +1147,15 @@ class PlatformsImpl {
     const b = this.bounties.get(id);
     if (!b || b.status !== 'accepted' || b.acceptorCharId !== p.characterId || b.kind !== 'collect' || !b.item || !b.required)
       return this.refuse(p, 'bounty', 'notFound');
-    // 使用带副本的背包校验，避免扣了物品后出现异常状态。
     const copy = { gold: p.bag.gold, slots: cloneSlots(p.bag.slots), ...(p.bag.capacity ? { capacity: p.bag.capacity } : {}) };
     if (!takeFromBagCopy(copy, b.item as ItemId, b.required)) return this.refuse(p, 'bounty', 'missing');
     p.bag.slots = copy.slots;
     b.status = 'completed';
     b.completedBy = p.name;
     b.completedAt = this.now;
-    this.payBounty(b, p.characterId);
+    this.payBounty(b, p.characterId, p.name);
     this.host.commitInventory(p);
-    this.notify(p, `委托「${b.title}」已交付，奖励已进入平台钱包。`);
+    this.notify(p, `委托「${b.title}」已交付，奖励已通过邮箱投递。`);
     this.broadcast();
     return true;
   }
@@ -825,7 +1176,7 @@ class PlatformsImpl {
     const my: BountyView[] = [];
     const accepted: BountyView[] = [];
     const history: BountyView[] = [];
-    for (const b of [...this.bounties.values()].sort((a, b) => b.createdAt - a.createdAt)) {
+    for (const b of [...this.bounties.values()].sort((a, c) => c.createdAt - a.createdAt)) {
       const relevant = b.creatorCharId === mine || b.acceptorCharId === mine;
       if (b.status === 'open' || b.status === 'accepted') active.push(this.bountyView(b, p, now));
       if (b.creatorCharId === mine) my.push(this.bountyView(b, p, now));
@@ -833,7 +1184,7 @@ class PlatformsImpl {
       if (relevant && (b.status === 'completed' || b.status === 'cancelled' || b.status === 'expired') && history.length < 30)
         history.push(this.bountyView(b, p, now));
     }
-    return { bounties: active.slice(0, 100), mine: my.slice(0, 40), accepted: accepted.slice(0, 20), history, wallet: this.walletView(mine), serverNow: now };
+    return { bounties: active.slice(0, 100), mine: my.slice(0, 40), accepted: accepted.slice(0, 20), history, serverNow: now };
   }
 
   private bountyView(b: StoredBounty, p: Player, now: number): BountyView {
@@ -879,11 +1230,11 @@ class PlatformsImpl {
       b.status = 'completed';
       b.completedBy = killer.name;
       b.completedAt = now;
-      this.payBounty(b, killer.characterId);
+      this.payBounty(b, killer.characterId, killer.name);
       this.killCooldowns.set(`${killer.characterId}:${victim.name.toLowerCase()}`, now + BOUNTY_KILL_COOLDOWN_MS);
       changed = true;
       const kp = this.host.playerByCharacter(killer.characterId);
-      if (kp) this.notify(kp, `击杀悬赏「${b.title}」已完成，奖励已进入平台钱包。`);
+      if (kp) this.notify(kp, `击杀悬赏「${b.title}」已完成，奖励已通过邮箱投递。`);
     }
     if (changed) this.broadcast();
   }
@@ -892,8 +1243,11 @@ class PlatformsImpl {
 
   private handleAlliance(p: Player, msg: Extract<PlatformClientMsg, { t: 'alliance' }>): boolean {
     switch (msg.op) {
-      case 'create': return this.allianceCreate(p, msg.name, msg.tag, msg.motto ?? '');
+      case 'create': return this.allianceCreate(p, msg.name, msg.tag, msg.motto ?? '', msg.joinMode ?? 'open');
       case 'join': return this.allianceJoin(p, msg.id);
+      case 'cancelJoin': return this.allianceCancelJoin(p, msg.id);
+      case 'setJoinMode': return this.allianceSetJoinMode(p, msg.joinMode);
+      case 'review': return this.allianceReview(p, msg.characterId, msg.accept);
       case 'leave': return this.allianceLeave(p);
       case 'disband': return this.allianceDisband(p);
       case 'kick': return this.allianceKick(p, msg.characterId);
@@ -909,7 +1263,20 @@ class PlatformsImpl {
     return id === undefined ? undefined : this.alliances.get(id);
   }
 
-  private allianceCreate(p: Player, rawName: string, rawTag: string, motto: string): boolean {
+  private removeApplicationsForChar(charId: number): void {
+    for (const alliance of this.alliances.values()) {
+      alliance.applications = alliance.applications.filter(app => app.characterId !== charId);
+    }
+  }
+
+  private hasPendingApplication(charId: number): boolean {
+    for (const alliance of this.alliances.values()) {
+      if (alliance.applications.some(app => app.characterId === charId)) return true;
+    }
+    return false;
+  }
+
+  private allianceCreate(p: Player, rawName: string, rawTag: string, motto: string, joinMode: AllianceJoinMode): boolean {
     if (this.memberships.has(p.characterId)) return this.refuse(p, 'alliance', 'owned');
     if (p.level < ALLIANCE_CREATE_LEVEL) return this.refuse(p, 'alliance', 'level');
     if (p.bag.gold < ALLIANCE_CREATE_COST) return this.refuse(p, 'alliance', 'gold');
@@ -920,10 +1287,12 @@ class PlatformsImpl {
     if (this.alliances.size >= 100) return this.refuse(p, 'alliance', 'limit');
     p.bag.gold -= ALLIANCE_CREATE_COST;
     const now = this.now;
+    this.removeApplicationsForChar(p.characterId);
     const alliance: StoredAlliance = {
       id: this.nextIds.alliance++, name, tag, motto, leaderCharId: p.characterId, level: 1, funds: 0,
-      createdAt: now,
+      createdAt: now, joinMode: joinMode === 'approval' ? 'approval' : 'open',
       members: [{ characterId: p.characterId, name: p.name, level: p.level, role: 'leader', joinedAt: now, contributed: 0 }],
+      applications: [],
       chat: [],
     };
     this.alliances.set(alliance.id, alliance);
@@ -940,10 +1309,74 @@ class PlatformsImpl {
     if (!alliance) return this.refuse(p, 'alliance', 'notFound');
     if (alliance.members.length >= ALLIANCE_CAP_LEVEL1) return this.refuse(p, 'alliance', 'cap');
     const now = this.now;
+    if (alliance.joinMode === 'approval') {
+      if (alliance.applications.some(app => app.characterId === p.characterId) || this.hasPendingApplication(p.characterId))
+        return this.refuse(p, 'alliance', 'pending');
+      if (alliance.applications.length >= ALLIANCE_PENDING_LIMIT) return this.refuse(p, 'alliance', 'limit');
+      alliance.applications.push({ characterId: p.characterId, name: p.name, level: p.level, createdAt: now });
+      this.notify(p, `已向联盟「${alliance.name}」提交入盟申请，等待盟主或副盟主审核。`);
+      this.broadcast();
+      return true;
+    }
+    this.removeApplicationsForChar(p.characterId);
     alliance.members.push({ characterId: p.characterId, name: p.name, level: p.level, role: 'member', joinedAt: now, contributed: 0 });
     this.memberships.set(p.characterId, alliance.id);
     this.pushAllianceSystem(alliance, `${p.name} 加入了联盟。`, now);
     this.notify(p, `已加入联盟「${alliance.name}」。`);
+    this.broadcast();
+    return true;
+  }
+
+  private allianceCancelJoin(p: Player, id: number): boolean {
+    const alliance = this.alliances.get(id);
+    if (!alliance) return this.refuse(p, 'alliance', 'notFound');
+    const before = alliance.applications.length;
+    alliance.applications = alliance.applications.filter(app => app.characterId !== p.characterId);
+    if (alliance.applications.length === before) return this.refuse(p, 'alliance', 'notFound');
+    this.notify(p, `已取消对「${alliance.name}」的入盟申请。`);
+    this.broadcast();
+    return true;
+  }
+
+  private allianceSetJoinMode(p: Player, joinMode: AllianceJoinMode): boolean {
+    const alliance = this.myAlliance(p.characterId);
+    if (!alliance) return this.refuse(p, 'alliance', 'noAlliance');
+    if (alliance.leaderCharId !== p.characterId) return this.refuse(p, 'alliance', 'permission');
+    const next: AllianceJoinMode = joinMode === 'approval' ? 'approval' : 'open';
+    if (alliance.joinMode === next) return true;
+    alliance.joinMode = next;
+    this.pushAllianceSystem(alliance, `联盟加入方式已改为${next === 'open' ? '开放加入' : '需要审核'}。`, this.now);
+    this.broadcast();
+    return true;
+  }
+
+  private allianceReview(p: Player, characterId: number, accept: boolean): boolean {
+    const alliance = this.myAlliance(p.characterId);
+    if (!alliance) return this.refuse(p, 'alliance', 'noAlliance');
+    const me = alliance.members.find(m => m.characterId === p.characterId);
+    if (!me || me.role === 'member') return this.refuse(p, 'alliance', 'permission');
+    const app = alliance.applications.find(item => item.characterId === characterId);
+    if (!app) return this.refuse(p, 'alliance', 'notFound');
+    const now = this.now;
+    if (accept) {
+      if (this.memberships.has(characterId)) {
+        alliance.applications = alliance.applications.filter(item => item.characterId !== characterId);
+        this.broadcast();
+        return true;
+      }
+      if (alliance.members.length >= ALLIANCE_CAP_LEVEL1) return this.refuse(p, 'alliance', 'cap');
+      alliance.applications = alliance.applications.filter(item => item.characterId !== characterId);
+      this.removeApplicationsForChar(characterId);
+      alliance.members.push({ characterId, name: app.name, level: app.level, role: 'member', joinedAt: now, contributed: 0 });
+      this.memberships.set(characterId, alliance.id);
+      this.pushAllianceSystem(alliance, `${app.name} 通过了入盟申请。`, now);
+      const applicant = this.host.playerByCharacter(characterId);
+      if (applicant) this.notify(applicant, `你加入联盟「${alliance.name}」的申请已通过。`);
+    } else {
+      alliance.applications = alliance.applications.filter(item => item.characterId !== characterId);
+      const applicant = this.host.playerByCharacter(characterId);
+      if (applicant) this.notify(applicant, `你加入联盟「${alliance.name}」的申请未通过。`);
+    }
     this.broadcast();
     return true;
   }
@@ -965,6 +1398,10 @@ class PlatformsImpl {
     const alliance = this.myAlliance(p.characterId);
     if (!alliance) return this.refuse(p, 'alliance', 'noAlliance');
     if (alliance.leaderCharId !== p.characterId) return this.refuse(p, 'alliance', 'permission');
+    for (const app of alliance.applications) {
+      const applicant = this.host.playerByCharacter(app.characterId);
+      if (applicant) this.notify(applicant, `联盟「${alliance.name}」已解散。`);
+    }
     for (const m of alliance.members) this.memberships.delete(m.characterId);
     for (const war of this.wars.values()) {
       if (war.ended || (war.attackerId !== alliance.id && war.defenderId !== alliance.id)) continue;
@@ -1119,6 +1556,7 @@ class PlatformsImpl {
       leaderName: a.members.find(m => m.characterId === a.leaderCharId)?.name ?? '',
       memberCount: a.members.length, cap: ALLIANCE_CAP_LEVEL1, funds: a.funds, createdAt: a.createdAt,
       atWar: allWars.some(w => !w.ended && (w.attackerId === a.id || w.defenderId === a.id)),
+      joinMode: a.joinMode,
     });
     let my: AllianceState['my'] = null;
     if (myAlliance) {
@@ -1132,19 +1570,27 @@ class PlatformsImpl {
             contributed: m.contributed, joinedAt: m.joinedAt,
           };
         }).sort((a, b) => (a.role === b.role ? b.contributed - a.contributed : a.role === 'leader' ? -1 : b.role === 'leader' ? 1 : a.role === 'officer' ? -1 : 1));
+        const pending: AlliancePendingView[] = me.role === 'member' ? [] : myAlliance.applications
+          .slice().sort((a, b) => a.createdAt - b.createdAt)
+          .map(app => ({ characterId: app.characterId, name: app.name, level: app.level, createdAt: app.createdAt }));
         my = {
           id: myAlliance.id, name: myAlliance.name, tag: myAlliance.tag, level: myAlliance.level, motto: myAlliance.motto,
           leaderName: myAlliance.members.find(m => m.characterId === myAlliance.leaderCharId)?.name ?? '',
-          funds: myAlliance.funds, cap: ALLIANCE_CAP_LEVEL1, role: me.role, members,
+          funds: myAlliance.funds, cap: ALLIANCE_CAP_LEVEL1, role: me.role, joinMode: myAlliance.joinMode, pending, members,
           chat: myAlliance.chat.slice(-80).map(c => ({ ...c })),
           wars: allWars.filter(w => w.attackerId === myAlliance.id || w.defenderId === myAlliance.id).slice(0, 20).map(w => this.warView(w)),
         };
       }
     }
+    const pendingAllianceIds: number[] = [];
+    for (const a of this.alliances.values()) {
+      if (a.applications.some(app => app.characterId === p.characterId)) pendingAllianceIds.push(a.id);
+    }
     return {
       my,
       list: [...this.alliances.values()].map(summary).sort((a, b) => Number(b.atWar) - Number(a.atWar) || b.memberCount - a.memberCount || a.id - b.id),
       wars: allWars.slice(0, 30).map(w => this.warView(w)),
+      pendingAllianceIds,
       costs: { create: ALLIANCE_CREATE_COST, war: ALLIANCE_WAR_COST, minLevel: ALLIANCE_CREATE_LEVEL, cap: ALLIANCE_CAP_LEVEL1 },
       serverNow: now,
     };

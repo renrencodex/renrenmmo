@@ -56,7 +56,7 @@ const ERRORS: Record<InteractionError, string> = {
   extinguished: '营火已熄灭，请添加木柴',
   burning: '营火还在燃烧，无需添柴',
   pickaxe: '请先在本村铁匠处升级钢制矿镐',
-  faction: '请前往己方村庄铁匠',
+  faction: '请前往归桥城铁匠',
   level: '角色等级不足',
   input: '请先把对应装备卸下并放入背包',
   gold: '金币不足',
@@ -357,11 +357,6 @@ export class InteractionView {
     this.loaded.add('forest');
   }
 
-  private smithStall(point: { x: number; z: number }) {
-    const distance = (v: { x: number; z: number }) => Math.hypot(v.x - point.x, v.z - point.z);
-    return this.map.obstacles.filter(o => o.kind === 'stall').sort((a,b) => distance(a) - distance(b))[0];
-  }
-
   /** 林场和摊位可能同时装配，退出时要唤醒所有等待者。 */
   private nextPropFrame(): Promise<void> {
     return this.propFrame ??= new Promise<void>(resolve => {
@@ -441,11 +436,6 @@ export class InteractionView {
         if (pack === 'camp') this.crateFactory = () => create('Crate_Wooden', .85, 1.15, 1.15);
         if (pack === 'market') {
           this.bagFactory = () => create('Bag_2', .44, .46, .34);
-          for (const {object} of this.targets) if (object.kind === 'forge') {
-            const stall = this.smithStall(object);
-            if (stall) this.effects.addLantern({ ...object, x:stall.x+stall.w/2, z:stall.z+stall.d/2 },
-              create('Lantern_Wall',.46));
-          }
           this.onRelicBagReady?.();
         }
         if (pack === 'core')
@@ -513,13 +503,10 @@ export class InteractionView {
         }
         if (pack === 'market') {
           let i = 0;
-          const forges = this.targets.filter((t) => t.object.kind === 'forge');
           for (const obstacle of this.map.obstacles)
             if (obstacle.kind === 'stall') {
               const x = obstacle.x + obstacle.w / 2,
                 z = obstacle.z + obstacle.d / 2;
-              if (forges.some((t) => t.object.x === x && t.object.z === obstacle.z + obstacle.d - 0.5))
-                continue;
               add(
                 i++ % 2 ? 'Stall_Potions' : 'Stall_Vegetables_Full',
                 x,
@@ -547,33 +534,9 @@ export class InteractionView {
         }
         if (pack === 'smith')
           for (const t of this.targets.filter((t) => t.object.kind === 'forge')) {
-            // 铁匠点位仅占一格；附属布置位于村庄已有摊位，避免显示无碰撞的大型建筑。
-            const stall = this.smithStall(t.object);
-            if (!stall) continue;
-            const x = stall.x + stall.w / 2,
-              z = stall.z + stall.d / 2;
-            // 商铺层中对应摊位的整组物品隐藏，由铁匠摊位替换。
-            for (let i = this.decorations.length - 1; i >= 0; i--) {
-              const d = this.decorations[i];
-              if (Math.hypot(d.x - x, d.z - z) < 1.8) {
-                d.root.removeFromParent();
-                this.decorations.splice(i, 1);
-              }
-            }
-            add('Stall_Blacksmith', x, z, 1.8, 0, stall.w - 0.1, stall.d - 0.1);
-            [
-              'Sign_Blacksmith',
-              'Bellows',
-              'Workbench_Vice',
-              'Hammer_Rack',
-              'WeaponStand',
-              'Shield_Metal',
-              'Hammer_Large_Steel',
-              'Sword_Steel',
-              'Axe_Steel',
-            ].forEach((name, j) =>
-              add(name, x + ((j % 3) - 1) * 0.6, z + (Math.floor(j / 3) - 1) * 0.6, 0.35),
-            );
+            // 铁匠炉已搬进铁匠铺屋内，只在铁砧旁和东墙根摆两件小工具，不再搭室外摊位。
+            add('Bellows', t.object.x, t.object.z + 1.08, .5, 0, .55, .65);
+            add('WeaponStand', t.object.x + 1.85, t.object.z + 1.05, .86, 0, .38, .24);
           }
         this.loaded.add(pack);
         changed = true;

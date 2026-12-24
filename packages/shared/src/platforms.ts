@@ -12,6 +12,9 @@ export const ALLIANCE_NAME_MAX = 12;
 export const ALLIANCE_TAG_MAX = 4;
 export const ALLIANCE_MOTTO_MAX = 60;
 export const ALLIANCE_CHAT_MAX = 80;
+export const ALLIANCE_PENDING_LIMIT = 50;
+export const ALLIANCE_JOIN_MODES = ['open', 'approval'] as const;
+export type AllianceJoinMode = (typeof ALLIANCE_JOIN_MODES)[number];
 export const MARKET_FEE_PERCENT = 5;
 export const MARKET_TAX_PERCENT = 2;
 export const MARKET_DURATION_MS = 48 * 60 * 60 * 1000;
@@ -21,14 +24,23 @@ export const BOUNTY_MAX_GOLD = 9_999_999;
 export const BOUNTY_TITLE_MAX = 24;
 export const BOUNTY_DESC_MAX = 80;
 export const BOUNTY_KILL_COOLDOWN_MS = 6 * 60 * 60 * 1000;
-export const PLATFORM_WALLET_ITEM_LIMIT = 80;
+export const MAIL_GOLD_FEE_PERCENT = 8;
+export const MAIL_ITEM_FEE = 30;
+export const MAIL_DAILY_LIMIT = 20;
+export const MAIL_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
+export const MAIL_TEXT_MAX = 200;
+export const MAIL_MAX_ITEM_STACKS = 3;
+export const MAIL_MAX_GOLD = 9_999_999;
 export const BOUNTY_KINDS = ['kill', 'collect'] as const;
 export type BountyKind = (typeof BOUNTY_KINDS)[number];
+
+export type PlatformFeature = 'market' | 'bounty' | 'alliance' | 'mail';
 
 export type PlatformErrorReason =
   | 'dead' | 'busy' | 'invalid' | 'gold' | 'full' | 'missing' | 'notFound' | 'self' | 'owned'
   | 'price' | 'expired' | 'sold' | 'exists' | 'sameAlliance' | 'sameParty' | 'noAlliance'
-  | 'permission' | 'level' | 'cap' | 'funds' | 'war' | 'cooldown' | 'limit';
+  | 'permission' | 'level' | 'cap' | 'funds' | 'war' | 'cooldown' | 'limit'
+  | 'pending' | 'dailyLimit';
 
 export const PLATFORM_ERRORS: Record<PlatformErrorReason, string> = {
   dead: '需要存活才能使用平台。',
@@ -54,12 +66,9 @@ export const PLATFORM_ERRORS: Record<PlatformErrorReason, string> = {
   war: '这两个联盟之间已经有进行中的宣战。',
   cooldown: '同一对玩家的击杀悬赏还在冷却中。',
   limit: '同时进行的数量已达上限。',
+  pending: '已有待审核的入盟申请。',
+  dailyLimit: '今日寄信次数已达上限。',
 };
-
-export interface PlatformWalletView {
-  gold: number;
-  items: BagStack[];
-}
 
 export interface MarketListingView {
   id: number;
@@ -73,6 +82,8 @@ export interface MarketListingView {
   mine: boolean;
 }
 
+export type MarketOfferStatus = 'open' | 'accepted' | 'declined' | 'countered';
+
 export interface MarketOfferView {
   id: number;
   listingId: number;
@@ -80,20 +91,34 @@ export interface MarketOfferView {
   count: number;
   price: number;
   by: 'buyer' | 'seller';
-  otherName: string;
+  byName: string;
   createdAt: number;
+  status: MarketOfferStatus;
+}
+
+export interface MarketThreadView {
+  id: string;
+  listingId: number;
+  item: ItemId;
+  count: number;
+  listingPrice: number;
+  sellerName: string;
+  buyerName: string;
+  myRole: 'buyer' | 'seller';
+  listingStatus: 'active' | 'sold' | 'cancelled' | 'expired';
+  pendingForMe: boolean;
+  offers: MarketOfferView[];
 }
 
 export interface MyMarketListingView extends Omit<MarketListingView, 'mine'> {
   active: boolean;
-  offers: MarketOfferView[];
+  status: 'active' | 'sold' | 'cancelled' | 'expired';
 }
 
 export interface MarketState {
   listings: MarketListingView[];
   myListings: MyMarketListingView[];
-  offers: MarketOfferView[];
-  wallet: PlatformWalletView;
+  threads: MarketThreadView[];
   systemGoods: { id: ItemId; price: number }[];
   feePercent: number;
   taxPercent: number;
@@ -130,7 +155,6 @@ export interface BountyState {
   mine: BountyView[];
   accepted: BountyView[];
   history: BountyView[];
-  wallet: PlatformWalletView;
   serverNow: number;
 }
 
@@ -148,6 +172,7 @@ export interface AllianceSummary {
   funds: number;
   createdAt: number;
   atWar: boolean;
+  joinMode: AllianceJoinMode;
 }
 
 export interface AllianceMemberView {
@@ -158,6 +183,13 @@ export interface AllianceMemberView {
   online: boolean;
   contributed: number;
   joinedAt: number;
+}
+
+export interface AlliancePendingView {
+  characterId: number;
+  name: string;
+  level: number;
+  createdAt: number;
 }
 
 export interface AllianceChatView {
@@ -196,19 +228,50 @@ export interface AllianceState {
     funds: number;
     cap: number;
     role: AllianceRole;
+    joinMode: AllianceJoinMode;
+    pending: AlliancePendingView[];
     members: AllianceMemberView[];
     chat: AllianceChatView[];
     wars: AllianceWarView[];
   } | null;
   list: AllianceSummary[];
   wars: AllianceWarView[];
+  pendingAllianceIds: number[];
   costs: { create: number; war: number; minLevel: number; cap: number };
   serverNow: number;
 }
 
+export interface MailView {
+  id: number;
+  system: boolean;
+  fromName: string;
+  toName: string;
+  text: string;
+  gold: number;
+  netGold: number;
+  fee: number;
+  items: BagStack[];
+  createdAt: number;
+  expiresAt?: number;
+  claimed: boolean;
+  expired: boolean;
+  read: boolean;
+}
+
+export interface MailState {
+  inbox: MailView[];
+  sent: MailView[];
+  unread: number;
+  unclaimed: number;
+  dailyLimit: number;
+  dailyUsed: number;
+  goldFeePercent: number;
+  itemFee: number;
+  serverNow: number;
+}
+
 export type PlatformClientMsg =
-  | { t: 'platform'; op: 'sync' | 'close' | 'claimAll' }
-  | { t: 'platform'; op: 'claimItem'; index: number }
+  | { t: 'platform'; op: 'sync' | 'close' }
   | { t: 'market'; op: 'list'; index: number; count: number; price: number }
   | { t: 'market'; op: 'cancel'; id: number }
   | { t: 'market'; op: 'buy'; id: number }
@@ -220,14 +283,20 @@ export type PlatformClientMsg =
   | { t: 'bounty'; op: 'create'; kind: BountyKind; title: string; description: string;
       targetName?: string; item?: ItemId; required?: number; rewardGold: number; rewardItemIndex?: number }
   | { t: 'bounty'; op: 'accept' | 'abandon' | 'submit' | 'cancel'; id: number }
-  | { t: 'alliance'; op: 'create'; name: string; tag: string; motto?: string }
+  | { t: 'alliance'; op: 'create'; name: string; tag: string; motto?: string; joinMode?: AllianceJoinMode }
   | { t: 'alliance'; op: 'join'; id: number }
+  | { t: 'alliance'; op: 'cancelJoin'; id: number }
+  | { t: 'alliance'; op: 'setJoinMode'; joinMode: AllianceJoinMode }
+  | { t: 'alliance'; op: 'review'; characterId: number; accept: boolean }
   | { t: 'alliance'; op: 'leave' | 'disband' }
   | { t: 'alliance'; op: 'kick'; characterId: number }
   | { t: 'alliance'; op: 'appoint'; characterId: number; role: 'officer' | 'member' }
   | { t: 'alliance'; op: 'donate'; amount: number }
   | { t: 'alliance'; op: 'chat'; text: string }
-  | { t: 'alliance'; op: 'war'; targetId: number };
+  | { t: 'alliance'; op: 'war'; targetId: number }
+  | { t: 'mail'; op: 'sync' | 'read' | 'close' | 'claimAll' }
+  | { t: 'mail'; op: 'claim'; id: number }
+  | { t: 'mail'; op: 'send'; toName: string; text: string; gold: number; itemIndexes: number[] };
 
 export function marketTotalCost(price: number): number {
   return price + Math.ceil((price * MARKET_TAX_PERCENT) / 100);
@@ -237,11 +306,19 @@ export function marketSellerIncome(price: number): number {
   return price - Math.ceil((price * MARKET_FEE_PERCENT) / 100);
 }
 
+export function mailGoldFee(gold: number): number {
+  return gold <= 0 ? 0 : Math.ceil((gold * MAIL_GOLD_FEE_PERCENT) / 100);
+}
+
+export function mailGoldNet(gold: number): number {
+  return gold - mailGoldFee(gold);
+}
+
 export function validPlatformPrice(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= MARKET_MAX_PRICE;
 }
 
-/** 读取交易行、悬赏和钱包里的一份物品堆，严格限制数量、装备附加信息和符文掉落物。 */
+/** 读取交易行、悬赏、邮箱里的一份物品堆，严格限制数量、装备附加信息和符文掉落物。 */
 export function readPlatformStack(raw: unknown): BagStack | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const stack = raw as Partial<BagStack>;

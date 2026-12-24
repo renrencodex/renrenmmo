@@ -9,7 +9,7 @@ import { PasswordForm } from './passwordForm';
 
 const CAMERA_STEP = 5;
 const ZOOM_STEP_METRES = 2;
-type MenuPage = 'account' | 'system' | 'about' | 'confirm' | 'password';
+type MenuPage = 'account' | 'daily' | 'system' | 'about' | 'confirm' | 'password';
 
 export interface MenuStyleSummary {
   frame: FrameId | null;
@@ -30,6 +30,8 @@ export class GameMenu {
   onClose?: () => void;
   onLogout?: () => void;
   onEditAppearance?: () => void;
+  onEditActions?: () => void;
+  onShowDaily?: () => void;
   onSelectFrame?: (on: boolean) => void;
   onSelectTitle?: (title: TitleId | null) => void;
   onMount?: (on: boolean) => void;
@@ -41,6 +43,7 @@ export class GameMenu {
   private styleState: MenuStyleSummary = { frame: null, title: null, frames: [], titles: [], mount: null, mounts: [] };
   private styleNote: HTMLElement | null = null;
   private readonly sfxEnabled: HTMLInputElement;
+  private readonly soundToggle: HTMLButtonElement;
   private readonly musicEnabled: HTMLInputElement;
   private readonly volumes: ((settings: GameSettings) => void)[];
   private readonly showStats: HTMLInputElement;
@@ -63,6 +66,13 @@ export class GameMenu {
     const close = element.querySelector<HTMLButtonElement>('.panel-close')!;
     close.append(uiIcon('close'));
     close.onclick = () => this.onClose?.();
+    this.soundToggle = element.querySelector<HTMLButtonElement>('#menu-sound-toggle')!;
+    this.soundToggle.append(
+      uiIcon('sound', 'menu-sound-on'),
+      uiIcon('mute', 'menu-sound-off'),
+      document.createTextNode('音效'),
+    );
+    this.soundToggle.onclick = () => this.onChange?.({ sfxEnabled: !this.sfxEnabled.checked });
     element.addEventListener('cancel', (ev) => {
       ev.preventDefault();
       this.onClose?.();
@@ -95,6 +105,7 @@ export class GameMenu {
     };
     this.button('#menu-logout').onclick = () => this.onLogout?.();
     this.button('#menu-appearance').onclick = () => this.onEditAppearance?.();
+    this.button('#menu-action-bar').onclick = () => this.onEditActions?.();
     this.button('#menu-change-password').onclick = () => {
       this.page('password');
       this.password.focus();
@@ -191,6 +202,10 @@ export class GameMenu {
     this.far.disabled = value >= max - 1e-6;
   }
 
+  get dailyRoot(): HTMLElement {
+    return this.element.querySelector<HTMLElement>('#menu-daily')!;
+  }
+
   setCharacter(name: string, { faction, appearance }: CharacterProfile): void {
     const { model, body, hair } = appearance;
     this.element.querySelector('#menu-name')!.textContent = name;
@@ -247,7 +262,7 @@ export class GameMenu {
     const heading = document.createElement('strong');
     heading.textContent = '头像框、称号与坐骑';
     const hint = document.createElement('span');
-    hint.textContent = '在「盼头 · 新岁」兑换，活动结束后仍可在这里佩戴或骑乘';
+    hint.textContent = '在「岁启新元」活动兑换，活动结束后仍可在这里佩戴或骑乘';
     head.append(heading, hint);
     fragment.append(head);
     const list = document.createElement('div');
@@ -314,6 +329,10 @@ export class GameMenu {
 
   setSettings(settings: GameSettings): void {
     this.sfxEnabled.checked = settings.sfxEnabled;
+    this.soundToggle.classList.toggle('off', !settings.sfxEnabled);
+    this.soundToggle.setAttribute('aria-pressed', String(settings.sfxEnabled));
+    this.soundToggle.title = settings.sfxEnabled ? '关闭音效' : '开启音效';
+    this.soundToggle.setAttribute('aria-label', settings.sfxEnabled ? '关闭音效' : '开启音效');
     this.musicEnabled.checked = settings.musicEnabled;
     for (const update of this.volumes) update(settings);
     this.showStats.checked = settings.showStats;
@@ -354,6 +373,7 @@ export class GameMenu {
       tab.tabIndex = selected ? 0 : -1;
     }
     this.element.querySelector('.menu-pages')!.scrollTop = 0;
+    if (page === 'daily') this.onShowDaily?.();
   }
 
   private button(selector: string): HTMLButtonElement {

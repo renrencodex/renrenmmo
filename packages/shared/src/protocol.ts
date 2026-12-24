@@ -52,12 +52,14 @@ import type { SetFxKind, SetId } from './sets';
 import { FESTIVAL_OPS } from './festival';
 import type { FestivalErrorReason, FestivalOp, FrameId, MountId, TitleId } from './festival';
 import {
-  ALLIANCE_CHAT_MAX, ALLIANCE_MOTTO_MAX,
+  ALLIANCE_CHAT_MAX, ALLIANCE_JOIN_MODES, ALLIANCE_MOTTO_MAX,
   BOUNTY_DESC_MAX, BOUNTY_KINDS, BOUNTY_MAX_GOLD, BOUNTY_TITLE_MAX,
+  MAIL_MAX_GOLD, MAIL_MAX_ITEM_STACKS, MAIL_TEXT_MAX,
   cleanPlatformText, validAllianceName, validAllianceTag, validPlatformPrice,
 } from './platforms';
 import type {
-  AllianceState, BountyKind, BountyState, MarketState, PlatformClientMsg, PlatformErrorReason,
+  AllianceJoinMode, AllianceState, BountyKind, BountyState, MailState, MarketState, PlatformClientMsg,
+  PlatformErrorReason, PlatformFeature,
 } from './platforms';
 
 
@@ -369,7 +371,22 @@ export type ClientMsg =
   | { t: 'buy'; item: ItemId; count: number }
   /** 装备必须按原格出售；预期强化等级用于防止同名装备换位后的误卖。 */
   | { t: 'sell'; item: ItemId; count: number; index?: number; expectedEnhance?: number }
-  | { t: 'ping'; c: number };
+  /** 人机验证：按提示顺序提交被点选选项的 id。 */
+  | { t: 'verifyReply'; id: number; picks: number[] }
+  | { t: 'ping'; c: number; webdriver?: boolean; human?: boolean };
+
+export interface VerifyItem {
+  id: number;
+  label: string;
+}
+
+/** 安全验证。客户端按 prompt 顺序点击 items，再发 verifyReply。 */
+export interface VerifyMessage {
+  t: 'verify';
+  id: number;
+  prompt: 'asc' | 'desc';
+  items: VerifyItem[];
+}
 
 export interface ThreatOwn {
   threat: number;
@@ -447,7 +464,8 @@ export type ServerMsg =
   | { t: 'marketState'; state: MarketState }
   | { t: 'bountyState'; state: BountyState }
   | { t: 'allianceState'; state: AllianceState }
-  | { t: 'platformError'; feature: 'market' | 'bounty' | 'alliance'; reason: PlatformErrorReason }
+  | { t: 'mailState'; state: MailState }
+  | { t: 'platformError'; feature: PlatformFeature; reason: PlatformErrorReason }
   | { t: 'platformNotice'; text: string }
   /** 全服积分点亮进度；所有在线玩家收到同一数值（字段沿用 sparks）。 */
   | { t: 'festivalWorld'; sparks: number }
@@ -497,6 +515,7 @@ export type ServerMsg =
   /** 角色在己方新手村确认的新造型。和装备消息一样必须可靠投递。 */
   | { t: 'appearance'; id: number; appearance: Appearance }
   | { t: 'appearanceError'; reason: 'unavailable' | 'cooldown'; retryMs?: number }
+  | VerifyMessage
   | { t: 'pong'; c: number; s: number };
 
 // 编解码都收在这里，以后换成二进制协议只需要改这个文件。
@@ -700,10 +719,8 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
     }
     case 'platform': {
       const keys = Object.keys(m);
-      if (m.op === 'sync' || m.op === 'close' || m.op === 'claimAll')
-        return keys.length === 2 ? { t: 'platform', op: m.op } : null;
-      if (m.op === 'claimItem' && keys.length === 3 && Number.isSafeInteger(m.index) && (m.index as number) >= 0 && (m.index as number) < 80)
-        return { t: 'platform', op: 'claimItem', index: m.index as number };
+      if ((m.op === 'sync' || m.op === 'close') && keys.length === 2)
+        return { t: 'platform', op: m.op };
       return null;
     }
     case 'market': {
@@ -761,13 +778,24 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
     case 'alliance': {
       const keys = Object.keys(m);
       if (m.op === 'create') {
-        if (!keys.every(key => ['t', 'op', 'name', 'tag', 'motto'].includes(key)) || !validAllianceName(m.name) || !validAllianceTag(m.tag)) return null;
-        const motto = m.motto === undefined ? '' : cleanPlatformText(m.motto, ALLIANCE_MOTTO_MAX);
+        if (!keys.every(key => ['t', 'op', 'name', 'tag', 'motto', 'joinMode'].includes(key)) ||
+            !validAllianceName(m.name) || !validAllianceTag(m.tag)) return null;
+        const motto = m.motto === undefined || m.motto === '' ? '' : cleanPlatformText(m.motto, ALLIANCE_MOTTO_MAX);
         if (motto === null) return null;
-        return { t: 'alliance', op: 'create', name: m.name.trim(), tag: m.tag.trim(), motto };
+        const joinMode = (m.joinMode ?? 'open') as AllianceJoinMode;
+        if (!ALLIANCE_JOIN_MODES.includes(joinMode)) return null;
+        return {
+          t: 'alliance', op: 'create', name: m.name.trim(), tag: m.tag.trim(), motto, joinMode,
+        };
       }
-      if (m.op === 'join' && keys.length === 3 && Number.isSafeInteger(m.id) && (m.id as number) > 0)
-        return { t: 'alliance', op: 'join', id: m.id as number };
+      if ((m.op === 'join' || m.op === 'cancelJoin') && keys.length === 3 &&
+          Number.isSafeInteger(m.id) && (m.id as number) > 0)
+        return { t: 'alliance', op: m.op, id: m.id as number };
+      if (m.op === 'setJoinMode' && keys.length === 3 && ALLIANCE_JOIN_MODES.includes(m.joinMode as AllianceJoinMode))
+        return { t: 'alliance', op: 'setJoinMode', joinMode: m.joinMode as AllianceJoinMode };
+      if (m.op === 'review' && keys.length === 4 && typeof m.accept === 'boolean' &&
+          Number.isSafeInteger(m.characterId) && (m.characterId as number) > 0)
+        return { t: 'alliance', op: 'review', characterId: m.characterId as number, accept: m.accept as boolean };
       if ((m.op === 'leave' || m.op === 'disband') && keys.length === 2)
         return { t: 'alliance', op: m.op };
       if ((m.op === 'kick' || m.op === 'appoint') && Number.isSafeInteger(m.characterId) && (m.characterId as number) > 0) {
@@ -784,7 +812,30 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
       if (m.op === 'war' && keys.length === 3 && Number.isSafeInteger(m.targetId) && (m.targetId as number) > 0)
         return { t: 'alliance', op: 'war', targetId: m.targetId as number };
       return null;
-    }    case 'mount':
+    }
+    case 'mail': {
+      const keys = Object.keys(m);
+      const positiveId = Number.isSafeInteger(m.id) && (m.id as number) > 0;
+      if ((m.op === 'sync' || m.op === 'read' || m.op === 'close' || m.op === 'claimAll') && keys.length === 2)
+        return { t: 'mail', op: m.op };
+      if (m.op === 'claim' && keys.length === 3 && positiveId)
+        return { t: 'mail', op: 'claim', id: m.id as number };
+      if (m.op === 'send' && keys.length === 6 && keys.every(key => ['t', 'op', 'toName', 'text', 'gold', 'itemIndexes'].includes(key))) {
+        if (typeof m.toName !== 'string' || !isValidUsername(m.toName.trim())) return null;
+        const text = m.text === '' ? '' : cleanPlatformText(m.text, MAIL_TEXT_MAX);
+        if (text === null) return null;
+        const gold = m.gold;
+        if (!Number.isSafeInteger(gold) || (gold as number) < 0 || (gold as number) > MAIL_MAX_GOLD) return null;
+        const indexes = m.itemIndexes;
+        if (!Array.isArray(indexes) || indexes.length > MAIL_MAX_ITEM_STACKS) return null;
+        if (!indexes.every(index => Number.isSafeInteger(index) && index >= 0 && index < BAG_SIZE)) return null;
+        if (new Set(indexes).size !== indexes.length) return null;
+        if (!text && (gold as number) === 0 && indexes.length === 0) return null;
+        return { t: 'mail', op: 'send', toName: m.toName.trim(), text, gold: gold as number, itemIndexes: indexes as number[] };
+      }
+      return null;
+    }
+    case 'mount':
       return typeof m.on === 'boolean' && Object.keys(m).length === 2 ? { t: 'mount', on: m.on } : null;
     case 'target': {
       if (!Number.isSafeInteger(m.id) || (m.id as number) < 0) return null;
@@ -861,8 +912,24 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
           (m.expectedEnhance as number) < 0 || (m.expectedEnhance as number) > ENHANCE_MAX)) return null;
       return { t: 'sell', item: m.item, count: m.count, index: m.index,
         ...(m.expectedEnhance === undefined ? {} : { expectedEnhance: m.expectedEnhance as number }) };
-    case 'ping':
-      return isFiniteNumber(m.c) ? { t: 'ping', c: m.c } : null;
+    case 'verifyReply': {
+      const picks = m.picks;
+      return Object.keys(m).length === 3 && Number.isSafeInteger(m.id) && (m.id as number) > 0 &&
+        Array.isArray(picks) && picks.length >= 1 && picks.length <= 8 &&
+        picks.every(pick => Number.isSafeInteger(pick) && pick > 0 && pick <= 999)
+        ? { t: 'verifyReply', id: m.id as number, picks: picks as number[] } : null;
+    }
+    case 'ping': {
+      if (!isFiniteNumber(m.c)) return null;
+      if (m.webdriver !== undefined && typeof m.webdriver !== 'boolean') return null;
+      if (m.human !== undefined && typeof m.human !== 'boolean') return null;
+      if (m.webdriver === undefined && m.human === undefined) return { t: 'ping', c: m.c };
+      return {
+        t: 'ping', c: m.c,
+        ...(m.webdriver === undefined ? {} : { webdriver: m.webdriver }),
+        ...(m.human === undefined ? {} : { human: m.human }),
+      };
+    }
     default:
       return null;
   }

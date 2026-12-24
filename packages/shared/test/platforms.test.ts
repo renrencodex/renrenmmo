@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ALLIANCE_NAME_MAX, ALLIANCE_TAG_MAX, BOUNTY_DESC_MAX, BOUNTY_TITLE_MAX,
-  cleanPlatformText, marketSellerIncome, marketTotalCost, readPlatformStack,
+  ALLIANCE_NAME_MAX, ALLIANCE_TAG_MAX, BOUNTY_DESC_MAX, BOUNTY_TITLE_MAX, MAIL_MAX_GOLD, MAIL_TEXT_MAX,
+  cleanPlatformText, mailGoldFee, mailGoldNet, marketSellerIncome, marketTotalCost, readPlatformStack,
   validAllianceName, validAllianceTag, validPlatformPrice,
 } from '../src/platforms';
 import { decodeClientMsg } from '../src/protocol';
@@ -13,6 +13,16 @@ describe('平台共享规则', () => {
     expect(marketTotalCost(1)).toBe(2);
     expect(marketSellerIncome(1)).toBe(0);
     expect(marketSellerIncome(99)).toBe(94);
+  });
+
+  it('邮箱手续费向上取整且净额不为负', () => {
+    expect(mailGoldFee(1000)).toBe(80);
+    expect(mailGoldNet(1000)).toBe(920);
+    expect(mailGoldFee(1)).toBe(1);
+    expect(mailGoldNet(1)).toBe(0);
+    expect(mailGoldFee(10)).toBe(1);
+    expect(mailGoldNet(10)).toBe(9);
+    expect(mailGoldFee(0)).toBe(0);
   });
 
   it('联盟名称、简称和平台文本校验拒绝不可见字符与过长输入', () => {
@@ -56,7 +66,40 @@ describe('平台共享规则', () => {
     expect(decodeClientMsg(JSON.stringify({ t: 'alliance', op: 'join', id: 1 }))).toEqual({ t: 'alliance', op: 'join', id: 1 });
     expect(decodeClientMsg(JSON.stringify({ t: 'alliance', op: 'leave' }))).toEqual({ t: 'alliance', op: 'leave' });
     expect(decodeClientMsg(JSON.stringify({ t: 'alliance', op: 'chat', text: '' }))).toBeNull();
-    expect(decodeClientMsg(JSON.stringify({ t: 'platform', op: 'claimItem', index: 79 }))).toEqual({ t: 'platform', op: 'claimItem', index: 79 });
-    expect(decodeClientMsg(JSON.stringify({ t: 'platform', op: 'claimItem', index: 80 }))).toBeNull();
+    expect(decodeClientMsg(JSON.stringify({ t: 'alliance', op: 'create', name: '测试盟', tag: '测试', joinMode: 'approval' })))
+      .toEqual({ t: 'alliance', op: 'create', name: '测试盟', tag: '测试', motto: '', joinMode: 'approval' });
+    expect(decodeClientMsg(JSON.stringify({ t: 'alliance', op: 'create', name: '测试盟', tag: '测试', motto: '', joinMode: 'open' })))
+      .toEqual({ t: 'alliance', op: 'create', name: '测试盟', tag: '测试', motto: '', joinMode: 'open' });
+    expect(decodeClientMsg(JSON.stringify({ t: 'alliance', op: 'create', name: '测试盟', tag: '测试', joinMode: 'other' }))).toBeNull();
+    expect(decodeClientMsg(JSON.stringify({ t: 'alliance', op: 'cancelJoin', id: 3 }))).toEqual({ t: 'alliance', op: 'cancelJoin', id: 3 });
+    expect(decodeClientMsg(JSON.stringify({ t: 'alliance', op: 'setJoinMode', joinMode: 'approval' })))
+      .toEqual({ t: 'alliance', op: 'setJoinMode', joinMode: 'approval' });
+    expect(decodeClientMsg(JSON.stringify({ t: 'alliance', op: 'review', characterId: 5, accept: true })))
+      .toEqual({ t: 'alliance', op: 'review', characterId: 5, accept: true });
+    expect(decodeClientMsg(JSON.stringify({ t: 'alliance', op: 'review', characterId: 5, accept: 'yes' }))).toBeNull();
+    expect(decodeClientMsg(JSON.stringify({ t: 'platform', op: 'sync' }))).toEqual({ t: 'platform', op: 'sync' });
+    expect(decodeClientMsg(JSON.stringify({ t: 'platform', op: 'claimItem', index: 79 }))).toBeNull();
+    expect(decodeClientMsg(JSON.stringify({ t: 'mail', op: 'sync' }))).toEqual({ t: 'mail', op: 'sync' });
+    expect(decodeClientMsg(JSON.stringify({ t: 'mail', op: 'claimAll' }))).toEqual({ t: 'mail', op: 'claimAll' });
+    expect(decodeClientMsg(JSON.stringify({
+      t: 'mail', op: 'send', toName: '收件人_1', text: '你好', gold: 1000, itemIndexes: [0, 39],
+    }))).toEqual({
+      t: 'mail', op: 'send', toName: '收件人_1', text: '你好', gold: 1000, itemIndexes: [0, 39],
+    });
+    expect(decodeClientMsg(JSON.stringify({
+      t: 'mail', op: 'send', toName: '收件人', text: '', gold: 0, itemIndexes: [],
+    }))).toBeNull();
+    expect(decodeClientMsg(JSON.stringify({
+      t: 'mail', op: 'send', toName: '收件人', text: '', gold: 0, itemIndexes: [0, 0],
+    }))).toBeNull();
+    expect(decodeClientMsg(JSON.stringify({
+      t: 'mail', op: 'send', toName: '收件人', text: '', gold: 0, itemIndexes: [0, 1, 2, 3],
+    }))).toBeNull();
+    expect(decodeClientMsg(JSON.stringify({
+      t: 'mail', op: 'send', toName: '收件人', text: '字'.repeat(MAIL_TEXT_MAX + 1), gold: 0, itemIndexes: [],
+    }))).toBeNull();
+    expect(decodeClientMsg(JSON.stringify({
+      t: 'mail', op: 'send', toName: '收件人', text: '', gold: MAIL_MAX_GOLD + 1, itemIndexes: [],
+    }))).toBeNull();
   });
 });

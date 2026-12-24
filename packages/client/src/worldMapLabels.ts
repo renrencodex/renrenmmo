@@ -1,5 +1,5 @@
 import { mapFont } from './mapFonts';
-import { FOREST_SITES, IRON_ISLE, bridgeCenter, habitatCenter, LAKES, MOUNTAINS, villageAt, villagePositions } from '@mmo/shared';
+import { FOREST_SITES, IRON_ISLE, bridgeCenter, habitatCenter, LAKES, MOUNTAINS, serviceVillages, villageAt } from '@mmo/shared';
 import type { GameMap, Point, WorldObject } from '@mmo/shared';
 import type { QuestMarker } from './minimap';
 import { hitMineMarker, isSilver, layoutMineMarkers, mapResources, markerBounds, NORMAL_DETAIL_SCALE, type MineMarker, type ResourceFilter } from './mineMarkers';
@@ -78,7 +78,7 @@ export function paintMapLabels(ctx: CanvasRenderingContext2D, map: GameMap, side
       markers.push(marker);
     }
   };
-  const villages = villagePositions(map.size);
+  const villages = serviceVillages(map.size);
   const icon = (p: Point, draw: (c: CanvasRenderingContext2D) => void, factor = unit) => {
     ctx.save(); ctx.translate(p.x, p.z); ctx.scale(factor, factor); draw(ctx); ctx.restore();
   };
@@ -129,7 +129,8 @@ export function paintMapLabels(ctx: CanvasRenderingContext2D, map: GameMap, side
     }
     ctx.setLineDash([]);
     // 先保留所有桥和村庄的真实位置，再排文字，避免先排的地名压到相邻图标。
-    const crossings = map.bridges.filter(b => !b.span?.endsWith('Side') || scale >= .6).map(bridge => {
+    const crossings = map.bridges.filter(b => (!villages.some(v => v.name === '归桥城') || b.id !== 'middle')
+      && (!b.span?.endsWith('Side') || scale >= .6)).map(bridge => {
       const p = project(bridgeCenter(bridge));
       const k = Math.max(bridge.span ? Math.min(unit, scale * 1.5) : unit, Math.min(2, bridge.w * scale / 22));
       if (bridge.span?.endsWith('Main') && scale < .4) {

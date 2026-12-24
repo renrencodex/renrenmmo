@@ -3,7 +3,8 @@ import type { Biome, Discovery } from './worldLayout';
 import type { GameMap } from './map';
 import { Terrain, riverBank } from './map';
 import type { Point } from './pathfinding';
-import { FACTIONS, villagePositions } from './villages';
+import { FACTIONS, capitalServicePoint, serviceVillages, villagePositions } from './villages';
+import { CAPITAL_CITY } from './capital';
 import type { Faction } from './villages';
 import type { ChestKind } from './interactions';
 import { SAFE_ZONE_RADIUS } from './constants';
@@ -165,13 +166,24 @@ export function placeWorldSites(map: GameMap, reserved: Uint8Array): WorldSites 
       });
     }
   };
-  for (const v of villages) {
-    const stall = map.obstacles
-      .filter((o) => o.kind === 'stall')
-      .sort((a, b) => Math.hypot(a.x - v.x, a.z - v.z) - Math.hypot(b.x - v.x, b.z - v.z))[0];
+  for (const v of serviceVillages(map.size)) {
+    if (capitalServicePoint(map.size)) {
+      // 并城后的铁匠炉直接安在铁匠铺屋里后墙正中，交互点放在屋内过道。
+      const house = CAPITAL_CITY.houses.stonewatch_northwest;
+      add(
+        { id: `forge_${v.faction}`, kind: 'forge', name: '归桥城铁匠', model: 'Anvil_Log', faction: v.faction },
+        { x: house.x + 2.5, z: house.z + 1.5 },
+      );
+      objects[objects.length - 1].at = { x: house.x + 3.5, z: house.z + 2.5 };
+      continue;
+    }
+    // 旧小图仍把铁匠炉放在靠西的摊位，避免两个铁炉和名牌叠在同一广场。
+    const stalls = map.obstacles.filter((o) => o.kind === 'stall')
+      .sort((a, b) => a.x - b.x);
+    const stall = stalls[0];
     if (!stall) throw new Error('村庄缺少铁匠摊位');
     add(
-      { id: `forge_${v.faction}`, kind: 'forge', name: '村庄铁匠', model: 'Anvil_Log', faction: v.faction },
+      { id: `forge_${v.faction}`, kind: 'forge', name: '归桥城铁匠', model: 'Anvil_Log', faction: v.faction },
       { x: stall.x + stall.w / 2, z: stall.z + stall.d - 0.5 },
     );
   }

@@ -9,6 +9,7 @@ import type { Server as NetServer } from 'node:net';
 import { performance, PerformanceObserver } from 'node:perf_hooks';
 import {
   CHAT_VERSION,
+  CLOSE_ANTI_CHEAT,
   CLOSE_AUTH_FAILED,
   CLOSE_MAP_MISMATCH,
   CLOSE_PASSWORD_CHANGED,
@@ -30,6 +31,7 @@ import {
 } from '@mmo/shared';
 import type { CharacterProfile } from '@mmo/shared';
 import { AccountEntries, canReplaceConnection, EntryGate, type EntryIntent } from './accountEntries';
+import { AntiCheat, type StoredAccount } from './antiCheat';
 import { Auth } from './auth';
 import { listenAdminNotices } from './adminNotice';
 import type { Session } from './auth';
@@ -47,7 +49,7 @@ import { DragonConflictError, loadDragonCycle, loadDragonRewards } from './drago
 import { errorText } from './errors';
 import { createHttpHandler } from './http';
 import { loadChestStates, loadLootStacks } from './pvpLoot';
-import { connectRedis } from './redis';
+import { connectRedis, KEY_PREFIX } from './redis';
 import { loadStaticFiles } from './static';
 import { World } from './world';
 import type { Connection, PlayerState } from './world';
@@ -110,6 +112,24 @@ async function main(): Promise<void> {
   const redis = await connectRedis(config.redisUrl);
 
   const auth = new Auth(pool, redis);
+  const antiCheat = new AntiCheat({
+    enabled: config.antiCheat,
+    store: {
+      async load(accountId) {
+        const raw = await redis.get(`${KEY_PREFIX}anticheat:${accountId}`);
+        if (!raw) return null;
+        try {
+          return JSON.parse(raw) as StoredAccount;
+        } catch {
+          return null;
+        }
+      },
+      async save(accountId, record) {
+        await redis.set(`${KEY_PREFIX}anticheat:${accountId}`, JSON.stringify(record),
+          { expiration: { type: 'EX', value: 30 * 24 * 60 * 60 } });
+      },
+    },
+  });
   const characters = new CharacterStore(pool, config.saveConcurrency);
   const platformWriter = new PlatformStateWriter(pool);
   const findChatCharacter = (name: string) => characters.findChatCharacterId(name);
@@ -196,6 +216,7 @@ async function main(): Promise<void> {
     if (player) {
       world.interactions.abort(player.playerId);
       world.leave(player.playerId);
+      antiCheat.detach(player.accountId, performance.now(), false);
       online.delete(player.accountId); detached.delete(player);
       saveBuckets[characterId % SAVE_BUCKETS].delete(player);
       if (player.client) { player.client.player = null; player.client.ws.close(1012, '采集或宝箱状态已更新，请重新进入'); }
@@ -267,6 +288,7 @@ async function main(): Promise<void> {
   function removeFromWorld(player: OnlinePlayer): void {
     const state = world.getSaveState(player.playerId);
     world.leave(player.playerId);
+    antiCheat.detach(player.accountId, performance.now(), !shuttingDown);
     if (state) characters.markDirty(player.characterId, toSave(state));
     online.delete(player.accountId);
     saveBuckets[player.characterId % SAVE_BUCKETS].delete(player);
@@ -298,6 +320,17 @@ async function main(): Promise<void> {
     void auth.syncConnectedSessions(sessions)
       .catch(err => console.error(`[auth] 检查账号禁用状态失败：${errorText(err)}`))
       .finally(() => { checkingAccounts = false; });
+  }, 1000);
+
+  const antiCheatTimer = setInterval(() => {
+    if (shuttingDown) return;
+    const now = performance.now();
+    for (const event of antiCheat.tick(now)) {
+      const client = online.get(event.accountId)?.client;
+      if (!client) continue;
+      if (event.action === 'verify') client.conn.send(event.msg);
+      else client.ws.close(event.code, event.reason);
+    }
   }, 1000);
 
   // ---- 进入世界 ----
@@ -361,6 +394,9 @@ async function main(): Promise<void> {
     client.player = existing;
     detached.delete(existing);
     world.reconnect(existing.playerId, client.conn, performance.now());
+    const pending = antiCheat.resume(existing.accountId, existing.characterId,
+      client.ws.transport ?? { browser: true }, performance.now());
+    if (pending) client.conn.send(pending);
   }
 
   async function enter(client: Client, token: string): Promise<void> {
@@ -374,6 +410,11 @@ async function main(): Promise<void> {
           return;
         }
         client.session = session;
+        await antiCheat.ensureLoaded(session.accountId);
+        if (antiCheat.isLocked(session.accountId)) {
+          client.ws.close(CLOSE_ANTI_CHEAT, 'anti-cheat lock');
+          return;
+        }
         await enterAccount(client, session);
       });
       if (!accepted) client.ws.close(CLOSE_SERVER_FULL, 'server full');
@@ -403,6 +444,11 @@ async function main(): Promise<void> {
     const { accountId, characterId } = session;
     return entries.run(accountId, existing => resume(client, session, existing), async () => {
       if (!canEnter(client, session)) return;
+      await antiCheat.ensureLoaded(accountId);
+      if (antiCheat.isLocked(accountId)) {
+        client.ws.close(CLOSE_ANTI_CHEAT, 'anti-cheat lock');
+        return;
+      }
       if (creation) {
         const { profile, choice } = creation;
         if (client.reshape && choice) {
@@ -469,6 +515,7 @@ async function main(): Promise<void> {
     };
     client.player = player;
     online.set(session.accountId, player);
+    antiCheat.attach(session.accountId, session.characterId, client.ws.transport ?? { browser: true }, performance.now());
     saveBuckets[session.characterId % SAVE_BUCKETS].add(player);
   }
 
@@ -556,6 +603,7 @@ async function main(): Promise<void> {
       chat: world.chat.stats,
       growth: world.growth.totals,
       monsterPathfinds: world.monsterPathfinds,
+      antiCheat: antiCheat.statsSnapshot(),
     };
   }
 
@@ -569,6 +617,19 @@ async function main(): Promise<void> {
     clients.add(client);
     function message(msg: Intent, now: number) {
       if (shuttingDown || !ws.open) return;
+      if (msg.t === 'verifyReply') {
+        if (client.player) {
+          const outcome = antiCheat.reply(client.player.accountId, msg, now);
+          if (outcome.action === 'kick') ws.close(outcome.code, outcome.reason);
+        }
+        return;
+      }
+      if (client.player) {
+        const outcome = antiCheat.observe(client.player.accountId, msg, now);
+        if (outcome.action === 'verify') { client.conn.send(outcome.msg); return; }
+        if (outcome.action === 'kick') { ws.close(outcome.code, outcome.reason); return; }
+        if (outcome.action === 'block') return;
+      }
       switch (msg.t) {
         case 'duelInvite':
         case 'duelReply':
@@ -666,6 +727,7 @@ async function main(): Promise<void> {
         case 'market':
         case 'bounty':
         case 'alliance':
+        case 'mail':
           if (client.player) world.platformAction(client.player.playerId, msg);
           break;
         case 'partySync':
@@ -868,6 +930,7 @@ async function main(): Promise<void> {
     clearInterval(statsTimer);
     clearInterval(autosaveTimer);
     clearInterval(accountStatusTimer);
+    clearInterval(antiCheatTimer);
     gcObserver.disconnect();
     world.stopReplication();
     compute.close();

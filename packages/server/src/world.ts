@@ -149,7 +149,7 @@ import {
   MONTHLY_GOAL_WEEKS, MOUNT_SPEED_FACTOR, NEWYEAR_FORTUNES, NEWYEAR_SHOP, NEWYEAR_SIGN_REWARDS, NEWYEAR_TASKS, NEWYEAR_WORLD_TIERS,
   WEEKLY_BONUS_THRESHOLDS, achievementKey, achievementTierReady, beijingDayKey, beijingMonthKey,
   createDailyState, creditEvent, dailyChestReady, frameUnlocked, imprintMilestoneReady, milestoneAvailable,
-  mountOwned, newYearFortuneIndex, newYearReadyTaskIndexes, newYearReadyTaskPoints, newYearShopOwned, newYearSignDay, newYearTaskReady, newyearActive, readMonthlyState, refreshNewYearDay, refreshStreak, titleUnlocked,
+  mountOwned, newYearFortuneIndex, newYearReadyTaskIndexes, newYearReadyTaskPoints, newYearShopOwned, newYearSignDay, newYearTaskReady, newyearClosedReason, readMonthlyState, refreshNewYearDay, refreshStreak, titleUnlocked,
   touchActiveDay, weekKey,
 } from '@mmo/shared';
 import type { FestivalErrorReason, FestivalOp, FestivalReward } from '@mmo/shared';
@@ -842,6 +842,7 @@ export class World {
     this.entities.set(id, player);
     if (profile?.respawning) this.military.respawn(player, now);
     this.sendWelcome(player, now);
+    this.platforms.playerJoined(player);
     this.view.addToView(player);
     this.parties.online(player, now);
     this.grantPendingDragonRewards(player, now);
@@ -906,6 +907,7 @@ export class World {
     // 新客户端的目标序号从 0 开始，旧连接的受击提示不能延续到新会话。
     p.targetSeq = undefined;
     this.sendWelcome(p, now);
+    this.platforms.playerJoined(p);
     this.sendSetState(p, now);
     const cell = this.aoi.cellOf(id);
     if (cell !== undefined) {
@@ -1786,6 +1788,7 @@ export class World {
     this.refreshFestivalClock(p, now);
     const meta = p.quests.meta;
     const ny = p.quests.newyear;
+    const newyearClosed = newyearClosedReason(now);
     switch (op) {
       case 'dailyGoal': {
         const def = a === undefined ? undefined : DAILY_GOALS[a];
@@ -1870,7 +1873,7 @@ export class World {
         return true;
       }
       case 'newyearSign': {
-        if (!newyearActive(now)) return fail('eventEnded');
+        if (newyearClosed) return fail(newyearClosed);
         const day = newYearSignDay(now);
         const reward = day >= 0 ? NEWYEAR_SIGN_REWARDS[day] : undefined;
         if (!reward) return fail('signEnded');
@@ -1883,7 +1886,7 @@ export class World {
         return true;
       }
       case 'newyearFortune': {
-        if (!newyearActive(now)) return fail('eventEnded');
+        if (newyearClosed) return fail(newyearClosed);
         const day = newYearFortuneIndex(now);
         const fortune = day >= 0 ? NEWYEAR_FORTUNES[day] : undefined;
         if (!fortune) return fail('signEnded');
@@ -1896,7 +1899,7 @@ export class World {
         return true;
       }
       case 'newyearTask': {
-        if (!newyearActive(now)) return fail('eventEnded');
+        if (newyearClosed) return fail(newyearClosed);
         const task = a === undefined ? undefined : NEWYEAR_TASKS[a];
         if (a === undefined || !task) return fail('unavailable');
         if (ny.taskClaimed.includes(a)) return fail('claimed');
@@ -1908,7 +1911,7 @@ export class World {
         return true;
       }
       case 'newyearClaimAll': {
-        if (!newyearActive(now)) return fail('eventEnded');
+        if (newyearClosed) return fail(newyearClosed);
         const ready = newYearReadyTaskIndexes(ny);
         if (!ready.length) return fail(ny.taskClaimed.length >= NEWYEAR_TASKS.length ? 'claimed' : 'notReady');
         const sparks = newYearReadyTaskPoints(ny);
@@ -1919,7 +1922,7 @@ export class World {
         return true;
       }
       case 'newyearShop': {
-        if (!newyearActive(now)) return fail('eventEnded');
+        if (newyearClosed) return fail(newyearClosed);
         const item = a === undefined ? undefined : NEWYEAR_SHOP[a];
         if (a === undefined || !item) return fail('unavailable');
         if (item.unique && newYearShopOwned(ny, item.id)) return fail('claimed');
@@ -1947,7 +1950,7 @@ export class World {
         return true;
       }
       case 'newyearWorld': {
-        if (!newyearActive(now)) return fail('eventEnded');
+        if (newyearClosed) return fail(newyearClosed);
         const tier = a === undefined ? undefined : NEWYEAR_WORLD_TIERS[a];
         if (a === undefined || !tier) return fail('unavailable');
         if (ny.worldClaimed.includes(a)) return fail('claimed');
@@ -2992,7 +2995,7 @@ export class World {
     habitat?: MonsterHabitat, elite = false, relicGuard = false): number {
     const id = this.nextId++;
     const definition = MONSTERS[monsterKind];
-    const safeLevel = Math.max(definition.minLevel, Math.min(elite ? 30 : definition.maxLevel, Math.floor(level)));
+    const safeLevel = Math.max(definition.minLevel, Math.min(30, Math.floor(level)));
     const maxHp = monsterMaxHp(monsterKind, safeLevel);
     const monster: Monster = {
       kind: 'monster',
@@ -5230,7 +5233,7 @@ export class World {
 function withSafeZonesBlocked(map: GameMap, villages: readonly Village[]): GameMap {
   const size = map.size;
   const blocked = map.blocked.slice();
-  const reach = Math.ceil(SAFE_ZONE_RADIUS) + 1;
+  const reach = Math.max(Math.ceil(SAFE_ZONE_RADIUS) + 1, 52);
   for (const { x, z } of villages) {
     for (let cz = Math.max(0, z - reach); cz <= Math.min(size - 1, z + reach); cz++) {
       for (let cx = Math.max(0, x - reach); cx <= Math.min(size - 1, x + reach); cx++) {
