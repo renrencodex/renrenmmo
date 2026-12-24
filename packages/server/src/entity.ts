@@ -91,6 +91,8 @@ export interface Player extends EntityBase {
   publishedHonor: string;
   publishedMerit: { balance: number; earned: number };
   awaitingWarehouse?: true;
+  /** 当前骑乘的坐骑；脱战、站定才可上下马，移动时提供速度加成。 */
+  mount?: import('@mmo/shared').MountId;
   relicId?: string;
   relicUntil?: number;
   firearm: FirearmState;

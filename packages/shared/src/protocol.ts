@@ -49,6 +49,8 @@ import { RUNE_CANDIDATES, RUNE_RECIPES, readRune, readRuneTarget } from './runes
 import { THREAT_STATE_TOP } from './threat';
 import type { RuneErrorReason, RunePouch, RuneTarget } from './runes';
 import type { SetFxKind, SetId } from './sets';
+import { FESTIVAL_OPS } from './festival';
+import type { FestivalErrorReason, FestivalOp, FrameId, MountId, TitleId } from './festival';
 
 /** 会走会打的实体。 */
 export type CharacterKind = 'player' | 'monster';
@@ -132,6 +134,11 @@ export interface CharacterInfo {
   equipment?: Equipment;
   /** 和 equipment 对齐的强化等级。 */
   equipmentEnhance?: EnhanceMap;
+  /** 玩家当前骑乘的新年坐骑；省略表示未骑乘。 */
+  mount?: MountId;
+  /** 佩戴的头像框与称号，供头顶名牌和人物面板显示。 */
+  frame?: FrameId;
+  title?: TitleId;
 }
 
 /** 地上的物品进入视野时下发的信息。它不会动，所以不出现在快照里，消失时和其他实体一样收到 leave。 */
@@ -332,6 +339,10 @@ export type ClientMsg =
   /** 每周悬赏：接取、放弃、交付都在本村悬赏官旁进行。 */
   | { t: 'weekly'; action: 'accept' | 'abandon' | 'turnIn'; offerId: number }
   | { t: 'weeklyRefresh' }
+  /** 盼头与元旦活动：按 op 领取对应奖励，a/b 为列表下标。 */
+  | { t: 'festival'; op: FestivalOp; a?: number; b?: number }
+  /** 上马或下马；服务端复核存活、脱战与是否已拥有坐骑。 */
+  | { t: 'mount'; on: boolean }
   /** 两种持续方向输入使用相同的收包计时，点地和追击不带标记。 */
   | { t: 'moveTo'; x: number; z: number; keyboard?: true; joystick?: true }
   /** id 为 0 表示取消攻击。stopMove 表示这次点选还要取消先前的跑跳续行。 */
@@ -422,6 +433,13 @@ export type ServerMsg =
   | { t: 'quests'; state: QuestSnapshot }
   | { t: 'storyError'; chapter: number; reason: StoryErrorReason }
   | { t: 'weeklyError'; reason: WeeklyErrorReason; offerId?: number }
+  | { t: 'festivalError'; reason: FestivalErrorReason }
+  /** 全服积分点亮进度；所有在线玩家收到同一数值（字段沿用 sparks）。 */
+  | { t: 'festivalWorld'; sparks: number }
+  /** 骑乘状态变化，可靠广播给视野内的玩家。 */
+  | { t: 'mountState'; id: number; mount: MountId | null }
+  /** 佩戴的头像框与称号变化。 */
+  | { t: 'styleState'; id: number; frame: FrameId | null; title: TitleId | null }
   | ({ t: 'skillState' } & SkillState)
   | { t: 'skillError'; skill: SkillId; reason: SkillErrorReason; busyReason?: SkillBusyReason }
   | { t: 'combatMotion'; id: number; motion: CombatMotion }
@@ -656,6 +674,17 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
         : null;
     case 'weeklyRefresh':
       return Object.keys(m).length === 1 ? { t: 'weeklyRefresh' } : null;
+    case 'festival': {
+      if (typeof m.op !== 'string' || !FESTIVAL_OPS.includes(m.op as FestivalOp)) return null;
+      if (Object.keys(m).some((key) => key !== 't' && key !== 'op' && key !== 'a' && key !== 'b')) return null;
+      for (const value of [m.a, m.b]) {
+        if (value !== undefined && (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > 1000)) return null;
+      }
+      return { t: 'festival', op: m.op as FestivalOp,
+        ...(m.a !== undefined ? { a: m.a as number } : {}), ...(m.b !== undefined ? { b: m.b as number } : {}) };
+    }
+    case 'mount':
+      return typeof m.on === 'boolean' && Object.keys(m).length === 2 ? { t: 'mount', on: m.on } : null;
     case 'target': {
       if (!Number.isSafeInteger(m.id) || (m.id as number) < 0) return null;
       if (m.seq !== undefined && (!Number.isSafeInteger(m.seq) || (m.seq as number) <= 0)) return null;
@@ -831,3 +860,4 @@ function isBagIndex(v: unknown): v is number {
 function isTradeCount(v: unknown): v is number {
   return Number.isSafeInteger(v) && (v as number) >= 1 && (v as number) <= MAX_TRADE_COUNT;
 }
+

@@ -40,7 +40,7 @@
 
 源码字体在图鉴项目中按 [上游版本与许可](../THIRD_PARTY_NOTICES.md#中文字体与符号) 固定。游戏使用派生名 Renren Serif、Renren Sans 和 Renren Symbols。样式和 [清单](../packages/client/src/assets/fonts/manifest.json) 在 `packages/client/src/assets/fonts/`，授权文件在 `packages/client/public/licenses/fonts/`。
 
-按 `unicode-range` 拆成互不重复的三组。登录页只预载两套首屏字库。进入世界后按需加载常规用字，其中包括章节标题与调查点。剧情专有文字在实际显示时加载。玩家输入也可能命中任一分包。两套 Noto 子集只补齐「⚔♜✦➶▴▾」，当前由 Vite 内联进 CSS。其余字体 URL 由 Vite 加入文件摘要。浏览器使用 `font-display: swap`，下载慢、失败或玩家姓名和消息超出字库时由设备上的字体接替。
+按 `unicode-range` 拆成互不重复的三组。登录页只预载两套首屏字库。进入世界后按需加载常规用字，其中包括章节标题与调查点。剧情专有文字在实际显示时加载。玩家输入也可能命中任一分包。两套 Noto 子集只补齐「⚔♜✦➶▴▾」以及盼头与元旦面板使用的「◈☀⚒❖」，当前由 Vite 内联进 CSS。图鉴仓库 `scripts/fonts/sources.json` 的 symbols / symbols2 来源需包含这些新增符号，重建后用 `pnpm fonts:verify` 逐字节比对。其余字体 URL 由 Vite 加入文件摘要。浏览器使用 `font-display: swap`，下载慢、失败或玩家姓名和消息超出字库时由设备上的字体接替。
 
 登录页的安卓下载卡片和页底许可链接使用首屏字库。标题使用 `--font-display`，扫码提示、下载按钮和许可链接使用 `--font-ui`。卡片中的二维码是独立 PNG，扫码提示和按钮文案均为 HTML 文本。「关于」中的商业运营说明使用常规字库。修改许可入口时，需在手机横竖屏确认链接可点并能打开三份协议全文。
 

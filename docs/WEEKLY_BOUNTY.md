@@ -1,6 +1,6 @@
 # 每周悬赏
 
-每周悬赏是本村悬赏官每周一 0 点（北京时间）给出的 6 条固定任务，取代原来的每日三条悬赏与本周悬赏积分轨道。旧版每日悬赏及积分轨道中尚未领取的奖励不再提供领取入口。6 条全部可接，可以一趟打完、一趟交完；交付时直接发放该条奖励，没有积分与里程碑。
+每周悬赏是本村悬赏官每周一 0 点（北京时间）给出的 6 条固定任务，取代原来的每日三条悬赏与本周悬赏积分轨道。旧版每日悬赏及积分轨道中尚未领取的奖励不再提供领取入口。6 条全部可接，可以一趟打完、一趟交完；交付时直接发放该条奖励，悬赏官处不再另设积分与里程碑。交付 3 单和 6 单的追加回馈在「盼头 → 悬赏」领取，见下文。
 
 ## 规则
 
@@ -48,6 +48,19 @@
 
 按同一级别接满六条估算，5–9 级约得一级经验的 26%，10–14 级约 42%，两段均可得 84 功勋。15 级起三档各两条，普通全清合计约 50% 经验、`780 + 42 × 等级` 金币、32 枚徽记、96 功勋和最多 3 份余烬。若一条Ⅲ档换成猎首，合计约 53% 经验和 102 功勋。已接的旧版悬赏保留原奖励，跨周遗留按交付时等级重算Ⅰ档且无余烬。
 
+## 追加回馈与月度大礼
+
+交付记录同时写入「盼头 → 悬赏」，可手动领取两档追加奖励（与悬赏官处的全清功勋/余烬同时存在，不互相替代）：
+
+| 本周已交付 | 追加奖励 |
+| --- | --- |
+| 3 单 | `140 + 6 × 等级` 金币、3 枚战技徽记 |
+| 6 单 | `260 + 10 × 等级` 金币、5 枚战技徽记、1 份龙心余烬 |
+
+- 每条阈值每周只能领取一次，记录在 `QuestState.weekly.bonusClaimed`；跨周清空。
+- 领取 6 单大礼时会把本周记入 `QuestState.meta.monthly.weeks`。同一自然月（北京时间）累计完成 2 周后，可在「盼头 → 晨钟」底部领取月度大礼：888 金币、8 枚战技徽记、2 份龙心余烬、赤金钥匙 ×1、锻铁锭 ×3。每月只能领取一次。周常追加与月度大礼不额外发活动积分，活动积分只来自元旦每日活动任务。
+- 完整盼头与活动规则见[盼头与元旦活动](NEWYEAR_FESTIVAL.md)。
+
 ## 悬赏官
 
 - 两村各一名，名称统一为「悬赏官」，位置 `bountyOfficerPosition(size, faction) = 村心 + (石溪 −6.5／晨渡 +6.5, +5.5)`，在出生空地内，距告示牌 6.5 米。
@@ -56,7 +69,7 @@
 
 ## 状态与存档
 
-- `QuestState.weekly` 保存周起点、六个槽位的版本号与生成等级、已接任务、上周遗留、已放弃槽位、已交付编号、刷新次数与全清状态。
+- `QuestState.weekly` 保存周起点、六个槽位的版本号与生成等级、已接任务、上周遗留、已放弃槽位、已交付编号、刷新次数、全清状态和追加奖励领取档位（`bonusClaimed`）；月度全清记录在 `QuestState.meta.monthly`。
 - 已接任务在接取时冻结整份任务（`offer`），跨周、升级和刷新都不会改变它。
 - 任务编号 `offerId = revision × 6 + slot + 1`；刷新、跨周、升级都会递增版本号，旧页面迟到的请求自然失效。
 - 状态仍写入 `characters.quests` JSONB，全清军功单独记录在迁移 030 的军功明细表；旧档的 `daily` 与 `bounty` 字段读档时忽略，写回时自然消失。
@@ -88,11 +101,12 @@
 - 手机横竖屏都把操作按钮放在每条悬赏的进度和奖励下方，长列表可在日志内上下滑动。
 - 服务端拒绝时在面板下方显示原因，不改变任何任务状态。
 - 巡查任务把未走完的巡查点加入地图任务标记。
+- 每周悬赏的追加奖励和月度大礼在独立的「盼头」面板「悬赏 / 晨钟」页领取，详见[盼头与元旦活动](NEWYEAR_FESTIVAL.md)。
 
 ## 文件
 
-- 共享模型与生成：`packages/shared/src/weekly.ts`、`packages/shared/src/quests.ts`
+- 共享模型与生成：`packages/shared/src/weekly.ts`、`packages/shared/src/quests.ts`、`packages/shared/src/festival.ts`
 - 协议：`packages/shared/src/protocol.ts`
 - 服务端：`packages/server/src/world.ts`、`packages/server/src/index.ts`、`packages/server/src/relicTransport.ts`
-- 客户端：`packages/client/src/questView.ts`、`packages/client/src/game.ts`、`packages/client/src/style.css`
+- 客户端：`packages/client/src/questView.ts`、`packages/client/src/festivalPanel.ts`、`packages/client/src/game.ts`、`packages/client/src/style.css`
 - 测试：`packages/shared/test/weekly.test.ts`、`packages/server/test/weekly.test.ts`、`packages/client/test/questWeekly.test.ts`

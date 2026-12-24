@@ -144,6 +144,15 @@ import {
   villagePositions,
 } from '@mmo/shared';
 import { addRune, readRunePouch, socketProblem, socketRune, unsocketProblem, unsocketRune } from '@mmo/shared';
+import {
+  ACHIEVEMENTS, DAILY_CHEST_REWARDS, DAILY_GOALS, DAILY_STREAK_MILESTONES, IMPRINT_MILESTONES,
+  MONTHLY_GOAL_WEEKS, MOUNT_SPEED_FACTOR, NEWYEAR_FORTUNES, NEWYEAR_SHOP, NEWYEAR_SIGN_REWARDS, NEWYEAR_TASKS, NEWYEAR_WORLD_TIERS,
+  WEEKLY_BONUS_THRESHOLDS, achievementKey, achievementTierReady, beijingDayKey, beijingMonthKey,
+  createDailyState, creditEvent, dailyChestReady, frameUnlocked, imprintMilestoneReady, milestoneAvailable,
+  mountOwned, newYearFortuneIndex, newYearReadyTaskIndexes, newYearReadyTaskPoints, newYearShopOwned, newYearSignDay, newYearTaskReady, newyearActive, readMonthlyState, refreshNewYearDay, refreshStreak, titleUnlocked,
+  touchActiveDay, weekKey,
+} from '@mmo/shared';
+import type { FestivalErrorReason, FestivalOp, FestivalReward } from '@mmo/shared';
 import type { RuneErrorReason, RunePouch, RuneTarget } from '@mmo/shared';
 import {
   addThreat, chooseThreatTarget, decayThreat, HEAL_THREAT_RATIO_ATTACKED, HEAL_THREAT_RATIO_OTHER,
@@ -334,6 +343,8 @@ export class World {
   private dragonLastEngagedAt: number | null = null;
   /** 本轮刷新是否已经预告过。 */
   private dragonWarned = false;
+  /** 全服积分累计：活动期间所有玩家获得积分都会推进，用于全服点亮档位。 */
+  private festivalWorldSparks = 0;
   readonly interactions: WorldInteractions;
   readonly relics: RelicTransport;
   readonly military: MilitaryService;
@@ -435,9 +446,9 @@ export class World {
   private tickCount = 0;
 
   /** 正式服与本地预览共用掉落开关。单测、测算仍可通过构造函数独立控制随机序列。 */
-  static withRandomDrops(map: GameMap, persistence?: WorldPersistence, compute?: WorldCompute): World {
-    return new World(map, Math.random, persistence, compute, undefined, undefined, undefined, undefined,
-      Math.random, undefined, undefined, undefined, Math.random, () => randomInt(10_000) / 10_000, Math.random);
+  static withRandomDrops(map: GameMap, persistence?: WorldPersistence, compute?: WorldCompute, wallClock?: () => number): World {
+    return new World(map, Math.random, persistence, compute, undefined, undefined, undefined,
+      wallClock ?? (() => performance.timeOrigin + performance.now()), Math.random, undefined, undefined, Math.random, () => randomInt(10_000) / 10_000, Math.random);
   }
 
   /** lootRandom 决定掉什么、掉在哪，返回 [0, 1) 的随机数。测试里可以换成固定的序列。 */
@@ -740,6 +751,7 @@ export class World {
       rationsUntil: undefined, nextRationAt: undefined, fireResistUntil: undefined, restAt: undefined,
       partyId: undefined, mageCast: undefined, spellLifestealBudget: undefined, work: undefined,
       villageRest: undefined, relicId: undefined, relicUntil: undefined, stunnedUntil: undefined,
+      mount: quests.meta.mount && mountOwned(quests.meta) ? quests.meta.mount : undefined,
       dodgeUntil: undefined, trialId: undefined, runeOffer: undefined, scavengerPicks: undefined, awaitingWarehouse: undefined,
       lastPvpAt: -Infinity,
       lastAttacker: 0, attackedAt: -Infinity, enteredWorldAt: now,
@@ -1204,6 +1216,7 @@ export class World {
     const result = prepareEnhance(p.bag, index, item, target, this.enhanceRandom, mode);
     if (typeof result === 'string') return reject(result);
     p.bag = result.bag;
+    if (result.success && this.touchFestivalEvent(p, 'enhance')) p.questUpdatePending = true;
     this.growth.gold(p, 'enhance', -result.gold);
     this.cancelCast(p.id, now);
     this.relics.cancel(p);
@@ -1496,7 +1509,7 @@ export class World {
   }
 
   private chestOpened(p: Player): void {
-    if (this.creditWeekly(p, 'chest')) {
+    if (this.creditWeekly(p, 'chest') || p.questUpdatePending) {
       this.sendQuests(p);
       this.checkpoint(p);
     }
@@ -1596,6 +1609,7 @@ export class World {
     else {
       weekly.accepted.splice(acceptedIndex, 1);
       weekly.delivered.push(offerId);
+      if (this.touchFestivalEvent(p, 'weekly', at)) p.questUpdatePending = true;
       if (clear) weekly.clearClaimed = true;
     }
     const merit = reward.merit + (clear ? WEEKLY_CLEAR_MERIT : 0);
@@ -1660,6 +1674,11 @@ export class World {
       entry.count = Math.min(offer.required, before + 1);
       if (entry.count !== before) changed = true;
     }
+    // 周常进度和长期盼头在同一事件点推进；返回值保持周常语义，盼头进度通过 questUpdatePending 通知调用方补发。
+    const festivalKind = kind === 'hunt' ? 'hunt' : kind === 'elite' ? 'elite' : kind === 'collect' ? 'collect'
+      : kind === 'skill' ? 'skill' : kind === 'chest' ? 'chest' : kind === 'contract' ? 'contract'
+        : kind === 'dragon' ? 'dragon' : undefined;
+    if (festivalKind) this.touchFestivalEvent(p, festivalKind);
     return changed;
   }
 
@@ -1674,6 +1693,311 @@ export class World {
       if (entry.count !== count) { entry.count = count; changed = true; }
     }
     return changed;
+  }
+
+  // ---------- 长期盼头与元旦活动「岁启新元」 ----------
+
+  /** 玩家每次打开相关界面、操作或发生事件前，对齐自然日与自然月。 */
+  private refreshFestivalClock(p: Player, now: number): void {
+    const meta = p.quests.meta;
+    if (meta.daily.day !== beijingDayKey(now)) meta.daily = createDailyState(now);
+    if (meta.monthly.month !== beijingMonthKey(now)) meta.monthly = readMonthlyState(undefined, now);
+    refreshNewYearDay(p.quests.newyear, now);
+    refreshStreak(meta, now);
+  }
+
+  /** 把奖励放进背包副本；背包放不下时整个不发。积分同时累计到全服（字段沿用 sparks）。 */
+  private applyFestivalReward(p: Player, reward: FestivalReward, _now: number): boolean {
+    const bag = { gold: p.bag.gold, slots: cloneSlots(p.bag.slots) };
+    bag.gold += reward.gold ?? 0;
+    const sigils = reward.sigils ?? 0;
+    if (sigils > 0 && putInBag(bag, 'battle_sigil', sigils) !== sigils) return false;
+    const embers = reward.embers ?? 0;
+    if (embers > 0 && putInBag(bag, 'dragon_ember', embers) !== embers) return false;
+    for (const entry of reward.items ?? []) {
+      if (putInBag(bag, entry.id, entry.count) !== entry.count) return false;
+    }
+    p.bag = bag;
+    const sparks = reward.sparks ?? 0;
+    if (sparks > 0) {
+      p.quests.newyear.sparks += sparks;
+      p.quests.newyear.earned += sparks;
+      this.addWorldSparks(sparks);
+    }
+    return true;
+  }
+
+  private festivalChanged(p: Player, after?: () => void): void {
+    p.questUpdatePending = true;
+    this.commitInventory(p, after ?? (() => {}));
+  }
+
+  private addWorldSparks(amount: number): void {
+    if (amount <= 0) return;
+    this.festivalWorldSparks = Math.min(10_000_000, this.festivalWorldSparks + amount);
+    this.messages.broadcastAll({ t: 'festivalWorld', sparks: this.festivalWorldSparks });
+  }
+
+  private broadcastStyle(p: Player): void {
+    this.messages.broadcastNear(p.id, { t: 'styleState', id: p.id, frame: p.quests.meta.frame, title: p.quests.meta.title });
+  }
+
+  private broadcastMount(p: Player): void {
+    this.messages.broadcastNear(p.id, { t: 'mountState', id: p.id, mount: p.mount ?? null });
+  }
+
+  /** 记录一次活动事件：推进河谷印记、今日晨钟与元旦每日活动任务。时间取墙钟毫秒。 */
+  private touchFestivalEvent(p: Player, kind: 'hunt' | 'elite' | 'collect' | 'skill' | 'chest' | 'weekly' | 'contract' | 'enhance' | 'dragon', wall = this.wallClock()): boolean {
+    this.refreshFestivalClock(p, wall);
+    const changed = creditEvent(p.quests.meta, p.quests.newyear, kind, wall);
+    if (changed) p.questUpdatePending = true;
+    return changed;
+  }
+
+  /** 当前全服积分累计（字段沿用 festivalWorldSparks），供测试与外部展示读取。 */
+  getFestivalWorldSparks(): number {
+    return this.festivalWorldSparks;
+  }
+
+  /** 领奖、兑换与外观选择统一入口；所有奖励先过背包校验再落库。时间取墙钟毫秒。 */
+  festivalAction(id: number, op: FestivalOp, a?: number, b?: number, now = this.wallClock()): boolean {
+    const p = this.players.get(id);
+    if (!p) return false;
+    const fail = (reason: FestivalErrorReason): false => {
+      p.conn.send({ t: 'festivalError', reason });
+      return false;
+    };
+    if (p.dead) return fail('dead');
+    if (p.lootWrites) return fail('busy');
+    this.refreshFestivalClock(p, now);
+    const meta = p.quests.meta;
+    const ny = p.quests.newyear;
+    switch (op) {
+      case 'dailyGoal': {
+        const def = a === undefined ? undefined : DAILY_GOALS[a];
+        if (a === undefined || !def) return fail('unavailable');
+        if ((meta.daily.progress[a] ?? 0) < def.target) return fail('notReady');
+        if (meta.daily.claimedGoals.includes(a)) return fail('claimed');
+        if (!this.applyFestivalReward(p, def.reward, now)) return fail('bagFull');
+        meta.daily.claimedGoals.push(a);
+        touchActiveDay(meta, now);
+        this.festivalChanged(p);
+        return true;
+      }
+      case 'dailyChest': {
+        const chest = a === undefined ? undefined : DAILY_CHEST_REWARDS[a];
+        if (a === undefined || !chest) return fail('unavailable');
+        if (meta.daily.claimedChests.includes(a)) return fail('claimed');
+        if (!dailyChestReady(meta.daily, a)) return fail('notReady');
+        if (!this.applyFestivalReward(p, chest.reward, now)) return fail('bagFull');
+        meta.daily.claimedChests.push(a);
+        this.festivalChanged(p);
+        return true;
+      }
+      case 'dailyStreak': {
+        const def = a === undefined ? undefined : DAILY_STREAK_MILESTONES[a];
+        if (a === undefined || !def) return fail('unavailable');
+        if (!milestoneAvailable(meta.streak, meta.streakClaimed, def.day)) return fail('notReady');
+        if (!this.applyFestivalReward(p, def.reward, now)) return fail('bagFull');
+        meta.streakClaimed.push(def.day);
+        this.festivalChanged(p);
+        return true;
+      }
+      case 'achieve': {
+        const def = a === undefined ? undefined : ACHIEVEMENTS[a];
+        const tier = def && b !== undefined ? def.tiers[b] : undefined;
+        if (a === undefined || b === undefined || !def || !tier) return fail('unavailable');
+        if (!achievementTierReady(meta, def.id, b)) return fail('notReady');
+        if (!this.applyFestivalReward(p, tier.reward, now)) return fail('bagFull');
+        meta.achievements.push(achievementKey(def.id, b));
+        this.festivalChanged(p);
+        return true;
+      }
+      case 'imprint': {
+        const milestone = a === undefined ? undefined : IMPRINT_MILESTONES[a];
+        if (a === undefined || !milestone) return fail('unavailable');
+        if (!imprintMilestoneReady(meta, a)) return fail('notReady');
+        if (!this.applyFestivalReward(p, milestone.reward, now)) return fail('bagFull');
+        meta.imprintClaimed.push(milestone.points);
+        if (milestone.unlockTitle && !meta.titles.includes(milestone.unlockTitle)) meta.titles.push(milestone.unlockTitle);
+        this.festivalChanged(p, () => this.broadcastStyle(p));
+        return true;
+      }
+      case 'monthly': {
+        const monthly = meta.monthly;
+        if (monthly.claimed || monthly.month !== beijingMonthKey(now) || monthly.weeks.length < MONTHLY_GOAL_WEEKS) return fail('monthly');
+        const reward: FestivalReward = {
+          gold: 888, sigils: 8, embers: 2,
+          items: [{ id: 'gold_key', count: 1 }, { id: 'forge_ingot', count: 3 }],
+        };
+        if (!this.applyFestivalReward(p, reward, now)) return fail('bagFull');
+        monthly.claimed = true;
+        this.festivalChanged(p);
+        return true;
+      }
+      case 'weeklyBonus': {
+        if (a === undefined || !(WEEKLY_BONUS_THRESHOLDS as readonly number[]).includes(a)) return fail('unavailable');
+        const threshold = a as 3 | 6;
+        const weekly = p.quests.weekly;
+        if (weekly.delivered.length < threshold) return fail('notReady');
+        if (weekly.bonusClaimed.includes(threshold)) return fail('claimed');
+        const reward: FestivalReward = threshold === 3
+          ? { gold: 140 + p.level * 6, sigils: 3 }
+          : { gold: 260 + p.level * 10, sigils: 5, embers: 1 };
+        if (!this.applyFestivalReward(p, reward, now)) return fail('bagFull');
+        weekly.bonusClaimed.push(threshold);
+        if (threshold === 6) {
+          const month = beijingMonthKey(now);
+          if (meta.monthly.month !== month) meta.monthly = { month, weeks: [], claimed: false };
+          const key = weekKey(now);
+          if (!meta.monthly.weeks.includes(key)) meta.monthly.weeks.push(key);
+        }
+        this.festivalChanged(p);
+        return true;
+      }
+      case 'newyearSign': {
+        if (!newyearActive(now)) return fail('eventEnded');
+        const day = newYearSignDay(now);
+        const reward = day >= 0 ? NEWYEAR_SIGN_REWARDS[day] : undefined;
+        if (!reward) return fail('signEnded');
+        if (ny.signDays.includes(day)) return fail('claimed');
+        if (!this.applyFestivalReward(p, reward, now)) return fail('bagFull');
+        ny.signDays.push(day);
+        ny.signDays.sort((x, y) => x - y);
+        touchActiveDay(meta, now);
+        this.festivalChanged(p);
+        return true;
+      }
+      case 'newyearFortune': {
+        if (!newyearActive(now)) return fail('eventEnded');
+        const day = newYearFortuneIndex(now);
+        const fortune = day >= 0 ? NEWYEAR_FORTUNES[day] : undefined;
+        if (!fortune) return fail('signEnded');
+        if (ny.fortuneDays.includes(day)) return fail('claimed');
+        if (!this.applyFestivalReward(p, fortune.reward, now)) return fail('bagFull');
+        ny.fortuneDays.push(day);
+        ny.fortuneDays.sort((x, y) => x - y);
+        touchActiveDay(meta, now);
+        this.festivalChanged(p);
+        return true;
+      }
+      case 'newyearTask': {
+        if (!newyearActive(now)) return fail('eventEnded');
+        const task = a === undefined ? undefined : NEWYEAR_TASKS[a];
+        if (a === undefined || !task) return fail('unavailable');
+        if (ny.taskClaimed.includes(a)) return fail('claimed');
+        if (!newYearTaskReady(ny, a)) return fail('notReady');
+        if (!this.applyFestivalReward(p, { sparks: task.sparks }, now)) return fail('bagFull');
+        ny.taskClaimed.push(a);
+        ny.taskClaimed.sort((x, y) => x - y);
+        this.festivalChanged(p);
+        return true;
+      }
+      case 'newyearClaimAll': {
+        if (!newyearActive(now)) return fail('eventEnded');
+        const ready = newYearReadyTaskIndexes(ny);
+        if (!ready.length) return fail(ny.taskClaimed.length >= NEWYEAR_TASKS.length ? 'claimed' : 'notReady');
+        const sparks = newYearReadyTaskPoints(ny);
+        if (!this.applyFestivalReward(p, { sparks }, now)) return fail('bagFull');
+        ny.taskClaimed.push(...ready);
+        ny.taskClaimed.sort((x, y) => x - y);
+        this.festivalChanged(p);
+        return true;
+      }
+      case 'newyearShop': {
+        if (!newyearActive(now)) return fail('eventEnded');
+        const item = a === undefined ? undefined : NEWYEAR_SHOP[a];
+        if (a === undefined || !item) return fail('unavailable');
+        if (item.unique && newYearShopOwned(ny, item.id)) return fail('claimed');
+        if (ny.sparks < item.cost) return fail('notEnough');
+        if (item.unlock) {
+          ny.sparks -= item.cost;
+          ny.shopBought.push(item.id);
+          if (item.unlock === 'frame') {
+            if (!meta.frames.includes('newyear')) meta.frames.push('newyear');
+            meta.frame = 'newyear';
+          } else if (item.unlock === 'title') {
+            if (!meta.titles.includes('newyear')) meta.titles.push('newyear');
+            meta.title = 'newyear';
+          } else if (item.unlock === 'mount' && !meta.mounts.includes('newyear')) {
+            meta.mounts.push('newyear');
+          }
+          this.festivalChanged(p, item.unlock === 'mount' ? undefined : () => this.broadcastStyle(p));
+          return true;
+        }
+        const reward = item.reward ?? {};
+        if (!this.applyFestivalReward(p, reward, now)) return fail('bagFull');
+        ny.sparks -= item.cost;
+        ny.shopBought.push(item.id);
+        this.festivalChanged(p);
+        return true;
+      }
+      case 'newyearWorld': {
+        if (!newyearActive(now)) return fail('eventEnded');
+        const tier = a === undefined ? undefined : NEWYEAR_WORLD_TIERS[a];
+        if (a === undefined || !tier) return fail('unavailable');
+        if (ny.worldClaimed.includes(a)) return fail('claimed');
+        if (this.festivalWorldSparks < tier.need) return fail('notReady');
+        if (!this.applyFestivalReward(p, tier.reward, now)) return fail('bagFull');
+        ny.worldClaimed.push(a);
+        this.festivalChanged(p);
+        return true;
+      }
+      case 'selectFrame': {
+        if (a === 0) meta.frame = null;
+        else if (a === 1) {
+          if (!frameUnlocked(meta)) return fail('notOwned');
+          meta.frame = 'newyear';
+        } else return fail('unavailable');
+        this.checkpoint(p);
+        this.sendQuests(p);
+        this.broadcastStyle(p);
+        return true;
+      }
+      case 'selectTitle': {
+        if (a === 0) meta.title = null;
+        else if (a === 1) {
+          if (!meta.titles.includes('newyear')) return fail('notOwned');
+          meta.title = 'newyear';
+        } else if (a === 2) {
+          if (!titleUnlocked(meta, 'river')) return fail('notOwned');
+          meta.title = 'river';
+        } else return fail('unavailable');
+        this.checkpoint(p);
+        this.sendQuests(p);
+        this.broadcastStyle(p);
+        return true;
+      }
+      default:
+        return fail('unavailable');
+    }
+  }
+
+  /** 上下坐骑：需要已拥有、存活、站定且脱战。 */
+  mountAction(id: number, on: boolean, now = this.clock): boolean {
+    const p = this.players.get(id);
+    if (!p) return false;
+    const fail = (reason: FestivalErrorReason): false => {
+      p.conn.send({ t: 'festivalError', reason });
+      return false;
+    };
+    if (p.dead) return fail('dead');
+    if (on) {
+      if (!mountOwned(p.quests.meta)) return fail('notOwned');
+      if (p.mount) return true;
+      if (p.lootWrites) return fail('busy');
+      if (p.moving || p.path || p.pendingTarget || p.motion || p.mageCast || p.work) return fail('inCombat');
+      if (p.lastCombatAt !== p.enteredWorldAt && now - p.lastCombatAt < REGEN_DELAY_MS) return fail('inCombat');
+      p.mount = 'newyear';
+    } else {
+      if (!p.mount) return true;
+      delete p.mount;
+    }
+    p.quests.meta.mount = p.mount ?? null;
+    this.broadcastMount(p);
+    this.checkpoint(p);
+    this.sendQuests(p);
+    return true;
   }
 
   private skillBusy(p: Player, skill: SkillId, busyReason: SkillBusyReason): false {
@@ -1746,7 +2070,7 @@ export class World {
     }
     this.sendSkillState(p, now);
     this.broadcastEffects(p, now);
-    if (this.creditWeekly(p, 'skill')) {
+    if (this.creditWeekly(p, 'skill') || p.questUpdatePending) {
       this.sendQuests(p);
       this.checkpoint(p);
     }
@@ -1867,7 +2191,7 @@ export class World {
       ...(sparkBonus ? { overcharge: true as const } : {}) });
     this.sendSkillState(p, now);
     this.broadcastEffects(p, now);
-    if (this.creditWeekly(p, 'skill')) { this.sendQuests(p); this.checkpoint(p); }
+    if (this.creditWeekly(p, 'skill') || p.questUpdatePending) { this.sendQuests(p); this.checkpoint(p); }
     if (def.cost) this.commitInventory(p);
     this.tickTechnique(p, now);
     return true;
@@ -1996,7 +2320,7 @@ export class World {
       this.messages.broadcastNear(p.id, { t:'technique', id:p.id, skill, center:{x:p.x,z:p.z}, at:now });
       this.sendSkillState(p, now);
       this.broadcastEffects(p, now);
-      if (this.creditWeekly(p, 'skill')) { this.sendQuests(p); this.checkpoint(p); }
+      if (this.creditWeekly(p, 'skill') || p.questUpdatePending) { this.sendQuests(p); this.checkpoint(p); }
       return true;
     }
     if (skill !== 'arcaneShield') {
@@ -2266,6 +2590,7 @@ export class World {
     this.refreshSupplyProgress(p);
     this.refreshWeeklyProgress(p);
     p.conn.send({ t: 'quests', state: questSnapshot(p.quests, p.characterId, p.level) });
+    p.conn.send({ t: 'festivalWorld', sparks: this.festivalWorldSparks });
   }
 
   private sendSkillState(p: Player, now: number): void {
@@ -3051,8 +3376,9 @@ export class World {
     return changed;
   }
 
+  /** 坐骑只乘在移速倍率上，不改变任何战斗属性、伤害、回复、掉落或经验。 */
   private playerSpeedFactor(p: Player, now: number): number {
-    return (p.relicId ? RELIC.speed : 1) * frostSpeedFactor(true, p.frostUntil, now) * playerSpeed(p, now);
+    return (p.relicId ? RELIC.speed : 1) * (p.mount ? MOUNT_SPEED_FACTOR : 1) * frostSpeedFactor(true, p.frostUntil, now) * playerSpeed(p, now);
   }
 
   /** 离场只写本人。按角色号轮转，始终以当前记录的截止时间为准。 */
@@ -4063,6 +4389,11 @@ export class World {
     }
     if (e.kind === 'player') {
       this.setCombatStance(e, undefined);
+      if (e.mount) {
+        delete e.mount;
+        e.quests.meta.mount = null;
+        this.broadcastMount(e);
+      }
       this.setPlayerTarget(e, 0);
       e.repelUntil = e.armorBreakUntil = e.dodgeUntil = undefined;
       e.rationsUntil = e.nextRationAt = e.fireResistUntil = undefined;
@@ -4343,7 +4674,7 @@ export class World {
     // 巨龙不计入普通讨伐；猎首进度在贡献奖励确认后才记。
     const weeklyChanged = kind === 'ancientDragon' ? false
       : this.creditWeekly(p, options.elite ? 'elite' : 'hunt', { target: kind });
-    if (changed || weeklyChanged) {
+    if (changed || weeklyChanged || p.questUpdatePending) {
       this.sendQuests(p);
       this.checkpoint(p);
     }
@@ -4727,7 +5058,7 @@ export class World {
         this.consumeDrop(drop, 1);
         this.stats.pickedUp++;
         changed = true;
-        if (this.creditWeekly(p, 'collect')) weeklyChanged = true;
+        if (this.creditWeekly(p, 'collect') || p.questUpdatePending) weeklyChanged = true;
         this.scavengerPickup(p, now);
         continue;
       }
@@ -4735,13 +5066,13 @@ export class World {
       if (drop.persistent) {
         this.pickUpPersistent(p, drop, Math.min(room, drop.count), now);
         // 这次交易的快照也包含刚捡到的普通物品，一起在确认后发送。
-        if (drop.item !== 'gold' && this.creditWeekly(p, 'collect')) this.sendQuests(p);
+        if (drop.item !== 'gold' && (this.creditWeekly(p, 'collect') || p.questUpdatePending)) this.sendQuests(p);
         return;
       }
       this.consumeDrop(drop, putInBag(p.bag, drop.item, drop.count, drop.affixes, drop.enhance ?? 0, drop.gem));
       this.stats.pickedUp++;
       changed = true;
-      if (drop.item !== 'gold' && this.creditWeekly(p, 'collect')) weeklyChanged = true;
+      if (drop.item !== 'gold' && (this.creditWeekly(p, 'collect') || p.questUpdatePending)) weeklyChanged = true;
       // 奖励落在脚边的那一份不再计数，避免“捡奖励又触发下一次奖励”。
       if (!drop.noCredit) this.scavengerPickup(p, now);
     }

@@ -491,6 +491,17 @@ pnpm capacity --count 1000 --suite   # 独立测试服常规验收 Tick P95/P99 
 - 计数复用现有钩子：击杀（普通怪走 `hunt`、精锐走 `elite`，巨龙不计入）、巡查 tick、开箱、战技、拾取、委托交付、圣物交付确认回调、巨龙贡献确认回调。只有达标者的个人奖励经数据库确认后才推进猎首。无人达标时仍提交场次和地面装备，`rewards` 为空。旧版零奖励凭据正常确认并保留其中的装备，不推进猎首。
 - 交付在背包副本上整笔完成（征集先扣、奖励做容量校验），功勋、经验、任务和背包随同一笔事务确认，确认前不发布。读档严格清洗 `weekly`，结构非法或周键不符一律重建；旧档的 `daily`、`bounty` 字段忽略即可。
 
+## 盼头与元旦活动（v1.48.0，协议 50）
+
+- 规则、奖励、签到、每日瑞签、每日任务、商店与印记阈值集中在 `shared/src/festival.ts`；`weekly.ts` 只增加 `WEEKLY_BONUS_THRESHOLDS` 与 `bonusClaimed`。改数值同步 `docs/NEWYEAR_FESTIVAL.md`、`docs/WEEKLY_BOUNTY.md`、`README.md` 和 `docs/PLAYER_CATALOG.md`。
+- 每日瑞签 `NEWYEAR_FORTUNES` 按活动天给一次金币与高级材料，不发积分；领取记录在 `newyear.fortuneDays`，跨日不清空。`newyearClaimAll` 只领取 `newYearReadyTaskIndexes` 中已达成且未领的任务，按 `newYearReadyTaskPoints` 一次走 `applyFestivalReward` 发积分。`newyear` 页顶部提供分区跳转、今日彩灯、任务就绪高亮、一键领取与坐骑积分提示。
+- 元旦活动窗口为北京时间 2027-01-01 00:00 至 2027-01-04 00:00（3 天），`NEWYEAR_SIGN_DAYS=3`；界面统一称「积分」，代码、协议与存档字段沿用 `sparks` / `festivalWorldSparks`。`NEWYEAR_TASKS` 是每日任务（做满一天共 `NEWYEAR_DAILY_POINTS=100` 分），状态存 `day` / `tasks[]` / `taskClaimed[]`，跨北京时间自然日由 `refreshNewYearDay` 重置；每项每天只领一次，进度封顶到 `task.target`。头像框与称号各 30 分，坐骑 210 分（超过两天满额 200 分），材料商店只卖高级材料；签到只发金币和材料不发积分，周常/月度追加奖励也不额外发积分。游戏菜单「账号」页的「头像框、称号与坐骑」区是唯一的外观佩戴与骑乘入口，活动面板不再提供佩戴/卸下或骑乘/下马按钮，也不受活动时间限制（`selectFrame` / `selectTitle` / `mount` 在活动结束后仍然有效）。菜单通过 `quests.meta`、`styleState` 与 `mountState`（`selfMount`）同步当前的已解锁、佩戴与骑乘状态；骑乘失败的原因显示在菜单外观列表下方。改任务/商店数值同步测试与文档。
+- 所有进度挂在 `QuestState.meta` 与 `QuestState.newyear`，随现有 `quests` JSONB 落库，不做数据库迁移。`festival`、`mount` 客户端消息必须走 `decodeClientMsg` 校验；领奖、兑换和选择外观由服务端 `festivalAction` 校验背包容量后统一走 `festivalChanged`，确认前不发布结果。
+- 积分奖励通过 `applyFestivalReward` 进入个人积分与全服积分；全服积分目前只保存在进程内存（重启归零），个人已领档位在 `newyear.worldClaimed`。若改为持久化，沿用世界状态事务并保留个人已领记录。
+- 坐骑要求已拥有、存活、站定且脱战；`mountAction` 通过 `mountState` 同步，死亡自动下马，攻击、技能和跳跃都不会清除坐骑。坐骑只有在骑乘状态（`p.mount` / `selfMount` 非空）下才提供移速加成，客户端只在 `movementFactor` 乘 `MOUNT_SPEED_FACTOR`（1.2），服务端只在 `playerSpeedFactor` 乘同一常量；仅拥有、选择坐骑或下马后都不加速。不得用 `p.mount` 或 `selfMount` 修改攻击、防御、生命、法力、回复、掉落、经验或任何技能效果，也不改变服务器移动与战斗规则。`tools/models/build-newyear-mount.mjs` 用 three 程序几何与内嵌 SVG→WebP 贴图直接生成 `mount_newyear.glb`（约 7.9 万三角形、独立节点与 `Idle` / `Walk` / `Gallop` 动画，不再读取 `monster_bull.glb`）。`EntityView` 以 `RIDE_SEAT_Y=0.64`、`RIDE_SEAT_Z=-0.16` 把人物放在鞍座上：`updateMountGait` 混合 `Idle` / `Gallop` 并驱动鞍座起伏与骑手前倾；`refreshAction` 骑乘时禁用 walk/run 等全身位移动作，挥击与装填优先叠加 `punchUpper` / `pistolReloadUpper`；`applyRidePose` 在混合器推进后覆盖大腿、小腿、脚踝（放松时连同脊柱与手臂），`canVaryIdle` 排除骑乘待机。骑乘期间不得调用 `setMount(null)` 或隐藏 `mountGroup`。
+- 「盼头」圆牌挂 `#hud` 根节点，不要塞进 `.hud-actions`（会破坏桌面与手机布局）；矮横屏要与小地图顶对齐，避免遮住冒险日志。HUD 称号角标放在头像上沿，不要放到名字右侧（会压住金币）或框外（会被顶部裁切/顶到目标框）。切换面板页签时重置滚动位置。
+- 新符号「◈☀⚒❖」已加入字库，图鉴 `scripts/fonts/sources.json` 也需保持同步；改 UI 文案后跑 `pnpm fonts:check`。
+
 ## 组队掉落分配（v0.21.0）
 
 - 模式、独占窗口、抽签和归属队伍的纯函数集中在 `shared/src/loot.ts`（`pickRandomOwner`、`pickDamageOwner`、`pickBlendOwner`、`lootOwnerParty`）。贡献记录在 `server/src/contributions.ts`。改分配规则同步 `docs/LOOT_DISTRIBUTION_PLAN.md`、[组队](docs/PARTY.md) 和 [巨龙公开首领](docs/DRAGON_PUBLIC_BOSS.md)。

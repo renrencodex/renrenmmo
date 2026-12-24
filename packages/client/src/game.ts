@@ -1,5 +1,6 @@
 import { MilitaryPanel } from './militaryPanel';
-import { RUNE_IDS, runeName, parseRuneId, killPoints, withinMilitaryLevelGap, MILITARY_RANKS, MILITARY_TITLES, type MilitaryBadge } from '@mmo/shared';
+import { FestivalPanel } from './festivalPanel';
+import { FESTIVAL_ERRORS, MOUNT_SPEED_FACTOR, RUNE_IDS, runeName, parseRuneId, killPoints, withinMilitaryLevelGap, MILITARY_RANKS, MILITARY_TITLES, type MilitaryBadge } from '@mmo/shared';
 import { threatMeter } from './threatMeter';
 import { MageEffects } from './mageEffects';
 import type { BowImpact } from './bowEffects';
@@ -51,15 +52,18 @@ import type {
   EntityInfo,
   EntityState,
   Faction,
+  FrameId,
   GameMap,
   Inventory,
   ItemId,
   MonsterKind,
+  MountId,
   Point,
   QuestSnapshot,
   RunePouch,
   ServerMsg,
   SkillHitFx,
+  TitleId,
   Village,
   WarehouseBagChange,
 } from '@mmo/shared';
@@ -114,6 +118,9 @@ interface Remote {
   relicUntil?: number;
   combatTargetId?: number;
   honor?: string;
+  frame?: FrameId | null;
+  title?: TitleId | null;
+  mount?: MountId | null;
   military?: MilitaryBadge;
   restAt?: Point;
   view: EntityView;
@@ -301,6 +308,11 @@ export class Game {
   private quest: QuestView | null = null;
   private questState: QuestSnapshot | null = null;
   private readonly military: MilitaryPanel;
+  private readonly festival: FestivalPanel;
+  private festivalWorldSparks = 0;
+  private selfFrame: FrameId | null = null;
+  private selfTitle: TitleId | null = null;
+  private selfMount: MountId | null = null;
   private selfView: EntityView | null = null;
   private selfName: string | null = null;
   private selfDead = false;
@@ -428,6 +440,12 @@ export class Game {
     });
     this.relics.onSupply = (page = 'supply') => { this.military.setNear(true); this.military.show(page); };
     hud.onMilitary = () => this.military.show('career');
+    this.festival = new FestivalPanel(hud, msg => net.send(msg), () => this.questState, () => this.festivalWorldSparks);
+    this.festival.onBadge = ready => hud.setFestivalNotice(ready);
+    hud.onFestival = () => this.festival.show();
+    hud.onSelectFrame = on => net.send({ t: 'festival', op: 'selectFrame', a: on ? 1 : 0 });
+    hud.onSelectTitle = title => net.send({ t: 'festival', op: 'selectTitle', a: title === 'newyear' ? 1 : title === 'river' ? 2 : 0 });
+    hud.onMount = on => net.send({ t: 'mount', on });
     this.interactions.onRelicBagReady = () => {
       if (this.relics.carriedUntil) this.showCarrier(this.selfId,this.relics.carriedUntil);
       for (const [id,r] of this.remotes) if (r.relicUntil) this.showCarrier(id,r.relicUntil);
@@ -587,6 +605,18 @@ export class Game {
     }
   }
 
+  private syncMenuStyle(): void {
+    const meta = this.questState?.meta;
+    this.hud.setMenuStyle({
+      frame: this.selfFrame,
+      title: this.selfTitle,
+      frames: meta?.frames ?? (this.selfFrame ? [this.selfFrame] : []),
+      titles: meta?.titles ?? (this.selfTitle ? [this.selfTitle] : []),
+      mount: this.selfMount,
+      mounts: meta?.mounts ?? (this.selfMount ? [this.selfMount] : []),
+    });
+  }
+
   handleMessage(msg: ServerMsg): void {
     switch (msg.t) {
       case 'duelState': {
@@ -669,6 +699,50 @@ export class Game {
       case 'honor': {
         const r = this.remotes.get(msg.id); if (r) r.honor = msg.title;
         if (r && msg.id === this.selectedId) this.targetHonor(r);
+        break;
+      }
+      case 'festivalWorld': {
+        this.festivalWorldSparks = msg.sparks;
+        this.festival?.setWorld(msg.sparks);
+        break;
+      }
+      case 'festivalError': {
+        this.festival?.error(msg.reason);
+        if (this.hud.menuOpen) this.hud.setMenuStyleNote(FESTIVAL_ERRORS[msg.reason] ?? '操作没有成功。');
+        else if (!this.festival?.open) this.interactions.notify(FESTIVAL_ERRORS[msg.reason] ?? '操作没有成功。');
+        break;
+      }
+      case 'styleState': {
+        if (msg.id === this.selfId) {
+          this.selfFrame = msg.frame;
+          this.selfTitle = msg.title;
+          this.hud.setOwnStyle(this.selfFrame, this.selfTitle);
+          this.syncMenuStyle();
+        } else {
+          const r = this.remotes.get(msg.id);
+          if (r) {
+            r.frame = msg.frame;
+            r.title = msg.title;
+            r.view.setTitle?.(msg.title);
+            if (msg.id === this.selectedId) this.targetHonor(r);
+          }
+        }
+        break;
+      }
+      case 'mountState': {
+        const mount = msg.mount;
+        if (msg.id === this.selfId) {
+          this.selfMount = mount;
+          this.selfView?.setMount?.(mount);
+          this.refreshSelfSpeed();
+          this.syncMenuStyle();
+        } else {
+          const r = this.remotes.get(msg.id);
+          if (r) {
+            r.mount = mount;
+            r.view.setMount?.(mount);
+          }
+        }
         break;
       }
       case 'forest':
@@ -898,6 +972,12 @@ export class Game {
         if (this.questState && msg.state.storyChapter > this.questState.storyChapter) this.sound.play('chapter');
         this.questState = msg.state;
         this.quest?.setState(msg.state);
+        this.festival?.setState(msg.state);
+        this.selfFrame = msg.state.meta.frame;
+        this.selfTitle = msg.state.meta.title;
+        this.hud.setOwnStyle(this.selfFrame, this.selfTitle);
+        this.selfView?.setTitle?.(this.selfTitle ?? undefined);
+        this.syncMenuStyle();
         break;
       case 'storyError':
         this.quest?.dialog.error(msg.chapter, msg.reason);
@@ -1096,7 +1176,17 @@ export class Game {
     this.hud.onSell = null;
     this.hud.onEditAppearance = null;
     this.hud.onMilitary = undefined;
+    this.hud.onFestival = null;
+    this.hud.onSelectFrame = null;
+    this.hud.onSelectTitle = null;
+    this.hud.onMount = null;
     this.military.dispose();
+    this.festival?.dispose();
+    this.festivalWorldSparks = 0;
+    this.selfMount = null;
+    this.selfFrame = null;
+    this.selfTitle = null;
+    this.hud.setMenuStyle(null);
     this.hud.setExternalPanel(false);
     this.appearanceEditor.dispose();
     this.hud.closePanels();
@@ -1188,6 +1278,14 @@ export class Game {
       this.selfView.setEquipment(info.equipment ?? {});
       this.selfView.setCombatStance(!!info.combatStance);
       this.selfView.setReload(info.reloadUntil ?? null, this.net.serverNow());
+      this.selfFrame = info.kind === 'player' ? info.frame ?? null : null;
+      this.selfTitle = info.kind === 'player' ? info.title ?? null : null;
+      this.selfMount = info.kind === 'player' ? info.mount ?? null : null;
+      this.selfView.setTitle?.(this.selfTitle ?? undefined);
+      this.selfView.setMount?.(this.selfMount);
+      this.hud.setOwnStyle?.(this.selfFrame, this.selfTitle);
+      this.syncMenuStyle();
+      this.refreshSelfSpeed();
       this.selfView.place(info.x, info.z);
       this.rig.snapTo(info.x, info.z);
       this.hud.show();
@@ -1229,7 +1327,14 @@ export class Game {
     }
     remote.honor = info.honor;
     remote.military = info.military;
-    if (info.kind === 'player') remote.view.setMilitary(info.military);
+    if (info.kind === 'player') {
+      remote.frame = info.frame ?? null;
+      remote.title = info.title ?? null;
+      remote.mount = info.mount ?? null;
+      remote.view.setTitle?.(remote.title ?? undefined);
+      remote.view.setMount?.(remote.mount);
+      remote.view.setMilitary?.(info.military);
+    }
     remote.combatTargetId = info.combatTargetId;
     this.showCarrier(info.id, info.relicUntil ?? 0);
     this.applyWork(info.id,remote.view,info.work);
@@ -1258,7 +1363,7 @@ export class Game {
   private showCarrier(id: number, until: number): void {
     if (id === this.selfId) {
       this.relics.carriedUntil = until;
-      this.local.speedFactor = (until ? RELIC.speed : 1) * this.movementFactor(this.net.serverNow());
+      this.refreshSelfSpeed();
     } else {
       const remote = this.remotes.get(id);
       if (remote) remote.relicUntil = until;
@@ -1357,6 +1462,7 @@ export class Game {
       this.joystick.setVisible(this.landscapeTouchQuery.matches && !dead && !this.hud.panelOpen);
       if (dead) {
         this.military.close();
+        this.festival?.close();
         // 倒在服务器说的位置，放下手头的一切。
         this.resetKeyboardState();
         this.local.place(x, z);
@@ -2079,8 +2185,14 @@ export class Game {
     this.playAt(SPELL_CUES[msg.skill], msg.from.x, msg.from.z, msg.id === this.selfId);
   }
 
+  private refreshSelfSpeed(): void {
+    this.local.speedFactor = (this.relics.carriedUntil ? RELIC.speed : 1) * this.movementFactor(this.net.serverNow());
+  }
+
   private movementFactor(now: number): number {
-    return frostSpeedFactor(true, this.frostUntil, now) * professionSpeed(this.selfClass, this.pursuitUntil > now, this.spinUntil > now);
+    return frostSpeedFactor(true, this.frostUntil, now)
+      * professionSpeed(this.selfClass, this.pursuitUntil > now, this.spinUntil > now)
+      * (this.selfMount ? MOUNT_SPEED_FACTOR : 1);
   }
 
   private applySkillPose(id: number, effects: readonly ActiveEffect[]): void {
@@ -2503,6 +2615,7 @@ export class Game {
   }
 
   private targetHonor(remote: Remote): void {
+    this.hud.setTargetStyle?.(remote.frame, remote.title);
     if (remote.kind !== 'player' || !remote.faction) { this.hud.setTargetHonor(remote.honor ?? ''); return; }
     const badge = remote.military;
     const enemy = this.selfFaction && remote.faction !== this.selfFaction;
@@ -2872,7 +2985,7 @@ export class Game {
     this.input.update(now);
     this.hud.duel.frame(this.net.serverNow());
     this.hud.updateCast(this.net.serverNow());
-    this.local.speedFactor = (this.relics.carriedUntil ? RELIC.speed : 1) * this.movementFactor(this.net.serverNow());
+    this.refreshSelfSpeed();
 
     const fromX = this.local.x, fromZ = this.local.z;
     const ordinaryRun = this.directionalInput && !this.local.correcting && !this.local.inCombatMotion;

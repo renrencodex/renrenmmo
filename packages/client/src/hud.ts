@@ -24,7 +24,7 @@ import { PartyLayout } from './partyLayout';
 import type { PartyRequest } from './partyPanel';
 import type { DuelRequest } from '@mmo/shared';
 import type { CameraRig } from './camera';
-import type { GameMenu } from './gameMenu';
+import type { GameMenu, MenuStyleSummary } from './gameMenu';
 import { setPortraitImage } from './portraits';
 import { type OwnRank, setOwnRank } from './militaryBadge';
 import type { GameSettings } from './settings';
@@ -33,7 +33,8 @@ import { Minimap } from './minimap';
 import { WorldMapPanel } from './worldMap';
 import type { QuestMarker } from './minimap';
 import { QuestTrackerLayout } from './questLayout';
-import type { Affix, DiscardRequest, DiscardReceipt, DiscardErrorReason, EquipErrorReason, RuneErrorReason, RunePouch, RuneTarget } from '@mmo/shared';
+import type { Affix, DiscardRequest, DiscardReceipt, DiscardErrorReason, EquipErrorReason, FrameId, RuneErrorReason, RunePouch, RuneTarget, TitleId } from '@mmo/shared';
+import { TITLE_NAMES } from '@mmo/shared';
 import { ShopPanel } from './shop';
 import { SetStatusPanel } from './setStatus';
 import type { SetStateView } from './setStatus';
@@ -66,6 +67,8 @@ class UnitFrame {
   readonly element = document.createElement('section');
   readonly portrait = document.createElement('div');
   readonly name = uiText('unit-name', '');
+  readonly title = uiText('unit-title', '');
+  private readonly frameOverlay = document.createElement('span');
   readonly details = document.createElement('div');
   private readonly bar = document.createElement('div');
   private readonly fill = document.createElement('span');
@@ -78,6 +81,11 @@ class UnitFrame {
     this.element.setAttribute('aria-label', label);
     this.portrait.className = 'unit-portrait';
     this.portrait.setAttribute('aria-hidden', 'true');
+    this.frameOverlay.className = 'unit-portrait-frame';
+    this.frameOverlay.hidden = true;
+    this.portrait.append(this.frameOverlay);
+    this.title.className = 'unit-title';
+    this.title.hidden = true;
     this.details.className = 'unit-details';
     this.bar.className = 'unit-health';
     this.bar.setAttribute('role', 'meter');
@@ -85,7 +93,7 @@ class UnitFrame {
     this.bar.setAttribute('aria-valuemin', '0');
     this.fill.className = 'unit-health-fill';
     this.bar.append(this.fill, this.value);
-    this.details.append(this.name, this.bar);
+    this.details.append(this.title, this.name, this.bar);
     if (rank) {
       const identity = document.createElement('div');
       identity.className = 'unit-identity';
@@ -93,6 +101,28 @@ class UnitFrame {
       this.element.append(identity, this.details);
     } else {
       this.element.append(this.portrait, this.details);
+    }
+  }
+
+  setStyle(frame?: FrameId | null, title?: TitleId | null): void {
+    this.frameOverlay.hidden = frame !== 'newyear';
+    this.frameOverlay.classList.toggle('newyear', frame === 'newyear');
+    this.title.className = 'unit-title';
+    this.title.replaceChildren();
+    if (title === 'newyear') {
+      const img = document.createElement('img');
+      img.src = `${import.meta.env.BASE_URL}ui/newyear-title.png`;
+      img.alt = TITLE_NAMES.newyear;
+      img.draggable = false;
+      this.title.append(img);
+      this.title.classList.add('newyear');
+      this.title.hidden = false;
+    } else if (title === 'river') {
+      this.title.textContent = TITLE_NAMES.river;
+      this.title.classList.add('river');
+      this.title.hidden = false;
+    } else {
+      this.title.hidden = true;
     }
   }
 
@@ -167,6 +197,10 @@ export class Hud {
   onSkill: ((skill: SkillId) => void) | null = null;
   onMouseAttack: ((slot: MouseSlot) => void) | null = null;
   onReload: (() => void) | null = null;
+  onFestival: (() => void) | null = null;
+  onSelectFrame: ((on: boolean) => void) | null = null;
+  onSelectTitle: ((title: TitleId | null) => void) | null = null;
+  onMount: ((on: boolean) => void) | null = null;
   onEquip: ((item: ItemId, index: number, requestId: number) => boolean) | null = null;
   onSort: (() => void) | null = null;
   onSwap: ((from: number, to: number) => void) | null = null;
@@ -227,6 +261,7 @@ export class Hud {
   private readonly mouseSkills = new MouseSkillBar();
   private currentItems: Inventory = {};
   private readonly bagButton = document.createElement('button');
+  private readonly festivalButton = document.createElement('button');
   private readonly menuButton = document.createElement('button');
   private readonly status = document.createElement('div');
   private readonly soundButton = document.createElement('button');
@@ -373,6 +408,13 @@ export class Hud {
     this.bagButton.append(uiIcon('bag'), keyHint('B'), uiText('hud-action-label', '背包'));
     this.bagButton.addEventListener('click', () => this.toggleBag());
 
+    this.festivalButton.type = 'button';
+    this.festivalButton.className = 'hud-button hud-festival';
+    this.festivalButton.title = '打开新岁盼头（每日晨钟、元旦活动、河谷印记与周常奖励）';
+    this.festivalButton.setAttribute('aria-controls', 'festival-panel');
+    this.festivalButton.append(uiText('hud-festival-icon', '岁'), uiText('hud-action-label', '盼头'));
+    this.festivalButton.addEventListener('click', () => this.onFestival?.());
+
 
     this.menuButton.type = 'button';
     this.menuButton.className = 'hud-button hud-menu';
@@ -383,6 +425,9 @@ export class Hud {
     this.menuButton.onclick = () => this.openMenu();
     this.menu.onClose = () => this.closeMenu();
     this.menu.onEditAppearance = () => this.onEditAppearance?.();
+    this.menu.onSelectFrame = on => this.onSelectFrame?.(on);
+    this.menu.onSelectTitle = title => this.onSelectTitle?.(title);
+    this.menu.onMount = on => this.onMount?.(on);
 
     this.soundButton.type = 'button';
     this.soundButton.className = 'hud-button hud-sound';
@@ -486,7 +531,7 @@ export class Hud {
     this.interactionPrompt.className = 'world-interaction';
     this.interactionPrompt.hidden = true;
     el.replaceChildren(frames, this.party.element, this.boss, this.duel.element, this.setStatus.element, this.minimap.element,
-      this.quest, panelLayer, bottom, this.actionBar.editor, this.mouseSkills.editor, this.interactionPrompt);
+      this.festivalButton, this.quest, panelLayer, bottom, this.actionBar.editor, this.mouseSkills.editor, this.interactionPrompt);
     new PartyLayout(el, this.party.element);
     new QuestTrackerLayout(el, this.quest, this.interactionPrompt);
     this.setPlayer('冒险者', 'male');
@@ -563,6 +608,12 @@ export class Hud {
 
   set onMilitary(fn: (() => void) | undefined) { this.bag.onMilitary = fn; }
   setOwnHonor(text: string): void { this.bag.setHonor(text); }
+  /** 自己的头像框与称号：角色栏与目标栏共用同一套样式。 */
+  setOwnStyle(frame?: FrameId | null, title?: TitleId | null): void { this.player.setStyle(frame, title); }
+  setMenuStyle(style: MenuStyleSummary | null): void { this.menu.setStyle?.(style); }
+  setMenuStyleNote(text: string | null): void { this.menu.setStyleNote(text); }
+  setTargetStyle(frame?: FrameId | null, title?: TitleId | null): void { this.target.setStyle(frame, title); }
+  setFestivalNotice(ready: boolean): void { this.festivalButton.classList.toggle('notice', ready); }
   setSetState(view: SetStateView, serverNow: number): void {
     this.setStatus.setState(view);
     this.setStatus.update(performance.now(), serverNow);

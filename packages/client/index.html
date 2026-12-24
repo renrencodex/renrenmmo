@@ -59,8 +59,8 @@
       <div class="menu-pages">
         <section id="menu-account" role="tabpanel" aria-labelledby="menu-account-tab">
           <div class="menu-identity">
-            <span class="unit-portrait" aria-hidden="true"></span>
-            <div><span class="menu-caption">账号名</span><strong id="menu-name"></strong></div>
+            <span class="unit-portrait" aria-hidden="true"><span id="menu-portrait-frame" class="unit-portrait-frame" hidden></span></span>
+            <div><span id="menu-title-preview" class="menu-title-preview" hidden></span><span class="menu-caption">账号名</span><strong id="menu-name"></strong></div>
           </div>
           <dl class="menu-profile">
             <div><dt>阵营</dt><dd id="menu-faction"></dd></div>
@@ -69,6 +69,7 @@
             <div><dt>发型</dt><dd id="menu-hair"></dd></div>
             <div><dt>肤色</dt><dd id="menu-skin"></dd></div>
           </dl>
+          <div id="menu-style" class="menu-style"></div>
           <p id="menu-appearance-note" class="menu-account-note">回到己方新手村并站定后，可以修改人物造型。</p>
           <footer class="menu-footer">
             <button type="button" id="menu-appearance" class="menu-action primary">修改造型</button>

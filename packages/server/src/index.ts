@@ -650,6 +650,12 @@ async function main(): Promise<void> {
         case 'weeklyRefresh':
           if (client.player) world.weeklyRefresh(client.player.playerId);
           break;
+        case 'festival':
+          if (client.player) world.festivalAction(client.player.playerId, msg.op, msg.a, msg.b);
+          break;
+        case 'mount':
+          if (client.player) world.mountAction(client.player.playerId, msg.on, now);
+          break;
         case 'partySync':
         case 'partyCreate':
         case 'partyInvite':

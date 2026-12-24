@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import {
   CLASS_SERIES, ARMOR_SERIES, STARTING_ITEMS, isCharacterClass, CHAT_VERSION, decodeClientMsg, defaultAppearance, GAME_PROTOCOL_VERSION, generateMap, MAP_LAYOUT_VERSION,
-  MAX_LEVEL, MONSTER_COUNT, MONSTERS, readQuestState, TICK_MS, totalXpForLevel, villagePosition,
+  MAX_LEVEL, MONSTER_COUNT, MONSTERS, NEWYEAR_TASKS, readQuestState, TICK_MS, totalXpForLevel, villagePosition, createNewYearState,
 } from '@mmo/shared';
 import type { CharacterClass, Faction } from '@mmo/shared';
 import { World } from '../src/world';
@@ -22,9 +22,14 @@ import { createConnection } from '../src/connection';
 const DIST = fileURLToPath(new URL('../../client/dist', import.meta.url));
 const PORT = Number(process.env.PREVIEW_PORT ?? 8791);
 const SEED = Number(process.env.PREVIEW_SEED ?? 20261127);
+/** 设置 PREVIEW_NEWYEAR=1 时把预览时间固定在元旦活动第 2 天（2027-01-02 10:00 北京时间），并预置积分与任务进度。 */
+const NEWYEAR_PREVIEW = process.env.PREVIEW_NEWYEAR === '1';
+const PREVIEW_NOW = Date.UTC(2027, 0, 2, 2, 0, 0);
+const previewWallClock = NEWYEAR_PREVIEW ? () => PREVIEW_NOW : () => performance.timeOrigin + performance.now();
 
 const map = generateMap(SEED);
-const world = World.withRandomDrops(map);
+const world = World.withRandomDrops(map, undefined, undefined, previewWallClock);
+if (NEWYEAR_PREVIEW) (world as unknown as { festivalWorldSparks: number }).festivalWorldSparks = 420;
 // 预览也要有怪可打：普通怪按标准配额生成，南三桥放一只 20 级巨龙。
 world.spawnMonsters(MONSTER_COUNT);
 world.spawnWorldBoss();
@@ -195,7 +200,10 @@ const server = createServer(async (req, res) => {
   const file = normalize(join(DIST, path === '/' ? 'index.html' : path));
   if (!file.startsWith(DIST)) { res.writeHead(403); res.end(); return; }
   try {
-    const data = await readFile(file);
+    let data = await readFile(file);
+    if (NEWYEAR_PREVIEW && (path === '/' || path === '/index.html')) {
+      data = Buffer.from(data.toString('utf8').replace('<head>', `<head><script>Date.now=()=>${PREVIEW_NOW};</script>`));
+    }
     res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
     res.end(data);
   } catch {
@@ -228,12 +236,27 @@ wss.on('connection', (ws) => {
         const home = villagePosition(map.size, options.faction);
         joins++;
         // 每个号自带测试用的战技徽记、药水、一把稀有武器、军用钢锭和刻符文材料。
-        client.playerId = world.join('预览玩家' + joins, client.conn, now, { x: home.x + 1.5, z: home.z + 1.5 }, undefined,
+        const joinedId = world.join('预览玩家' + joins, client.conn, now, { x: home.x + 1.5, z: home.z + 1.5 }, undefined,
           { gold: 500, military_steel: 5, battle_sigil: 6, potion: 6, blade_5: 1, whetstone: 12, chain: 8,
             ...(options.classId === 'mage' ? { mage_staff_1: 1 } : options.classId === 'archer' ? { pistol_1: 1, apprentice_pistol: 1 } : {}) }, null, {
             characterId: 900000 + joins, faction: options.faction, appearance: defaultAppearance('male'),
             classId: role, equipment: { ...ARMOR_SERIES[CLASS_SERIES[role][0]].items, mainHand, offHand }, xp: totalXpForLevel(options.level), quests,
           });
+        client.playerId = joinedId;
+        if (NEWYEAR_PREVIEW) {
+          // readQuestState 按真实时钟清洗过每日进度，进场后按预览时钟重新预置并下发。
+          const previewPlayer = players().get(joinedId);
+          if (previewPlayer) {
+            const ny = createNewYearState(PREVIEW_NOW);
+            ny.signDays = [0];
+            ny.sparks = 300;
+            ny.earned = 300;
+            ny.tasks = NEWYEAR_TASKS.map(task => task.target);
+            ny.taskClaimed = [];
+            previewPlayer.quests.newyear = ny;
+            (world as unknown as { sendQuests(p: unknown): void }).sendQuests(previewPlayer);
+          }
+        }
         break;
       }
       case 'ping': client.conn.send({ t: 'pong', c: msg.c, s: now }); break;
@@ -287,6 +310,12 @@ wss.on('connection', (ws) => {
       case 'duelInvite': case 'duelReply': case 'duelCancel': case 'duelSurrender':
         if (id !== null) world.duel(id, msg, now);
         break;
+      case 'festival':
+        if (id !== null) world.festivalAction(id, msg.op, msg.a, msg.b);
+        break;
+      case 'mount':
+        if (id !== null) world.mountAction(id, msg.on, now);
+        break;
       default: break;
     }
   });
@@ -310,6 +339,7 @@ setInterval(() => {
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`[preview] http://127.0.0.1:${PORT} （内存世界，不连数据库；任意账号密码登录）`);
+  if (NEWYEAR_PREVIEW) console.log('[preview] 新年版本预览：时间锁定在 2027-01-02 10:00（北京时间），预置 300 积分与已完成每日任务。');
   console.log('[preview] 可选参数：?faction=tidebound&class=mage&level=25');
   console.log('[preview] 调试接口：/debug/state、/debug/partner（加或移除陪练）、/debug/complete（完成已接悬赏）、/debug/reject（触发一次拒绝）、/debug/teleport');
 });
