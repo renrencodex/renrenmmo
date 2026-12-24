@@ -51,6 +51,15 @@ import type { RuneErrorReason, RunePouch, RuneTarget } from './runes';
 import type { SetFxKind, SetId } from './sets';
 import { FESTIVAL_OPS } from './festival';
 import type { FestivalErrorReason, FestivalOp, FrameId, MountId, TitleId } from './festival';
+import {
+  ALLIANCE_CHAT_MAX, ALLIANCE_MOTTO_MAX,
+  BOUNTY_DESC_MAX, BOUNTY_KINDS, BOUNTY_MAX_GOLD, BOUNTY_TITLE_MAX,
+  cleanPlatformText, validAllianceName, validAllianceTag, validPlatformPrice,
+} from './platforms';
+import type {
+  AllianceState, BountyKind, BountyState, MarketState, PlatformClientMsg, PlatformErrorReason,
+} from './platforms';
+
 
 /** 会走会打的实体。 */
 export type CharacterKind = 'player' | 'monster';
@@ -291,6 +300,7 @@ export function readChatText(value: unknown): string | null {
 }
 
 export type ClientMsg =
+  | PlatformClientMsg
   | SmithRequest
   | AddAttributes
   | DuelRequest
@@ -434,6 +444,11 @@ export type ServerMsg =
   | { t: 'storyError'; chapter: number; reason: StoryErrorReason }
   | { t: 'weeklyError'; reason: WeeklyErrorReason; offerId?: number }
   | { t: 'festivalError'; reason: FestivalErrorReason }
+  | { t: 'marketState'; state: MarketState }
+  | { t: 'bountyState'; state: BountyState }
+  | { t: 'allianceState'; state: AllianceState }
+  | { t: 'platformError'; feature: 'market' | 'bounty' | 'alliance'; reason: PlatformErrorReason }
+  | { t: 'platformNotice'; text: string }
   /** 全服积分点亮进度；所有在线玩家收到同一数值（字段沿用 sparks）。 */
   | { t: 'festivalWorld'; sparks: number }
   /** 骑乘状态变化，可靠广播给视野内的玩家。 */
@@ -683,7 +698,93 @@ export function decodeClientMsg(raw: string): DecodedClientMsg | null {
       return { t: 'festival', op: m.op as FestivalOp,
         ...(m.a !== undefined ? { a: m.a as number } : {}), ...(m.b !== undefined ? { b: m.b as number } : {}) };
     }
-    case 'mount':
+    case 'platform': {
+      const keys = Object.keys(m);
+      if (m.op === 'sync' || m.op === 'close' || m.op === 'claimAll')
+        return keys.length === 2 ? { t: 'platform', op: m.op } : null;
+      if (m.op === 'claimItem' && keys.length === 3 && Number.isSafeInteger(m.index) && (m.index as number) >= 0 && (m.index as number) < 80)
+        return { t: 'platform', op: 'claimItem', index: m.index as number };
+      return null;
+    }
+    case 'market': {
+      const keys = Object.keys(m);
+      const positiveId = Number.isSafeInteger(m.id) && (m.id as number) > 0;
+      if (m.op === 'list' && keys.length === 5 && keys.every(key => ['t', 'op', 'index', 'count', 'price'].includes(key)) &&
+          Number.isSafeInteger(m.index) && (m.index as number) >= 0 && (m.index as number) < BAG_SIZE &&
+          Number.isSafeInteger(m.count) && (m.count as number) >= 1 && (m.count as number) <= 999 && validPlatformPrice(m.price))
+        return { t: 'market', op: 'list', index: m.index as number, count: m.count as number, price: m.price as number };
+      if ((m.op === 'cancel' || m.op === 'buy' || m.op === 'offerAccept' || m.op === 'offerDecline') &&
+          keys.length === 3 && positiveId)
+        return { t: 'market', op: m.op, id: m.id as number };
+      if (m.op === 'buySystem' && keys.length === 4 && isItemId(m.item) && ITEMS[m.item].buyPrice !== undefined &&
+          Number.isSafeInteger(m.count) && (m.count as number) >= 1 && (m.count as number) <= MAX_TRADE_COUNT)
+        return { t: 'market', op: 'buySystem', item: m.item, count: m.count as number };
+      if ((m.op === 'offer' || m.op === 'offerCounter') && keys.length === 4 && positiveId && validPlatformPrice(m.price))
+        return { t: 'market', op: m.op, id: m.id as number, price: m.price as number };
+      return null;
+    }
+    case 'bounty': {
+      const keys = Object.keys(m);
+      const positiveId = Number.isSafeInteger(m.id) && (m.id as number) > 0;
+      if ((m.op === 'accept' || m.op === 'abandon' || m.op === 'submit' || m.op === 'cancel') &&
+          keys.length === 3 && positiveId)
+        return { t: 'bounty', op: m.op, id: m.id as number };
+      if (m.op !== 'create' || !BOUNTY_KINDS.includes(m.kind as BountyKind) ||
+          !keys.every(key => ['t', 'op', 'kind', 'title', 'description', 'targetName', 'item', 'required', 'rewardGold', 'rewardItemIndex'].includes(key)))
+        return null;
+      const title = cleanPlatformText(m.title, BOUNTY_TITLE_MAX);
+      const description = m.description === undefined || m.description === '' ? '' : cleanPlatformText(m.description, BOUNTY_DESC_MAX);
+      const rewardGold = m.rewardGold ?? 0;
+      if (!title || description === null || !Number.isSafeInteger(rewardGold) || (rewardGold as number) < 0 || (rewardGold as number) > BOUNTY_MAX_GOLD)
+        return null;
+      const rewardGoldValue = rewardGold as number;
+      const rewardItemIndex = m.rewardItemIndex;
+      if (rewardGoldValue < 1 && rewardItemIndex === undefined) return null;
+      if (rewardItemIndex !== undefined && (!Number.isSafeInteger(rewardItemIndex) || (rewardItemIndex as number) < 0 || (rewardItemIndex as number) >= BAG_SIZE)) return null;
+      const result: Extract<ClientMsg, { t: 'bounty'; op: 'create' }> = {
+        t: 'bounty', op: 'create', kind: m.kind as BountyKind, title, description, rewardGold: rewardGoldValue,
+      };
+      if (rewardItemIndex !== undefined) result.rewardItemIndex = rewardItemIndex as number;
+      if (m.kind === 'kill') {
+        if (m.item !== undefined || m.required !== undefined) return null;
+        const targetName = cleanPlatformText(m.targetName, MAX_NAME_LENGTH);
+        if (!targetName) return null;
+        result.targetName = targetName;
+      } else {
+        if (m.targetName !== undefined || !isItemId(m.item) || m.item === 'gold' || ITEMS[m.item].runeDrop || ITEMS[m.item].slot ||
+            !Number.isSafeInteger(m.required) || (m.required as number) < 1 || (m.required as number) > 999) return null;
+        result.item = m.item;
+        result.required = m.required as number;
+      }
+      return result;
+    }
+    case 'alliance': {
+      const keys = Object.keys(m);
+      if (m.op === 'create') {
+        if (!keys.every(key => ['t', 'op', 'name', 'tag', 'motto'].includes(key)) || !validAllianceName(m.name) || !validAllianceTag(m.tag)) return null;
+        const motto = m.motto === undefined ? '' : cleanPlatformText(m.motto, ALLIANCE_MOTTO_MAX);
+        if (motto === null) return null;
+        return { t: 'alliance', op: 'create', name: m.name.trim(), tag: m.tag.trim(), motto };
+      }
+      if (m.op === 'join' && keys.length === 3 && Number.isSafeInteger(m.id) && (m.id as number) > 0)
+        return { t: 'alliance', op: 'join', id: m.id as number };
+      if ((m.op === 'leave' || m.op === 'disband') && keys.length === 2)
+        return { t: 'alliance', op: m.op };
+      if ((m.op === 'kick' || m.op === 'appoint') && Number.isSafeInteger(m.characterId) && (m.characterId as number) > 0) {
+        if (m.op === 'kick' && keys.length === 3) return { t: 'alliance', op: 'kick', characterId: m.characterId as number };
+        if (m.op === 'appoint' && keys.length === 4 && (m.role === 'officer' || m.role === 'member'))
+          return { t: 'alliance', op: 'appoint', characterId: m.characterId as number, role: m.role };
+      }
+      if (m.op === 'donate' && keys.length === 3 && Number.isSafeInteger(m.amount) && (m.amount as number) >= 1 && (m.amount as number) <= 1_000_000)
+        return { t: 'alliance', op: 'donate', amount: m.amount as number };
+      if (m.op === 'chat' && keys.length === 3) {
+        const text = cleanPlatformText(m.text, ALLIANCE_CHAT_MAX);
+        return text ? { t: 'alliance', op: 'chat', text } : null;
+      }
+      if (m.op === 'war' && keys.length === 3 && Number.isSafeInteger(m.targetId) && (m.targetId as number) > 0)
+        return { t: 'alliance', op: 'war', targetId: m.targetId as number };
+      return null;
+    }    case 'mount':
       return typeof m.on === 'boolean' && Object.keys(m).length === 2 ? { t: 'mount', on: m.on } : null;
     case 'target': {
       if (!Number.isSafeInteger(m.id) || (m.id as number) < 0) return null;

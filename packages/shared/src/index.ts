@@ -41,3 +41,4 @@ export * from './military';
 export * from './militaryCraft';
 export { IRON_ISLE, CORE_VEIN_ID } from './riverNetwork';
 export { mineDebris, quarryRim, QUARRY_TINT } from './isleScenery';
+export * from './platforms';

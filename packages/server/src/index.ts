@@ -1,4 +1,5 @@
 import { loadMilitary } from './militaryStore';
+import { loadPlatformState, PlatformStateWriter } from './platformStore';
 import { CHARACTER_CLASSES, type CharacterClass, type ReshapeOffer } from '@mmo/shared';
 import { planReshape, confirmReshape, claimParcel } from './reshape';
 import { isRelicConflict, loadRelics, relicWorldKey } from './relicStore';
@@ -110,6 +111,7 @@ async function main(): Promise<void> {
 
   const auth = new Auth(pool, redis);
   const characters = new CharacterStore(pool, config.saveConcurrency);
+  const platformWriter = new PlatformStateWriter(pool);
   const findChatCharacter = (name: string) => characters.findChatCharacterId(name);
   /** 在线玩家，按账号索引。同一个账号同一时间只能有一个连接在世界里。 */
   const online = new Map<number, OnlinePlayer>();
@@ -124,6 +126,9 @@ async function main(): Promise<void> {
   let shuttingDown = false;
   let adminServer: NetServer | undefined;
   const world = World.withRandomDrops(map, {
+    platform(state) {
+      platformWriter.enqueue(state);
+    },
     save(characterId, state) {
       characters.markDirty(characterId, state);
       scheduleSave(0);
@@ -145,6 +150,7 @@ async function main(): Promise<void> {
       scheduleSave(0);
     },
   }, compute);
+  world.platforms.restore(await loadPlatformState(pool));
   world.military.ledger.restore(await loadMilitary(pool));
   const personalNodes = (map.sites?.objects ?? []).filter(o => o.mine && !MINES[o.mine].shared).map(o => o.id);
   const sharedMines = await loadChestStates(pool, mineWorldKey(map.seed), [...world.interactions.sharedMines.keys()]);
@@ -656,6 +662,12 @@ async function main(): Promise<void> {
         case 'mount':
           if (client.player) world.mountAction(client.player.playerId, msg.on, now);
           break;
+        case 'platform':
+        case 'market':
+        case 'bounty':
+        case 'alliance':
+          if (client.player) world.platformAction(client.player.playerId, msg);
+          break;
         case 'partySync':
         case 'partyCreate':
         case 'partyInvite':
@@ -879,6 +891,11 @@ async function main(): Promise<void> {
       console.error(`[db] 关服写入失败，${characters.pendingCount} 项存档待确认：${errorText(err)}`);
     }
     clearTimeout(timeout);
+    try {
+      await platformWriter.flush();
+    } catch (err) {
+      console.error(`[platform] 关服写入失败：${errorText(err)}`);
+    }
     await Promise.allSettled([pool.end(), redis.close()]);
     process.exit(0);
   }

@@ -198,6 +198,7 @@ export class Hud {
   onMouseAttack: ((slot: MouseSlot) => void) | null = null;
   onReload: (() => void) | null = null;
   onFestival: (() => void) | null = null;
+  onPlatform: (() => void) | null = null;
   onSelectFrame: ((on: boolean) => void) | null = null;
   onSelectTitle: ((title: TitleId | null) => void) | null = null;
   onMount: ((on: boolean) => void) | null = null;
@@ -262,6 +263,7 @@ export class Hud {
   private currentItems: Inventory = {};
   private readonly bagButton = document.createElement('button');
   private readonly festivalButton = document.createElement('button');
+  private readonly platformButton = document.createElement('button');
   private readonly menuButton = document.createElement('button');
   private readonly status = document.createElement('div');
   private readonly soundButton = document.createElement('button');
@@ -415,6 +417,13 @@ export class Hud {
     this.festivalButton.append(uiText('hud-festival-icon', '岁'), uiText('hud-action-label', '盼头'));
     this.festivalButton.addEventListener('click', () => this.onFestival?.());
 
+    this.platformButton.type = 'button';
+    this.platformButton.className = 'hud-button hud-platform';
+    this.platformButton.title = '打开冒险者平台（悬赏、玩家市场与联盟）';
+    this.platformButton.setAttribute('aria-controls', 'platform-panel');
+    this.platformButton.append(uiText('hud-platform-icon', '市'), uiText('hud-action-label', '平台'));
+    this.platformButton.addEventListener('click', () => this.onPlatform?.());
+
 
     this.menuButton.type = 'button';
     this.menuButton.className = 'hud-button hud-menu';
@@ -448,7 +457,7 @@ export class Hud {
     this.minimap.element.addEventListener('keydown', event => {
       if (event.code === 'Space' || event.key === 'Enter') event.stopPropagation();
     });
-    this.touch.extras.append(this.menuButton, this.soundButton, this.actionBar.edit);
+    this.touch.extras.append(this.menuButton, this.soundButton, this.actionBar.edit, this.platformButton);
     actions.append(this.bagButton, this.touch.more, this.touch.extras);
     dock.append(weapon, this.actionBar.element, this.touch.page, this.mouseSkills.element, actions);
     this.firearmPanel.className = 'hud-firearm';

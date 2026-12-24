@@ -237,7 +237,7 @@ wss.on('connection', (ws) => {
         joins++;
         // 每个号自带测试用的战技徽记、药水、一把稀有武器、军用钢锭和刻符文材料。
         const joinedId = world.join('预览玩家' + joins, client.conn, now, { x: home.x + 1.5, z: home.z + 1.5 }, undefined,
-          { gold: 500, military_steel: 5, battle_sigil: 6, potion: 6, blade_5: 1, whetstone: 12, chain: 8,
+          { gold: 3000, iron_ore: 20, military_steel: 5, battle_sigil: 6, potion: 6, blade_5: 1, whetstone: 12, chain: 8,
             ...(options.classId === 'mage' ? { mage_staff_1: 1 } : options.classId === 'archer' ? { pistol_1: 1, apprentice_pistol: 1 } : {}) }, null, {
             characterId: 900000 + joins, faction: options.faction, appearance: defaultAppearance('male'),
             classId: role, equipment: { ...ARMOR_SERIES[CLASS_SERIES[role][0]].items, mainHand, offHand }, xp: totalXpForLevel(options.level), quests,
@@ -315,6 +315,9 @@ wss.on('connection', (ws) => {
         break;
       case 'mount':
         if (id !== null) world.mountAction(id, msg.on, now);
+        break;
+      case 'platform': case 'market': case 'bounty': case 'alliance':
+        if (id !== null) world.platformAction(id, msg);
         break;
       default: break;
     }

@@ -205,7 +205,9 @@ import type { WorldCompute, PathJob, PathResult } from './compute';
 import { Durations, WorldProfile } from './metrics';
 import { Parties } from './parties';
 import { Duels } from './duels';
-import type { DuelRequest } from '@mmo/shared';
+import { Platforms } from './platforms';
+import type { PlatformSnapshot } from './platforms';
+import type { DuelRequest, PlatformClientMsg } from '@mmo/shared';
 
 export type { Connection } from './entity';
 
@@ -289,6 +291,7 @@ interface PlayerProfile extends CharacterProfile {
 }
 
 export interface WorldPersistence {
+  platform?(state: PlatformSnapshot): void;
   results?(result: Results, confirm: () => void): void;
   relic?(change: RelicChange, confirm: () => void): void;
   save(characterId: number, state: CharacterState): void;
@@ -335,6 +338,7 @@ export class World {
   private nextMageCastId = 1;
   private readonly duels: Duels;
   private readonly parties: Parties;
+  readonly platforms: Platforms;
   private readonly dragon: DragonChallenge;
   private boss?: Monster;
   /** 下一次固定钟点刷新的世界时间；到点移除旧龙并刷新。 */
@@ -488,13 +492,22 @@ export class World {
       playerByCharacter: characterId => this.characters.get(characterId),
       players: () => this.players.values(),
     });
+    this.platforms = new Platforms({
+      now: () => this.wallClock(),
+      playerByCharacter: characterId => this.characters.get(characterId),
+      onlinePlayers: () => [...this.players.values()],
+      commitInventory: p => this.commitInventory(p),
+      sameParty: (a, b) => this.parties.sameParty(a, b),
+      inSafeZone: (x, z) => this.inSafeZone(x, z),
+      persist: snapshot => this.persistence?.platform?.(snapshot),
+    });
     this.chat = new WorldChat(this.players, this.aoi, characterId => {
       const party = this.parties.partyOf(characterId);
       return party ? { id: party.id, members: this.parties.members(characterId) } : null;
     });
     this.duels = new Duels({
       player: id => this.players.get(id),
-      sameParty: (a, b) => this.parties.sameParty(a.characterId, b.characterId),
+      sameParty: (a, b) => this.parties.sameParty(a.characterId, b.characterId) || this.platforms.sameAlliance(a.characterId, b.characterId),
       safe: p => this.inSafeZone(p.x, p.z),
       visible: (a, b) => this.pathfinder.lineOfSight(a.x, a.z, b.x, b.z),
       start: (p, other) => {
@@ -1031,6 +1044,7 @@ export class World {
     this.keyboardSteps.delete(player);
     this.duels.interrupt(id, 'disconnected', this.clock);
     this.parties.offline(player, this.clock);
+    this.platforms.leave(player.characterId);
     this.dragon.leave(player.characterId, onDragonChapter(player), player);
     this.characters.delete(player.characterId);
     this.interactions.cancel(player);
@@ -3974,9 +3988,17 @@ export class World {
 
   private canFightPlayer(attacker: Player, target: Player, now: number): boolean {
     if (!attacker.faction || !target.faction || attacker === target) return false;
-    if (attacker.faction === target.faction) return !!this.duels.pair(attacker.id, target.id, now) &&
-      !this.inSafeZone(attacker.x, attacker.z) && !this.inSafeZone(target.x, target.z);
+    if (this.platforms.sameAlliance(attacker.characterId, target.characterId)) return false;
+    const outsideSafe = !this.inSafeZone(attacker.x, attacker.z) && !this.inSafeZone(target.x, target.z);
+    if (this.platforms.atWar(attacker.characterId, target.characterId, now)) return outsideSafe;
+    if (attacker.faction === target.faction) return !!this.duels.pair(attacker.id, target.id, now) && outsideSafe;
     return villagePvpProblem(this.villages, attacker, target) === null;
+  }
+
+  /** 平台类消息（交易行、悬赏、联盟）的统一入口。 */
+  platformAction(id: number, msg: PlatformClientMsg): boolean {
+    const player = this.players.get(id);
+    return player ? this.platforms.handle(player, msg) : false;
   }
 
   /** 越过硬边界的怪物继续回家；边界内的返家怪可以受击并重新追敌。 */
@@ -4100,7 +4122,8 @@ export class World {
     if (attacker.kind === 'player' && target.kind === 'player' && !this.canFightPlayer(attacker, target, now)) return false;
     const duel = this.duels.beforeDamage(attacker, target, now);
     // 失效的友方攻击不能在取消单挑后继续结算。
-    if (!duel && attacker.kind === 'player' && target.kind === 'player' && attacker.faction === target.faction) return false;
+    if (!duel && attacker.kind === 'player' && target.kind === 'player' && attacker.faction === target.faction &&
+      !this.platforms.atWar(attacker.characterId, target.characterId, now)) return false;
     if (attacker.kind === 'player') this.setCombatStance(attacker, now + REGEN_DELAY_MS);
     /** 减伤前的伤害，反甲按它结算。 */
     const raw = amount;
@@ -4304,7 +4327,8 @@ export class World {
     if (target.dead || amount <= 0) return 0;
     if (target.kind === 'player' && !this.canFightPlayer(attacker, target, now)) return 0;
     const duel = this.duels.pair(attacker.id, target.id, now);
-    if (!duel && target.kind === 'player' && attacker.faction === target.faction) return 0;
+    if (!duel && target.kind === 'player' && attacker.faction === target.faction &&
+      !this.platforms.atWar(attacker.characterId, target.characterId, now)) return 0;
     this.setCombatStance(attacker, now + REGEN_DELAY_MS);
     if (target.kind === 'player') {
       this.setCombatStance(target, now + REGEN_DELAY_MS);
@@ -4419,6 +4443,7 @@ export class World {
         e.disconnectedUntil = this.relics.hasOrAcquiring(e) ? Math.max(e.disconnectedUntil, e.respawnAt) : e.respawnAt;
       }
       if (attacker.kind === 'player') this.dropPlayerLoot(e, attacker.characterId, now);
+      if (attacker.kind === 'player') this.platforms.onPvpKill(attacker, e, now);
       this.forgetThreat(e.id);
     } else {
       // 死亡立即清除战斗仇恨，结算只读独立的奖励贡献。

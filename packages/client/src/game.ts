@@ -1,5 +1,6 @@
 import { MilitaryPanel } from './militaryPanel';
 import { FestivalPanel } from './festivalPanel';
+import { PlatformPanel } from './platformPanel';
 import { FESTIVAL_ERRORS, MOUNT_SPEED_FACTOR, RUNE_IDS, runeName, parseRuneId, killPoints, withinMilitaryLevelGap, MILITARY_RANKS, MILITARY_TITLES, type MilitaryBadge } from '@mmo/shared';
 import { threatMeter } from './threatMeter';
 import { MageEffects } from './mageEffects';
@@ -180,8 +181,6 @@ export function bossStatusHeading(status: BossStatus, serverNow: number) {
 const INTERACT_STAND_DISTANCE = 1.6;
 /** F 交互只挑离角色足够近的对象，避免隔着半张地图选中任务点。 */
 const KEY_INTERACT_RANGE = 4.2;
-/** 商店打开之后，走到比打开的距离再远这么多才关上，免得站在边上时开开关关。 */
-const SHOP_CLOSE_MARGIN = 0.6;
 /** 离商人超过这么远就不画他了。和服务器的视野差不多大，画面里本来也看不到那么远。 */
 const MERCHANT_VISIBLE_DISTANCE = AOI_CELL_SIZE * 1.5;
 /** 起步后约三成步长响第一声，后续跟随实际跑步循环。 */
@@ -298,7 +297,7 @@ export class Game {
   /** 点了商人、正在朝他走过去；走到跟前就打开商店。中途点了别的就作罢。 */
   private headingToShop: Merchant | null = null;
   private headingToWarehouse: Warehouse | null = null;
-  private activeShop: Merchant | null = null;
+  private lastBag: Bag | null = null;
   private selfFaction: Faction | undefined;
   private selfAppearance: Appearance | undefined;
   private readonly appearanceEditor: AppearanceEditor;
@@ -309,6 +308,7 @@ export class Game {
   private questState: QuestSnapshot | null = null;
   private readonly military: MilitaryPanel;
   private readonly festival: FestivalPanel;
+  private readonly platform: PlatformPanel;
   private festivalWorldSparks = 0;
   private selfFrame: FrameId | null = null;
   private selfTitle: TitleId | null = null;
@@ -443,6 +443,11 @@ export class Game {
     this.festival = new FestivalPanel(hud, msg => net.send(msg), () => this.questState, () => this.festivalWorldSparks);
     this.festival.onBadge = ready => hud.setFestivalNotice(ready);
     hud.onFestival = () => this.festival.show();
+    this.platform = new PlatformPanel(hud, msg => net.send(msg), () => this.lastBag, () => {
+      this.platform.close();
+      this.festival.show('weekly');
+    });
+    hud.onPlatform = () => this.platform.show();
     hud.onSelectFrame = on => net.send({ t: 'festival', op: 'selectFrame', a: on ? 1 : 0 });
     hud.onSelectTitle = title => net.send({ t: 'festival', op: 'selectTitle', a: title === 'newyear' ? 1 : title === 'river' ? 2 : 0 });
     hud.onMount = on => net.send({ t: 'mount', on });
@@ -712,6 +717,11 @@ export class Game {
         else if (!this.festival?.open) this.interactions.notify(FESTIVAL_ERRORS[msg.reason] ?? '操作没有成功。');
         break;
       }
+      case 'marketState': this.platform?.setMarket(msg.state); break;
+      case 'bountyState': this.platform?.setBounty(msg.state); break;
+      case 'allianceState': this.platform?.setAlliance(msg.state); break;
+      case 'platformError': this.platform?.error(msg.reason); break;
+      case 'platformNotice': this.platform?.notice(msg.text); break;
       case 'styleState': {
         if (msg.id === this.selfId) {
           this.selfFrame = msg.frame;
@@ -1177,11 +1187,14 @@ export class Game {
     this.hud.onEditAppearance = null;
     this.hud.onMilitary = undefined;
     this.hud.onFestival = null;
+    this.hud.onPlatform = null;
     this.hud.onSelectFrame = null;
     this.hud.onSelectTitle = null;
     this.hud.onMount = null;
     this.military.dispose();
     this.festival?.dispose();
+    this.platform?.dispose();
+    this.lastBag = null;
     this.festivalWorldSparks = 0;
     this.selfMount = null;
     this.selfFrame = null;
@@ -1463,6 +1476,7 @@ export class Game {
       if (dead) {
         this.military.close();
         this.festival?.close();
+        this.platform?.close();
         // 倒在服务器说的位置，放下手头的一切。
         this.resetKeyboardState();
         this.local.place(x, z);
@@ -1766,8 +1780,10 @@ export class Game {
     this.runeCount = count;
     this.inventory = items;
     this.equipment = gear;
+    this.lastBag = bag;
     this.hud.setInventory(bag, gear, discarded, affixes, runes, enhances, weaponGem);
     this.military.setInventory(bag, gear);
+    this.platform?.inventoryChanged();
     if (lostInPvp) {
       this.lostInPvp = true;
       return;
@@ -2683,8 +2699,7 @@ export class Game {
       this.moveGoal = null; this.jumpInput = 'none';
       this.headingToShop = null;
       this.headingToWarehouse = null;
-      this.activeShop = merchant;
-      this.hud.openShop();
+      this.platform.show('market');
       return;
     }
     // 停在商人朝自己这一侧的面前，不站到他身上去。
@@ -2703,12 +2718,8 @@ export class Game {
       if (!this.selfDead) {
         if (this.headingToShop === merchant && distance <= CLIENT_SHOP_RANGE) {
           this.headingToShop = null;
-          this.activeShop = merchant;
-          this.hud.openShop();
-        }
-        if (this.activeShop === merchant && this.hud.shopOpen) {
-          if (distance > CLIENT_SHOP_RANGE + SHOP_CLOSE_MARGIN) this.hud.closeShop();
-          else view.turnTo(this.local.x, this.local.z);
+          view.turnTo(this.local.x, this.local.z);
+          this.platform.show('market');
         }
       }
       if (view.root.visible) view.update(dt, this.rig.screenUp);
