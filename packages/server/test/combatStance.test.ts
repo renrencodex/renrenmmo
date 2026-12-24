@@ -17,11 +17,11 @@ const changes = (messages: ServerMsg[], id: number) =>
 const entered = (messages: ServerMsg[], id: number) =>
   messages.flatMap(m => m.t === 'enter' ? m.entities : []).find(e => e.id === id);
 
-describe('双手斧交战握姿', () => {
-  it('空挥和手动选敌保持单手，实际交战双方与旁观者只收到一次切换，重连和中途入场可恢复', () => {
+describe('战士双手武器交战握姿', () => {
+  it.each(['axe_3', 'blade_4', 'hammer_3'] as const)('%s 空挥和手动选敌保持单手，实际交战双方与旁观者只收到一次切换，重连和中途入场可恢复', mainHand => {
     // 两次出手都不暴击，避免在检查交战续期前先击倒对手。
     const world = new World(emptyMap(256), () => .5, undefined, undefined, undefined, undefined, () => .99);
-    const a = join(world, 1), b = join(world, 2, { mainHand: 'dragon_axe' }, 'tidebound'), watch = join(world, 3);
+    const a = join(world, 1, { mainHand }), b = join(world, 2, { mainHand: 'dragon_axe' }, 'tidebound', 162), watch = join(world, 3);
     expect(entered(a.messages, a.id)).not.toHaveProperty('combatStance');
     world.attackInput(a.id, true, 100, { x: 1, z: 0 });
     world.attackInput(a.id, false, 101);
@@ -105,17 +105,17 @@ describe('双手斧交战握姿', () => {
     expect(changes(a.messages, a.id)).toEqual([]);
   });
 
-  it('战士不能嘲讽，低阶斧在实战切换握姿，锤和旧档斧盾不切换', () => {
+  it('战士剑斧锤在实战切换握姿，旧档斧盾不切换', () => {
     const world = new World(emptyMap(256), () => .5);
     const m = world.spawnMonster(81, 80, 'demon', 30);
-    for (const [i, gear] of ([{ mainHand: 'hammer_3' }, { mainHand: 'axe_2' },
+    for (const [i, gear] of ([{ mainHand: 'hammer_3' }, { mainHand: 'blade_1' }, { mainHand: 'axe_2' },
       { mainHand: 'axe_3', offHand: 'shield_1' }] as const).entries()) {
       const a = join(world, i + 1, gear);
       world.setTarget(a.id, m, 1, false, true);
       expect(world.useSkill(a.id, 'taunt', 1000)).toBe(false);
       expect(changes(a.messages, a.id)).toEqual([]);
       world.attackInput(a.id, true, 1100);
-      expect(changes(a.messages, a.id)).toEqual(gear.mainHand === 'axe_2' ? [true] : []);
+      expect(changes(a.messages, a.id)).toEqual('offHand' in gear ? [] : [true]);
     }
   });
 });

@@ -2138,8 +2138,9 @@ export class EntityView {
   private refreshAction(now = performance.now()): void {
     const pistol = this.weaponKind === 'pistol';
     const motions = this.heldMotions;
-    // 斧锤共用动作包。战士双手斧有独立的单手携行与双手戒备跑姿，锤沿用原动作。
-    const axe = this.player && !this.mage && this.weaponKind === 'axe' ? motions : undefined;
+    // 剑、锤只在跑动时单手携行。待机和营火休息仍沿用各自原有的动作。
+    const melee = this.player && !this.mage && motions?.style === 'two-hand' ? motions : undefined;
+    const axe = this.weaponKind === 'axe' ? melee : undefined;
     const relaxed = this.combatStance ? undefined : axe;
     const standing = relaxed?.carry(this.idle) ?? motions?.idle.full ??
       (pistol ? (this.guardLeft > 0 ? this.pistolAims[this.pistolAim] : null) ?? this.pistolIdle ?? this.idle
@@ -2173,7 +2174,7 @@ export class EntityView {
     const mageAction = casting ? staff?.full ?? this.mageActions.get(mageClip) : undefined;
     // 直线前跑直接使用完整持杖动作。转向、侧移和移动施法保留分层播放。
     const staffRun = this.runDirection === 'forward' && !this.runningTurn ? motions?.run : undefined;
-    const carryRun = this.moving ? axe?.carry(run, this.combatStance ? 'double' : 'single') : null;
+    const carryRun = this.moving ? melee?.carry(run, this.combatStance ? 'double' : 'single', this.weaponKind) : null;
     const sittingDown = this.sittingDown && !!this.restEnter;
     let rest = sittingDown ? this.restEnter : this.restLoop;
     if (this.resting && axe) rest = axe.carry(rest) ?? rest;
@@ -2207,7 +2208,7 @@ export class EntityView {
     const startOrStop = this.player && ((toRun && previous === standing) || (wasRunning && next === standing));
     const fade = rollToRun ? DODGE_RUN_FADE_SECONDS : next === roll || previous === roll ||
       startOrStop || (toRun && previous === this.combatActions.get(JUMP_LANDING.clip)) ? .08 : FADE_SECONDS;
-    this.motionSets.get('two-hand')?.blendGrip(previous, axe && !nextOverlay ? next : null, fade);
+    this.motionSets.get('two-hand')?.blendGrip(previous, melee && !nextOverlay ? next : null, fade);
     if (previous !== next) {
       previous?.fadeOut(fade);
       next?.reset().fadeIn(previous ? fade : 0).play();
@@ -2271,7 +2272,7 @@ export class EntityView {
       const target = this.runRate ? this.strideTarget : 0;
       this.strideAngle = this.combatPose || this.dead ? 0 :
         this.strideAngle + THREE.MathUtils.clamp(target - this.strideAngle, -limit, limit);
-      const carry = this.current?.getClip().name.startsWith('Axe_1H_Run') ? this.current.getEffectiveWeight() : 0;
+      const carry = this.current?.getClip().name.includes('_1H_Run') ? this.current.getEffectiveWeight() : 0;
       this.stridePose.apply(this.strideAngle, carry);
     }
     if (this.pickaxe && this.miningSwing) {

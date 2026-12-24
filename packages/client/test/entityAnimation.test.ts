@@ -64,7 +64,7 @@ function fixture(creature = false, skeleton?: THREE.Object3D) {
   const view = new EntityView({
     id: 7, kind: creature ? 'monster' : 'player', name: '动作衔接验证', hp: 100, maxHp: 100,
     appearance: defaultAppearance('male'), ...(creature ? { monsterKind: 'slime' as const } : {}),
-  }, !creature, assets, { sword: item, bow_1: item, bow_2: item, pistol_1: item, mage_staff_1: item, axe_3: item, shield_1: item, potion: item });
+  }, !creature, assets, { sword: item, bow_1: item, bow_2: item, pistol_1: item, mage_staff_1: item, axe_3: item, blade_1: item, hammer_3: item, shield_1: item, potion: item });
   views.push(view);
   const bone = view.root.getObjectByName('arm')!;
   const shownLeg = view.root.getObjectByName('leg')!;
@@ -925,8 +925,29 @@ describe('持械时的全身与上身衔接', () => {
     expect(current()).toBe('Axe_2H_Idle');
     view.setCombatStance(true);
     view.setPose(0, 1, true, 0);
-    expect(current()).toBe('Jog_Fwd_Loop_lower');
-    expect(action().getClip().name).toBe('Axe_2H_Idle_upper');
+    expect(current()).toBe('Axe_2H_Run');
+  });
+
+  it('跑动中换装剑、锤和斧时右手跟随当前武器，步频和攻防切换连续', async () => {
+    const { view, current } = heldFixture('two-hand');
+    view.setEquipment({ mainHand: 'blade_1' });
+    await Promise.resolve();
+    expect(current()).toBe('Axe_2H_Idle');
+    view.setPose(0, 1, true, 0);
+    view.update(.27);
+    const phase = () => view['current']!.time / view['current']!.getClip().duration;
+    const step = phase();
+    for (const [mainHand, prefix] of [['blade_1','Blade'], ['hammer_3','Hammer'], ['axe_3','Axe'], ['blade_1','Blade']] as const) {
+      view.setEquipment({ mainHand });
+      expect(current()).toBe(prefix + '_1H_Run');
+      expect(view.root.getObjectByName('item_' + mainHand)?.parent?.name).toBe('AxeSocket');
+      expect(phase()).toBeCloseTo(step);
+      view.setCombatStance(true);
+      expect(current()).toBe('Axe_2H_Run');
+      view.setCombatStance(false);
+      expect(current()).toBe(prefix + '_1H_Run');
+      expect(phase()).toBeCloseTo(step);
+    }
   });
 
   it('迟到的持斧动作和中途换装不会重播坐下或起身，跳跃翻滚仍优先', async () => {

@@ -1,0 +1,14 @@
+{
+  "blade": {
+    "Jog_Fwd_Loop": "Blade_1H_Run",
+    "Jog_Left_Loop": "Blade_1H_RunLeft",
+    "Jog_Right_Loop": "Blade_1H_RunRight",
+    "Jog_Bwd_Loop": "Blade_1H_RunBack"
+  },
+  "hammer": {
+    "Jog_Fwd_Loop": "Hammer_1H_Run",
+    "Jog_Left_Loop": "Hammer_1H_RunLeft",
+    "Jog_Right_Loop": "Hammer_1H_RunRight",
+    "Jog_Bwd_Loop": "Hammer_1H_RunBack"
+  }
+}

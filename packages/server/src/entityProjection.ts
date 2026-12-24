@@ -16,9 +16,9 @@ export function snapshot(e: Character): SnapEntity {
   return [e.id, round2(e.x), round2(e.z), stateOf(e), publishedHp(e)];
 }
 
-export function carriesTwoHandedAxe(p: Player): boolean {
+export function carriesTwoHandedMelee(p: Player): boolean {
   const { mainHand, offHand } = p.publishedEquipment;
-  return !!mainHand && !offHand && ITEMS[mainHand].weapon?.kind === 'axe' && isTwoHandedMelee(ITEMS[mainHand]);
+  return !!mainHand && !offHand && isTwoHandedMelee(ITEMS[mainHand]);
 }
 
 export function info(e: Entity, viewer?: Player): EntityInfo {
@@ -59,7 +59,7 @@ export function info(e: Entity, viewer?: Player): EntityInfo {
     if (e.military) out.military = e.military;
     if (e.firearm.reloadUntil !== null) out.reloadUntil = e.firearm.reloadUntil;
     if (e.targetId) out.combatTargetId = e.targetId;
-    if (e.combatStanceUntil !== undefined && carriesTwoHandedAxe(e)) out.combatStance = true;
+    if (e.combatStanceUntil !== undefined && carriesTwoHandedMelee(e)) out.combatStance = true;
     if (e.work) out.work = { ...e.work };
     if (e.restAt) out.restAt = { ...e.restAt };
     if (Object.keys(e.publishedEquipment).length) out.equipment = { ...e.publishedEquipment };

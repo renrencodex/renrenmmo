@@ -9,6 +9,7 @@ import { readCombatPack } from '../combatPack';
 import manifest from '../combat-manifest.json';
 import axeCarry from '../src/axeCarry.json';
 import axeGuard from '../src/axeGuard.json';
+import weaponCarry from '../src/weaponCarry.json';
 import { CharacterAssets } from '../src/entities';
 import { WeaponMotions, motionStyle } from '../src/weaponMotions';
 import type { MotionStyle } from '../src/weaponMotions';
@@ -32,7 +33,8 @@ describe('持械动作包', () => {
           file: directory + '/human_' + body + '.glb', retargeted: false, sourceSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
         });
         if (directory === 'staff') expect(asset?.clips).toContain('Staff_Run');
-        else expect(asset?.clips).toEqual(expect.arrayContaining([...Object.values(axeCarry), ...Object.values(axeGuard)]));
+        else expect(asset?.clips).toEqual(expect.arrayContaining([...Object.values(axeCarry), ...Object.values(axeGuard),
+          ...Object.values(weaponCarry.blade), ...Object.values(weaponCarry.hammer)]));
       }
     }
   });
@@ -75,7 +77,7 @@ describe('持械动作包', () => {
   });
 
   it.runIf(pack.size > 0).each(['human_male', 'human_female', 'human_male_regular', 'human_female_regular', 'human_male_teen', 'human_female_teen'])(
-    '%s 的两套动作与游戏骨架一致，斧锤挥击时双手持续贴合', async name => {
+    '%s 的两套动作与游戏骨架一致，剑、斧、锤携行和挥击时握点持续贴合', async name => {
       const file = name + '.glb';
       const { scene: body, animations: baseClips } = await loader.parseAsync(
         Uint8Array.from(read('characters-v2/' + file)).buffer, '');
@@ -126,7 +128,10 @@ describe('持械动作包', () => {
         const leg = ['thigh_r', 'calf_r', 'foot_r'].map(bone => body.getObjectByName(bone)!);
         // 按体型归一化。在挂点局部空间从柄尾向前，给大腿、小腿及护甲留出间隙。
         const shaft = new THREE.Ray(new THREE.Vector3(0, -.11 * motions.scale, 0), new THREE.Vector3(0, 1, 0));
-        for (const [source, name] of Object.entries(axeCarry)) {
+        const carryTables = { axe: axeCarry, ...weaponCarry };
+        const singleClips = (['axe','blade','hammer'] as const).flatMap(kind =>
+          Object.entries(carryTables[kind]).map(([source, name]) => ({kind, source, name})));
+        for (const {kind, source, name} of singleClips) {
           const arm = animations.find(c => c.name === name)!;
           const right = new Set<string>();
           body.getObjectByName('clavicle_r')!.traverse(node => right.add(node.name));
@@ -134,10 +139,10 @@ describe('持械动作包', () => {
           const original = baseClips.find(c => c.name === source)!;
           expect(original.duration).toBeCloseTo(arm.duration, 5);
           const base = mixer.clipAction(original);
-          const action = motions.carry(base)!;
+          const action = motions.carry(base, 'single', kind)!;
           expect(action.getClip().name).toBe(name);
           expect(action.getClip().tracks).toContain(original.tracks.find(t => t.name === 'hand_l.quaternion'));
-          expect(motions.carry(base)).toBe(action);
+          expect(motions.carry(base, 'single', kind)).toBe(action);
           action.play();
           let max = 0, gap = Infinity;
           const shoulder = body.getObjectByName('upperarm_r')!;
@@ -160,7 +165,15 @@ describe('持械动作包', () => {
           }
           expect(max, name).toBeLessThan(.003);
           expect(Math.sqrt(gap) / motions.scale, name).toBeGreaterThan(.14);
-          if (!swing.isEmpty()) expect(swing.max.z - swing.min.z, name).toBeGreaterThan(source === 'Jog_Fwd_Loop' ? .36 : .24);
+          if (!swing.isEmpty()) {
+            const span = swing.max.z - swing.min.z;
+            if (source !== 'Jog_Fwd_Loop') expect(span, name).toBeGreaterThan(.24);
+            else if (kind === 'hammer') {
+              // 锤头更重，右臂摆幅应明显小于剑和斧。
+              expect(span, name).toBeGreaterThan(.30);
+              expect(span, name).toBeLessThan(.35);
+            } else expect(span, name).toBeGreaterThan(.36);
+          }
           action.stop();
         }
         for (const [source, name] of Object.entries(axeGuard)) {
@@ -205,22 +218,24 @@ describe('持械动作包', () => {
           }
           action.stop();
           // 换握时脚步保持同一进度，柄尾从右腿外侧绕过。覆盖前摆和回摆两种起点。
-          const single = motions.carry(base)!;
-          for (const [from, to] of [[single, action], [action, single]] as const) {
-            const fade = .15;
-            from.play().fadeOut(fade);
-            to.play().fadeIn(fade);
-            from.time = to.time = from === single ? 0 : guard.duration / 2;
-            motions.blendGrip(from, to, fade);
-            let gap = Infinity;
-            for (let i = 0; i < 9; i++) {
-              mixer.update(fade / 9);
-              const [hip, knee] = leg.map(joint => socket.worldToLocal(joint.getWorldPosition(new THREE.Vector3())));
-              gap = Math.min(gap, shaft.distanceSqToSegment(hip, knee));
+          for (const kind of ['axe','blade','hammer'] as const) {
+            const single = motions.carry(base, 'single', kind)!;
+            for (const [from, to] of [[single, action], [action, single]] as const) {
+              const fade = .15;
+              from.play().fadeOut(fade);
+              to.play().fadeIn(fade);
+              from.time = to.time = from === single ? 0 : guard.duration / 2;
+              motions.blendGrip(from, to, fade);
+              let gap = Infinity;
+              for (let i = 0; i < 9; i++) {
+                mixer.update(fade / 9);
+                const [hip, knee] = leg.map(joint => socket.worldToLocal(joint.getWorldPosition(new THREE.Vector3())));
+                gap = Math.min(gap, shaft.distanceSqToSegment(hip, knee));
+              }
+              expect(Math.sqrt(gap) / motions.scale, name).toBeGreaterThan(.14);
+              from.stop();
+              to.stop();
             }
-            expect(Math.sqrt(gap) / motions.scale, name).toBeGreaterThan(.14);
-            from.stop();
-            to.stop();
           }
         }
         for (const { full, upper: part } of motions.actions.values()) {

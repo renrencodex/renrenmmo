@@ -107,7 +107,7 @@ export interface CharacterInfo {
   work?: WorkPose;
   /** 当前攻击目标仅用于战斗朝向；伤害仍由服务器判定。 */
   combatTargetId?: number;
-  /** 双手斧处于交战握姿。进场时也同步，和是否锁定目标相互独立。 */
+  /** 战士双手近战武器处于交战握姿。进场时也同步，和是否锁定目标相互独立。 */
   combatStance?: true;
   id: number;
   kind: CharacterKind;

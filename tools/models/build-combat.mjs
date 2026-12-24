@@ -9,6 +9,7 @@ import { dedup, prune, resample } from '@gltf-transform/functions';
 import { materialOutput, materialRoot } from './material-store.mjs';
 import axeCarry from '../../packages/client/src/axeCarry.json' with { type: 'json' };
 import axeGuard from '../../packages/client/src/axeGuard.json' with { type: 'json' };
+import weaponCarry from '../../packages/client/src/weaponCarry.json' with { type: 'json' };
 
 const root = materialRoot(process.argv[2]);
 const viewer = path.dirname(root);
@@ -32,10 +33,11 @@ const output = new Map();
 
 // 单手携行只导出右臂，双手跑动导出脊柱及以上的骨骼。两者均保留右手挂点。
 function axeClips(doc, rig, manifest) {
+  const runs = Object.values(weaponCarry).flatMap(table => Object.entries(table));
   const names = ['Axe_2H_Idle', 'Axe_2H_Chop', 'Axe_2H_Swing', 'Axe_2H_Heavy',
-    ...Object.values(axeCarry), ...Object.values(axeGuard)];
+    ...Object.values(axeCarry), ...Object.values(axeGuard), ...runs.map(([, name]) => name)];
   const animations = doc.getRoot().listAnimations();
-  for (const [base, name] of [...Object.entries(axeCarry), ...Object.entries(axeGuard)]) {
+  for (const [base, name] of [...Object.entries(axeCarry), ...Object.entries(axeGuard), ...runs]) {
     if (manifest.clips.find(c => c.name === name)?.source !== base)
       throw Error('素材库动作 ' + name + ' 必须使用 ' + base + '，请在查看器中运行 npm run generate:axe');
   }
@@ -56,7 +58,7 @@ function axeClips(doc, rig, manifest) {
   }
   const arm = subtree('clavicle_r'), upper = subtree('spine_01');
   for (const a of doc.getRoot().listAnimations()) {
-    const keep = a.getName().startsWith('Axe_1H_') ? arm : a.getName().startsWith('Axe_2H_Run') ? upper : null;
+    const keep = a.getName().includes('_1H_') ? arm : a.getName().startsWith('Axe_2H_Run') ? upper : null;
     if (!keep) continue;
     for (const c of a.listChannels()) if (!keep.has(c.getTargetNode())) c.dispose();
     const used = new Set(a.listChannels().map(c => c.getSampler()));
@@ -168,14 +170,15 @@ for (const kind of ['Staff', 'TwoHandAxe']) {
     if (kind === 'Staff') staffClips(doc, manifest, rig);
     else axeClips(doc, rig, manifest);
     for (const skin of doc.getRoot().listSkins()) skin.dispose();
-    await doc.transform(resample(), prune({ keepLeaves: true }), dedup());
+    // 增加八段携行后，仅对近战动画略放宽冗余关键帧的剔除容差。握点和步态由客户端逐帧验证。
+    await doc.transform(resample(kind === 'TwoHandAxe' ? { tolerance: .0002 } : {}), prune({ keepLeaves: true }), dedup());
     // 已删片段的采样器仍可能持有访问器，纯动画包只保留实际引用的数据。
     const used = new Set(doc.getRoot().listAnimations().flatMap(a => a.listSamplers().flatMap(s => [s.getInput(), s.getOutput()])));
     for (const accessor of doc.getRoot().listAccessors()) if (!used.has(accessor)) accessor.dispose();
     const binary = await io.writeBinary(doc);
     const file = (kind === 'Staff' ? 'staff' : 'two-hand') + '/human_' + sex.toLowerCase() +
       (type === 'Superhero' ? '' : '_' + type.toLowerCase()) + '.glb';
-    if (binary.byteLength > 384 * 1024) throw Error(file + ' 超出动画体积预算');
+    if (binary.byteLength > 384 * 1024) throw Error(file + ' 超出动画体积预算 ' + binary.byteLength);
     output.set(file, binary);
     assets.push({ file, bytes: binary.byteLength, source: kind + '/' + id, retargeted: false,
       sourceSha256: hash(bytes), sha256: hash(binary), clips: doc.getRoot().listAnimations().map(a => a.getName()) });

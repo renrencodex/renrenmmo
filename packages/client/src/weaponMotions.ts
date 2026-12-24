@@ -3,13 +3,20 @@ import { isTwoHandedMelee, ITEMS } from '@mmo/shared';
 import type { Equipment, WeaponKind } from '@mmo/shared';
 import axeCarry from './axeCarry.json';
 import axeGuard from './axeGuard.json';
+import weaponCarry from './weaponCarry.json';
 
 export type MotionStyle = 'staff' | 'two-hand';
 export type MotionPair = { full: THREE.AnimationAction; upper: THREE.AnimationAction };
 // 侧倾转弯仍沿用前跑步态。横移和后退各自匹配烘焙时使用的躯干、腿部动作。
-const carryByBase = new Map(Object.entries(axeCarry));
-carryByBase.set('Jog_Fwd_LeanL_Loop', axeCarry.Jog_Fwd_Loop);
-carryByBase.set('Jog_Fwd_LeanR_Loop', axeCarry.Jog_Fwd_Loop);
+function singleHanded(table: typeof weaponCarry.blade) {
+  const map = new Map(Object.entries(table));
+  map.set('Jog_Fwd_LeanL_Loop', table.Jog_Fwd_Loop);
+  map.set('Jog_Fwd_LeanR_Loop', table.Jog_Fwd_Loop);
+  return map;
+}
+const carryByBase = {
+  axe: singleHanded(axeCarry), blade: singleHanded(weaponCarry.blade), hammer: singleHanded(weaponCarry.hammer),
+};
 const guardByBase = new Map(Object.entries(axeGuard));
 
 export function motionStyle(gear: Equipment): MotionStyle | undefined {
@@ -36,15 +43,15 @@ export class WeaponMotions {
   readonly run?: THREE.AnimationAction;
   readonly scale: number;
   private readonly layers = new Map<string, THREE.AnimationClip>();
-  private readonly carried = new Map<THREE.AnimationAction, THREE.AnimationAction>();
-  private readonly guarded = new Map<THREE.AnimationAction, THREE.AnimationAction>();
+  private readonly carried = new Map<THREE.AnimationAction, Map<string, THREE.AnimationAction>>();
   private gripChange?: THREE.AnimationAction;
   constructor(readonly style: MotionStyle, body: THREE.Object3D, mixer: THREE.AnimationMixer,
     source: THREE.Object3D, clips: THREE.AnimationClip[], upper: Map<string, THREE.AnimationClip>) {
     const staff = style === 'staff';
     const required = staff ? ['Staff_Idle', 'Staff_Fireball_Release', 'Staff_Burst', 'Staff_Recover', 'Staff_Shield']
       : ['Axe_2H_Idle', 'Axe_2H_Chop', 'Axe_2H_Swing', 'Axe_2H_Heavy'];
-    for (const name of staff ? required : [...required, ...Object.values(axeCarry), ...Object.values(axeGuard)])
+    for (const name of staff ? required : [...required, ...Object.values(axeCarry), ...Object.values(axeGuard),
+      ...Object.values(weaponCarry.blade), ...Object.values(weaponCarry.hammer)])
       if (!upper.has(name) || !clips.some(clip => clip.name === name)) throw Error('缺少持械动作 ' + name);
     const markerFor = (name: string) => {
       const marker = source.getObjectByName(name);
@@ -66,7 +73,7 @@ export class WeaponMotions {
     }
     const idleName = required[0];
     for (const clip of clips) {
-      if (clip.name.startsWith('Axe_1H_') || clip.name.startsWith('Axe_2H_Run')) {
+      if (clip.name.includes('_1H_') || clip.name.startsWith('Axe_2H_Run')) {
         this.layers.set(clip.name, clip);
         continue;
       }
@@ -88,14 +95,16 @@ export class WeaponMotions {
   }
 
   /** 单手只替换右臂，双手跑动替换整个上身。与原步态合成一段循环，共用播放进度。 */
-  carry(base: THREE.AnimationAction | null, grip: 'single' | 'double' = 'single'): THREE.AnimationAction | null {
+  carry(base: THREE.AnimationAction | null, grip: 'single' | 'double' = 'single', kind: WeaponKind = 'axe'): THREE.AnimationAction | null {
     if (!base) return null;
-    const cache = grip === 'double' ? this.guarded : this.carried;
-    const cached = cache.get(base);
-    if (cached) return cached;
+    if (kind !== 'axe' && kind !== 'blade' && kind !== 'hammer') return null;
     const original = base.getClip();
-    const name = (grip === 'double' ? guardByBase : carryByBase).get(original.name);
+    const name = (grip === 'double' ? guardByBase : carryByBase[kind]).get(original.name);
     if (!name) return null;
+    // 同一基础步态可在跑动中换装。按步态和上肢片段共同缓存，避免换武器时复用上一把的握姿。
+    const cache = this.carried.get(base) ?? new Map<string, THREE.AnimationAction>();
+    const cached = cache.get(name);
+    if (cached) return cached;
     const layer = this.layers.get(name)!;
     const replaced = new Set(layer.tracks.map(track => track.name));
     const tracks = original.tracks.filter(track => !replaced.has(track.name));
@@ -104,7 +113,8 @@ export class WeaponMotions {
     const action = base.getMixer().clipAction(clip).setEffectiveTimeScale(base.timeScale);
     action.setLoop(base.loop, base.repetitions);
     action.clampWhenFinished = base.clampWhenFinished;
-    cache.set(base, action);
+    cache.set(name, action);
+    this.carried.set(base, cache);
     return action;
   }
 
@@ -112,14 +122,14 @@ export class WeaponMotions {
   blendGrip(from: THREE.AnimationAction | null, to: THREE.AnimationAction | null, fade: number): void {
     const before = from?.getClip().name ?? '', after = to?.getClip().name ?? '';
     const guard = (name: string) => name === 'Axe_2H_Idle' || name.startsWith('Axe_2H_Run');
-    if (!guard(after) && !after.startsWith('Axe_1H_')) {
+    if (!guard(after) && !after.includes('_1H_')) {
       this.gripChange?.stop();
       return;
     }
     // 受击时左手暂时松开。从坐姿直接起跑，右臂要绕过尚未放下的膝盖。
-    const lift = (before.startsWith('Axe_1H_') || before.startsWith('Hit_')) && guard(after);
-    const lower = guard(before) && after.startsWith('Axe_1H_');
-    const stand = before === 'Axe_1H_Rest' && after.startsWith('Axe_1H_Run');
+    const lift = (before.includes('_1H_') || before.startsWith('Hit_')) && guard(after);
+    const lower = guard(before) && after.includes('_1H_');
+    const stand = before === 'Axe_1H_Rest' && after.includes('_1H_Run');
     if (!lift && !lower && !stand) return;
     if (!this.gripChange) {
       const times = Array.from({ length: 9 }, (_, i) => i / 8);

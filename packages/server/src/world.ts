@@ -178,7 +178,7 @@ import type {
 } from '@mmo/shared';
 import { AoiGrid } from './aoi';
 import { WorldChat } from './chat';
-import { carriesTwoHandedAxe, info, round2 } from './entityProjection';
+import { carriesTwoHandedMelee, info, round2 } from './entityProjection';
 import { MessageDispatcher } from './messageDispatcher';
 import { VisibilityManager } from './visibilityManager';
 import { ReplicationService } from './replicationService';
@@ -2994,7 +2994,7 @@ export class World {
     if (p.classId !== 'adventurer' || (p.dead && until !== undefined)) return;
     const changed = (p.combatStanceUntil === undefined) !== (until === undefined);
     p.combatStanceUntil = until;
-    if (changed && carriesTwoHandedAxe(p))
+    if (changed && carriesTwoHandedMelee(p))
       this.messages.broadcastNear(p.id, { t: 'combatStance', id: p.id, active: until !== undefined });
   }
 
@@ -4605,7 +4605,7 @@ export class World {
       if (p.lootWrites > 0) return;
       p.lootPendingSince = undefined;
       const gearChanged = EQUIP_SLOTS.some(slot => p.equipment[slot] !== p.publishedEquipment[slot]);
-      const wasAxe = carriesTwoHandedAxe(p);
+      const hadTwoHandedMelee = carriesTwoHandedMelee(p);
       if (gearChanged) p.publishedEquipment = { ...p.equipment };
       if (gearChanged || p.publishedGem !== p.socket.gem) {
         p.publishedGem = p.socket.gem;
@@ -4630,8 +4630,8 @@ export class World {
         this.syncSetRuntime(p, this.clock);
         this.messages.broadcastNear(p.id, { t: 'equipment', id: p.id, equipment: { ...p.equipment },
           ...(Object.keys(p.equipmentEnhance).length ? { equipmentEnhance: { ...p.equipmentEnhance } } : {}) });
-        if (p.combatStanceUntil !== undefined && wasAxe !== carriesTwoHandedAxe(p))
-          this.messages.broadcastNear(p.id, { t: 'combatStance', id: p.id, active: !wasAxe });
+        if (p.combatStanceUntil !== undefined && hadTwoHandedMelee !== carriesTwoHandedMelee(p))
+          this.messages.broadcastNear(p.id, { t: 'combatStance', id: p.id, active: !hadTwoHandedMelee });
       }
     };
     if (this.persistence) this.persistence.transfer(p.characterId, this.getSaveState(p.id)!, change, confirm);
