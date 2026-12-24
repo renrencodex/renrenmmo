@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { AnimationMixer, Group, InstancedMesh, Matrix4, Mesh, Texture, Vector3 } from 'three';
+import { AnimationMixer, Box3, Group, InstancedMesh, Matrix4, Mesh, Quaternion, Texture, Vector3 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { WORK_STANCE_RANGE } from '@mmo/shared';
 import { exposedSeam } from '../src/isleOre';
@@ -17,7 +17,7 @@ const load = (file:string) => {
   return loader.parseAsync(Uint8Array.from(body).buffer,'');
 };
 it.each(['male','female'].flatMap(sex=>['','_regular','_teen'].map(size=>sex+size)))(
-  '采矿时两手握住镐柄，停止后恢复 %s 的肩肘和脊柱', async name => {
+  '采矿时双腕随前臂转动、手指扣柄，停止后恢复 %s 的手臂和手指', async name => {
     const {scene,animations} = await load('characters-v2/human_'+name);
     const root = new Group(), tool = (await load('pickaxe_steel')).scene;
     root.add(scene,tool);
@@ -26,25 +26,85 @@ it.each(['male','female'].flatMap(sex=>['','_regular','_teen'].map(size=>sex+siz
     const mixer = new AnimationMixer(scene);
     mixer.clipAction(animations.find(a=>a.name==='Idle_Loop')!).play();
     const swing = new MiningSwing(scene);
+    const waist = scene.getObjectByName('spine_01')!;
+    const fingers = ['l','r'].flatMap(side=>['index','middle','ring','pinky','thumb']
+      .flatMap(finger=>[1,2,3].map(j=>scene.getObjectByName(finger+'_0'+j+'_'+side)!)));
+    const previous:Quaternion[] = [];
     let error=0;
     const height:number[]=[];
-    for(let i=0;i<=40;i++) {
-      mixer.setTime(i/40);
+    for(let i=0;i<=100;i++) {
+      mixer.setTime(i/100);
       const hand = scene.getObjectByName('hand_r')!;
       const before = hand.getWorldPosition(new Vector3());
-      swing.apply(root,tool,i/40);
+      const restingWaist = waist.quaternion.clone();
+      const relaxed = fingers.map(b=>b.quaternion.clone());
+      swing.apply(root,tool,i/100);
       height.push(tool.localToWorld(new Vector3(0,.34,0)).y);
       for(const [index,joint] of ['Shield_L','Weapon_R'].entries()) {
         const grip=scene.getObjectByName(joint)!;
         const mounted=tool.worldToLocal(grip.getWorldPosition(new Vector3()));
         error=Math.max(error,mounted.distanceTo(new Vector3(0,index ? .005 : -.245,0)));
+        const wrist = grip.parent!;
+        const rotation = wrist.getWorldQuaternion(new Quaternion());
+        if (previous[index]) expect(rotation.angleTo(previous[index])).toBeLessThan(.25);
+        previous[index] = rotation;
+        expect(wrist.quaternion.angleTo(new Quaternion())).toBeLessThan(1.1);
+        const knuckle = wrist.getObjectByName(index ? 'middle_02_r' : 'middle_02_l')!;
+        expect(knuckle.quaternion.angleTo(new Quaternion())).toBeGreaterThan(1.2);
       }
       swing.restore();
+      expect(waist.quaternion.equals(restingWaist)).toBe(true);
+      expect(fingers.every((b,j)=>b.quaternion.equals(relaxed[j]))).toBe(true);
       expect(hand.getWorldPosition(new Vector3()).distanceTo(before)).toBeLessThan(1e-6);
     }
     expect(error).toBeLessThan(.005);
     expect(Math.max(...height)-Math.min(...height)).toBeGreaterThan(.65);
   });
+
+it.each([
+  ['采矿',false,false,.826],
+  ['伐木',true,true,1.06],
+  ['木墩劈柴',true,false,.86],
+] as const)('%s 屈膝时双脚不滑动，刃尖按节拍接触，收工后恢复站姿', async (_,axe,chop,y) => {
+  const {scene,animations} = await load('characters-v2/human_female_teen');
+  const root = new Group(), tool = new Group();
+  root.add(scene,tool);
+  root.position.set(32,.3,18);
+  root.rotation.y = 1.2;
+  const target = root.localToWorld(new Vector3(0,y,.875));
+  const mixer = new AnimationMixer(scene);
+  mixer.clipAction(animations.find(a=>a.name==='Idle_Loop')!).play();
+  const swing = new MiningSwing(scene);
+  const hip = scene.getObjectByName('pelvis')!;
+  const feet = ['foot_l','foot_r'].map(name=>scene.getObjectByName(name)!);
+  const joints = ['neck_01','thigh_l','thigh_r','calf_l','calf_r'].map(name=>scene.getObjectByName(name)!).concat(feet);
+  for (let i=0;i<=100;i++) {
+    const time = i/100;
+    mixer.setTime(time);
+    const rest = hip.position.clone(), height = hip.getWorldPosition(new Vector3()).y;
+    const rotations = joints.map(j=>j.quaternion.clone());
+    const anchors = feet.map(f=>f.getWorldPosition(new Vector3()));
+    const angles = feet.map(f=>f.getWorldQuaternion(new Quaternion()));
+    swing.apply(root,tool,time,{x:target.x,y:target.y,z:target.z,chop},axe);
+    for (const [j,foot] of feet.entries()) {
+      expect(foot.getWorldPosition(new Vector3()).distanceTo(anchors[j])).toBeLessThan(1e-5);
+      expect(foot.getWorldQuaternion(new Quaternion()).angleTo(angles[j])).toBeLessThan(1e-5);
+    }
+    const tip = tool.localToWorld((axe ? AXE_TIP : PICK_TIP).clone());
+    const drop = height-hip.getWorldPosition(new Vector3()).y;
+    if (time===.5) expect(drop).toBeLessThan(.015);
+    if (time===STRIKE_TIME) {
+      expect(tip.distanceTo(target)).toBeLessThan(1e-5);
+      expect(drop).toBeGreaterThan(.04);
+    } else {
+      const localTip = root.worldToLocal(tip);
+      expect(chop ? .875-localTip.z : localTip.y-y).toBeGreaterThan(0);
+    }
+    swing.restore();
+    expect(hip.position.equals(rest)).toBe(true);
+    expect(joints.every((j,k)=>j.quaternion.equals(rotations[k]))).toBe(true);
+  }
+});
 
 function extreme(root:Group, axis:'x'|'y') {
   const best = new Vector3(-Infinity,-Infinity,-Infinity), v = new Vector3();
@@ -81,12 +141,18 @@ it.each(['male','female'].flatMap(sex=>['','_regular','_teen'].map(size=>sex+siz
         root.position.set(site.at.x,0,site.at.z+delta);
         root.rotation.y = Math.PI;
         let worst = 0;
-        for (let i=0;i<4;i++) for (const frame of [.12,.54,.72,STRIKE_TIME,.92]) {
+        for (let i=0;i<4;i++) for (const frame of [0,.12,.54,.65,.72,.78,STRIKE_TIME,.92]) {
           mixer.setTime(i+frame);
           swing.apply(root,tool,i+frame,seam.point);
+          expect(tool.scale.distanceTo(new Vector3().setScalar(.96*.9))).toBeLessThan(1e-6);
           if (frame===STRIKE_TIME) expect(tool.localToWorld(tip.clone()).distanceTo(top)).toBeLessThan(.001);
           for (const [index,joint] of ['Shield_L','Weapon_R'].entries()) {
-            const hand = scene.getObjectByName(joint)!.getWorldPosition(new Vector3());
+            const socket = scene.getObjectByName(joint)!;
+            const hand = socket.getWorldPosition(new Vector3());
+            const wrist = socket.parent!;
+            const forearm = wrist.getWorldPosition(new Vector3()).sub(wrist.parent!.getWorldPosition(new Vector3()));
+            const palm = new Vector3(0,1,0).applyQuaternion(wrist.getWorldQuaternion(new Quaternion()));
+            expect(forearm.angleTo(palm)).toBeLessThan(Math.PI/4);
             worst=Math.max(worst,tool.worldToLocal(hand).distanceTo(new Vector3(0,index ? .005 : -.245,0)));
           }
           swing.restore();
@@ -114,13 +180,40 @@ it('击打节拍按同一个起点采样，掉帧与重进视野不补旧声，�
   expect(scene.children).toHaveLength(0);
 });
 
+// 与成品模型的三角面求交，避免用直柄假设或动作代码里的常量验证弯柄。
+function handleCenter(tool:Group, height:number) {
+  tool.updateMatrixWorld(true);
+  const section=new Box3();
+  tool.traverse(mesh=>{
+    if (!(mesh instanceof Mesh)) return;
+    const {index,attributes:{position}}=mesh.geometry;
+    const vertex=(i:number)=>new Vector3().fromBufferAttribute(position,index ? index.getX(i) : i)
+      .applyMatrix4(mesh.matrixWorld);
+    for (let i=0;i<(index?.count ?? position.count);i+=3) {
+      const triangle=[vertex(i),vertex(i+1),vertex(i+2)];
+      for (let j=0;j<3;j++) {
+        const a=triangle[j], b=triangle[(j+1)%3];
+        if (a.y===b.y || (a.y-height)*(b.y-height)>0) continue;
+        section.expandByPoint(a.clone().lerp(b,(height-a.y)/(b.y-a.y)));
+      }
+    }
+  });
+  expect(section.isEmpty()).toBe(false);
+  return section.getCenter(new Vector3());
+}
+
 it.each(['male','female'].flatMap(sex=>['','_regular','_teen'].map(size=>sex+size)))(
-  '%s 伐木、劈柴的斧刃落点和双手握姿覆盖站位边缘', async name => {
+  '%s 伐木和劈柴时扣住弯柄、手腕不反折，站位边缘也能击中', async name => {
     const {scene,animations}=await load('characters-v2/human_'+name);
     const mixer=new AnimationMixer(scene);
     mixer.clipAction(animations.find(a=>a.name==='Idle_Loop')!).play();
     const swing=new MiningSwing(scene);
     const {scene:tool}=await load('logging_axe');
+    const centers=[handleCenter(tool,-.245),handleCenter(tool,.005)];
+    const armLength=scene.getObjectByName('lowerarm_l')!.position.length()+scene.getObjectByName('hand_l')!.position.length();
+    const size=Math.max(0,Math.min(1,(armLength-.41)/.08));
+    const splitScale=.99+.02*size*size*(3-2*size);
+    const fingers=['l','r'].map(side=>scene.getObjectByName('middle_02_'+side)!);
     const tip=extreme(tool,'x');
     expect(tip.distanceTo(AXE_TIP)).toBeLessThan(.001);
     const root=new Group().add(scene,tool);
@@ -135,9 +228,12 @@ it.each(['male','female'].flatMap(sex=>['','_regular','_teen'].map(size=>sex+siz
         root.position.set(at.x-delta*Math.sin(yaw),0,at.z-delta*Math.cos(yaw));
         root.rotation.y=yaw;
         let worst=0;
-        for (let i=0;i<4;i++) for (const phase of [0,.38,.54,.69,.72,.75,.79,STRIKE_TIME,.92]) {
+        for (let i=0;i<4;i++) for (const phase of [0,.31,.38,.54,.69,.72,.75,.79,STRIKE_TIME,.92]) {
           mixer.setTime(i+phase);
+          const before=fingers.map(f=>f.quaternion.clone());
           swing.apply(root,tool,i+phase,point,true);
+          const expectedScale=(point===pine.point ? .96 : splitScale)*.9;
+          expect(tool.scale.distanceTo(new Vector3().setScalar(expectedScale))).toBeLessThan(1e-5);
           if (phase===STRIKE_TIME) {
             expect(tool.localToWorld(tip.clone()).distanceTo(top)).toBeLessThan(.001);
             const edge=new Vector3(1,0,0).applyQuaternion(tool.quaternion);
@@ -149,12 +245,19 @@ it.each(['male','female'].flatMap(sex=>['','_regular','_teen'].map(size=>sex+siz
             }
           }
           for (const [index,joint] of ['Shield_L','Weapon_R'].entries()) {
-            const wrist=scene.getObjectByName(joint)!.getWorldPosition(new Vector3());
-            worst=Math.max(worst,tool.worldToLocal(wrist).distanceTo(new Vector3(0,index ? .005 : -.245,0)));
+            const socket=scene.getObjectByName(joint)!;
+            const wrist=socket.parent!;
+            const forearm=wrist.getWorldPosition(new Vector3()).sub(wrist.parent!.getWorldPosition(new Vector3()));
+            const palm=new Vector3(0,1,0).applyQuaternion(wrist.getWorldQuaternion(new Quaternion()));
+            expect(forearm.angleTo(palm)).toBeLessThan(Math.PI/4);
+            expect(fingers[index].quaternion.angleTo(new Quaternion())).toBeGreaterThan(1.2);
+            const grip=tool.worldToLocal(socket.getWorldPosition(new Vector3()));
+            worst=Math.max(worst,grip.distanceTo(centers[index]));
           }
           swing.restore();
+          expect(fingers.every((f,j)=>f.quaternion.equals(before[j]))).toBe(true);
         }
-        expect(worst).toBeLessThan(.005);
+        expect(worst).toBeLessThan(.001);
       }
     }
   });
@@ -188,6 +291,9 @@ it('铁心洲木料按三堆合批，保留全部原木的树皮、切面与投�
   const pieces: Mesh[] = [];
   expected.traverse(o => { if (o instanceof Mesh) pieces.push(o); });
   for (const [site,count] of [[quarry,2],[camp,1]] as const) {
+    const placed=site.children.at(-1)!;
+    expect(placed.scale.distanceTo(new Vector3().setScalar(1.12*.9))).toBeLessThan(1e-6);
+    expect(placed.localToWorld(PICK_TIP.clone()).y).toBeCloseTo(.61,5);
     const batches: InstancedMesh[] = [];
     site.traverse(o => { if (o instanceof InstancedMesh) batches.push(o); });
     expect(batches).toHaveLength(parts.length*count);

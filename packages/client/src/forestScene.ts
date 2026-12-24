@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PICK_TIP } from './miningPose.ts';
+import { PICK_TIP, WORK_TOOL_SCALE } from './miningPose.ts';
 
 type Site = { x:number; z:number; at:{x:number; z:number}; treeHeight?:number };
 const blockHeight=.36;
@@ -191,9 +191,9 @@ export function isleSupplies(log:THREE.Object3D, bundle:THREE.Object3D, tool:THR
     const post=wood(log,.39,.66);
     post.position.set(x,0,z);
     const pick=tool.clone();
-    pick.scale.setScalar(1.12);
+    pick.scale.setScalar(1.12*WORK_TOOL_SCALE);
     pick.rotation.set(.09,yaw,-1.85,'YXZ');
-    const tip=PICK_TIP.clone().applyQuaternion(pick.quaternion).multiplyScalar(1.12);
+    const tip=PICK_TIP.clone().applyQuaternion(pick.quaternion).multiply(pick.scale);
     pick.position.set(x-tip.x,.61-tip.y,z-tip.z);
     root.add(post,pick);
   }
