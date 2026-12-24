@@ -12,10 +12,12 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import {
-  CLASS_SERIES, ARMOR_SERIES, STARTING_ITEMS, isCharacterClass, CHAT_VERSION, decodeClientMsg, defaultAppearance, GAME_PROTOCOL_VERSION, generateMap, MAP_LAYOUT_VERSION,
+  CLASS_SERIES, ARMOR_SERIES, STARTING_ITEMS, isCharacterClass, CHAT_VERSION, decodeClientMsg,
+  defaultAppearance, GAME_PROTOCOL_VERSION, generateMap, MAP_LAYOUT_VERSION,
   MAX_LEVEL, MONSTER_COUNT, MONSTERS, NEWYEAR_TASKS, readQuestState, TICK_MS, totalXpForLevel, villagePosition, createNewYearState,
 } from '@mmo/shared';
 import type { CharacterClass, Faction } from '@mmo/shared';
+import { AntiCheat, readTransport, type TransportInfo } from '../src/antiCheat';
 import { World } from '../src/world';
 import { createConnection } from '../src/connection';
 
@@ -35,7 +37,18 @@ world.spawnMonsters(MONSTER_COUNT);
 world.spawnWorldBoss();
 const wire = { bytes: 0, skippedSnapshots: 0, slowDisconnects: 0 };
 
-interface Client { conn: ReturnType<typeof createConnection>; playerId: number | null }
+const ANTI_CHEAT_PREVIEW = process.env.PREVIEW_ANTI_CHEAT === '1';
+const antiCheat = new AntiCheat({ enabled: ANTI_CHEAT_PREVIEW });
+let nextPreviewAccount = 0;
+
+interface Client {
+  ws: import('ws').WebSocket;
+  conn: ReturnType<typeof createConnection>;
+  playerId: number | null;
+  accountId: number;
+  transport: TransportInfo;
+  attached: boolean;
+}
 const clients = new Map<import('ws').WebSocket, Client>();
 
 /** 地址栏参数只对下一次进场生效；可以同时开多个号，每次进场自动换一个角色编号和名字。 */
@@ -109,6 +122,22 @@ const server = createServer(async (req, res) => {
   if (path === '/debug/monsters') {
     json(res, 200, (world as unknown as { monsters: any[] }).monsters.filter(m => !m.dead && m.inWorld)
       .map(m => ({ id: m.id, kind: m.monsterKind, level: m.level, elite: m.elite === true, x: m.x, z: m.z, hp: m.hp, maxHp: m.maxHp, ai: m.ai })));
+    return;
+  }
+  if (path === '/debug/antiCheat') {
+    json(res, 200, antiCheat.statsSnapshot());
+    return;
+  }
+  if (path === '/debug/verify') {
+    const target = [...clients.values()].reverse().find(c => c.playerId !== null);
+    if (!target) { json(res, 404, { error: '还没有玩家进场' }); return; }
+    const msg = antiCheat.forceChallenge(target.accountId, performance.now());
+    if (!msg) {
+      json(res, 409, { error: ANTI_CHEAT_PREVIEW ? '这个连接已有待回答的验证' : '预览没有开启反脚本，请用 PREVIEW_ANTI_CHEAT=1 启动' });
+      return;
+    }
+    target.conn.send(msg);
+    json(res, 200, { sent: true, id: msg.id, prompt: msg.prompt, items: msg.items });
     return;
   }
   if (path === '/debug/spawn') {
@@ -214,14 +243,31 @@ const server = createServer(async (req, res) => {
 });
 
 const wss = new WebSocketServer({ server, path: '/ws' });
-wss.on('connection', (ws) => {
-  const client: Client = { conn: createConnection(ws, undefined, wire, true), playerId: null };
+wss.on('connection', (ws, req) => {
+  const accountId = ++nextPreviewAccount;
+  const client: Client = {
+    ws, conn: createConnection(ws, undefined, wire, true), playerId: null,
+    accountId, transport: readTransport(req), attached: false,
+  };
   clients.set(ws, client);
   ws.on('message', (data, isBinary) => {
     if (isBinary) return;
     const msg = decodeClientMsg(data.toString());
     if (!msg) return;
     const now = performance.now();
+    if (msg.t === 'verifyReply') {
+      if (client.attached) {
+        const outcome = antiCheat.reply(client.accountId, msg, now);
+        if (outcome.action === 'kick') ws.close(outcome.code, outcome.reason);
+      }
+      return;
+    }
+    if (client.attached) {
+      const outcome = antiCheat.observe(client.accountId, msg, now);
+      if (outcome.action === 'verify') { client.conn.send(outcome.msg); return; }
+      if (outcome.action === 'kick') { ws.close(outcome.code, outcome.reason); return; }
+      if (outcome.action === 'block') return;
+    }
     const id = client.playerId;
     switch (msg.t) {
       case 'join': {
@@ -243,6 +289,9 @@ wss.on('connection', (ws) => {
             classId: role, equipment: { ...ARMOR_SERIES[CLASS_SERIES[role][0]].items, mainHand, offHand }, xp: totalXpForLevel(options.level), quests,
           });
         client.playerId = joinedId;
+        if (client.attached) antiCheat.detach(client.accountId, now, false);
+        antiCheat.attach(client.accountId, joinedId, client.transport, now);
+        client.attached = true;
         if (NEWYEAR_PREVIEW) {
           // readQuestState 按真实时钟清洗过每日进度，进场后按预览时钟重新预置并下发。
           const previewPlayer = players().get(joinedId);
@@ -325,6 +374,7 @@ wss.on('connection', (ws) => {
   ws.on('close', () => {
     clients.delete(ws);
     if (client.playerId !== null) world.leave(client.playerId);
+    if (client.attached) antiCheat.detach(client.accountId, performance.now(), true);
   });
   ws.on('error', () => ws.terminate());
 });
@@ -339,10 +389,21 @@ setInterval(() => {
     world.tick(now);
   }
 }, 5);
+setInterval(() => {
+  if (!ANTI_CHEAT_PREVIEW) return;
+  const now = performance.now();
+  for (const event of antiCheat.tick(now)) {
+    const target = [...clients.values()].find(c => c.accountId === event.accountId && c.playerId !== null);
+    if (!target) continue;
+    if (event.action === 'verify') target.conn.send(event.msg);
+    else target.ws.close(event.code, event.reason);
+  }
+}, 1000);
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`[preview] http://127.0.0.1:${PORT} （内存世界，不连数据库；任意账号密码登录）`);
   if (NEWYEAR_PREVIEW) console.log('[preview] 新年版本预览：时间锁定在 2027-01-02 10:00（北京时间），预置 300 积分与已完成每日任务。');
   console.log('[preview] 可选参数：?faction=tidebound&class=mage&level=25');
   console.log('[preview] 调试接口：/debug/state、/debug/partner（加或移除陪练）、/debug/complete（完成已接悬赏）、/debug/reject（触发一次拒绝）、/debug/teleport');
+  if (ANTI_CHEAT_PREVIEW) console.log('[preview] 反脚本已开启：/debug/verify 手动触发一次安全验证，/debug/antiCheat 查看验证统计。');
 });

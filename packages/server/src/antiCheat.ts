@@ -427,6 +427,17 @@ export class AntiCheat {
     return session ? this.riskFor(session, now) : { score: 0, reasons: [] };
   }
 
+  /** 本地预览或诊断用：不检查风险分，直接给已有会话发起一次验证；已有待答验证时返回 undefined。 */
+  forceChallenge(accountId: number, now: number): VerifyMessage | undefined {
+    if (!this.enabled) return undefined;
+    const session = this.sessions.get(accountId);
+    if (!session || session.challenge) return undefined;
+    this.counters.challenges++;
+    const pending = this.createChallenge(session, now);
+    session.challenge = pending;
+    return this.challengeMessage(pending);
+  }
+
   statsSnapshot(): { sessions: number; challenges: number; passed: number; failed: number; locked: number; ips: number;
     triggers: Record<string, number> } {
     let locked = 0;
