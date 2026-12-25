@@ -35,6 +35,7 @@ import { CrowdAnimation, distantPlayer } from './crowd';
 import { PlayerLod } from './playerLod';
 import { setSimpleShadow, type CrowdShadows } from './crowdShadows';
 import { disposeSkeletons, equipmentBindings, equipmentSkin } from './skinnedEquipment';
+import { WolfMantle } from './wolfMantle';
 import { factionCrest, updateMeterFill } from './ui';
 import { WeaponTrail } from './meleeEffects';
 import { handScale, motionStyle, quiverTransform, STAFF_BOLT_MS, WeaponMotions } from './weaponMotions';
@@ -74,7 +75,7 @@ interface WornSource {
   covers: readonly BodyLayer[];
 }
 
-interface WornLayer { parts: THREE.Object3D[]; covers: readonly BodyLayer[]; batch?: OutfitPart[] }
+interface WornLayer { parts: THREE.Object3D[]; covers: readonly BodyLayer[]; batch?: OutfitPart[]; mantle?: WolfMantle }
 
 /** 创建一个角色的显示对象需要的信息。 */
 export interface EntityViewInfo {
@@ -1527,7 +1528,8 @@ export class EntityView {
     }
     target.add(group);
     if (batch.length) this.outfitDirty = true;
-    return { parts: [group], covers: source.covers, batch };
+    const mantle = item === 'wolf_guard_chest' ? WolfMantle.bind(group) : undefined;
+    return { parts: [group], covers: source.covers, batch, mantle };
   }
 
   private unbatchOutfit(): void {
@@ -2291,6 +2293,11 @@ export class EntityView {
         this.strideAngle + THREE.MathUtils.clamp(target - this.strideAngle, -limit, limit);
       const carry = this.current?.getClip().name.includes('_1H_Run') ? this.current.getEffectiveWeight() : 0;
       this.stridePose.apply(this.strideAngle, carry);
+    }
+    const mantle = this.worn.get('chest')?.mantle;
+    if (mantle) {
+      const run = this.runRate ? this.current : null;
+      mantle.update(dt, !!run, run ? run.time / run.getClip().duration : 0, this.strideAngle);
     }
     if (this.pickaxe && this.miningSwing) {
       this.updateHeldItems();

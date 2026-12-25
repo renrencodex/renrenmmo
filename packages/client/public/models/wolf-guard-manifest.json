@@ -1,12 +1,13 @@
 {
   "source": "e84e6c54e8b46fe3ce9d8e3c8950a74267316cf247c182e8dd776deaf4cc6d0d",
-  "recipe": "7bdfbcacd0a9bdad1b4cc39e90af347de69b4fb68e8b37a25d3707de934a67f7",
+  "motion": "e112136cf50e33e605e3dd45088c3e1daadf024468f1a269219f2c4e28c4574f",
+  "recipe": "4b5530bb74e6f46aca176d5c09be06d93e906191d086687150b3c78fb26fd4bd",
   "files": {
-    "models/outfits-v2/wolf_guard.glb": "9898bcb3c4b34ba009fe99e3f0347a9c8241f12547aab532e6f9be55bbe10987",
-    "ui/wolf_guard_head.webp": "3ae2cff8e66155e52606d015f6ec806ba0baaf3ea03841a2c628ca32d62708d3",
-    "ui/wolf_guard_chest.webp": "af3e8335285dd93aae77c69d04f0c8f71c48a8cc9eb58971110392e5b39b4b5f",
-    "ui/wolf_guard_hands.webp": "af1dc879bb631a1fff512781bfb63454e58410ceeaf97d7a07cee2caf0822580",
-    "ui/wolf_guard_legs.webp": "01daca950b0af5c6be6f5992069d0a835b4524605451e81e91a8b78584ab3a86",
-    "ui/wolf_guard_feet.webp": "eb4cd64065c28e74dfe805406a2a18085450b624e3dcbc30d7828abfe6ff638e"
+    "models/outfits-v2/wolf_guard.glb": "54d8ecfc10aa641988d9b9cf9b70812e459384f076c79d49af19160d981bbeea",
+    "ui/wolf_guard_head.webp": "0fec15d76d20b9a9ba6a2015bec3a01db9d161ff10300898f14181e025a8bcb3",
+    "ui/wolf_guard_chest.webp": "d0880f4b294e63636d9f9287aa17930a4a86f299ed1b5187d600b4cbc5afd033",
+    "ui/wolf_guard_hands.webp": "6248cc9160636509d9d56cc6296afffd4965a50c254b163b5ecb8e1a8299a63a",
+    "ui/wolf_guard_legs.webp": "12ee353f81e7ac5c53d25fb0a0e79f816f1ea891149a721da455183c5256446f",
+    "ui/wolf_guard_feet.webp": "25ce94acaa6514e233e7d5c7941def13d3fe590f1707f03f21a0e88a4f2a17e7"
   }
 }
