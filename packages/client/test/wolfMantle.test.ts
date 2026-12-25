@@ -43,3 +43,42 @@ describe('银狼卫跑动披风', () => {
     expect(b.weights[3]).toBeCloseTo(0);
   });
 });
+
+describe('银狼卫跳跃披风', () => {
+  it('跳劈随动作进度展开，落地后回位，反复跳转到最高点时姿势一致', () => {
+    const { motion, weights } = outfit();
+    const sample = (frame: number) => {
+      motion.sample(frame / 50, 0, 0, 'Axe_2H_JumpChop');
+      return [...weights];
+    };
+    expect(sample(10)[0]).toBeGreaterThan(0);
+    const peak = sample(19);
+    expect(peak[0]).toBeGreaterThan(1);
+    expect(sample(28)[0]).toBeLessThan(peak[0]!);
+    expect(sample(32)[0]).toBeGreaterThan(0);
+    expect(sample(50).every(w=>w===0)).toBe(true);
+    expect(sample(19)).toEqual(peak);
+  });
+
+  it('三段跳跃衔接处不重置，跑跳和落地中断时从当前布面过渡', () => {
+    const { motion, weights } = outfit();
+    motion.update(0,true,.25,0);
+    const run = [...weights];
+    motion.update(0,false,0,0,'Jump_Start');
+    expect(weights).toEqual(run);
+    motion.update(.1,false,1,0,'Jump_Start');
+    const takeoff = [...weights];
+    motion.update(0,false,0,0,'Jump_Loop');
+    expect(weights).toEqual(takeoff);
+    motion.update(.275,false,.5,0,'Jump_Loop');
+    expect(weights[0]).toBeGreaterThan(takeoff[0]!);
+    motion.update(.275,false,1,0,'Jump_Loop');
+    const descend = [...weights];
+    motion.update(0,false,0,0,'Jump_Land');
+    expect(weights).toEqual(descend);
+    motion.update(0,false,0,0,'Roll');
+    expect(weights).toEqual(descend);
+    motion.update(.1,false,0,0,'Roll');
+    expect(weights.every(w=>w===0)).toBe(true);
+  });
+});

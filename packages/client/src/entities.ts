@@ -2296,8 +2296,9 @@ export class EntityView {
     }
     const mantle = this.worn.get('chest')?.mantle;
     if (mantle) {
-      const run = this.runRate ? this.current : null;
-      mantle.update(dt, !!run, run ? run.time / run.getClip().duration : 0, this.strideAngle);
+      const clip = this.current?.getClip();
+      const phase = clip?.duration && this.current ? this.current.time / clip.duration : 0;
+      mantle.update(dt, !!this.runRate && !!this.current, phase, this.strideAngle, clip?.name);
     }
     if (this.pickaxe && this.miningSwing) {
       this.updateHeldItems();
