@@ -39,7 +39,9 @@ export interface WeaponSocket { gem?: GemId }
 export const GEM_NAMES = { red: '红宝石', green: '绿宝石', blue: '蓝宝石' };
 export const GEM_STATS = { red: '力量', green: '敏捷', blue: '智慧' };
 export type RuneDrop = `rune_${AffixKind}_${1 | 2}`;
+export type WolfGuardItem = `wolf_guard_${ArmorSlot}`;
 export type ItemId =
+  | WolfGuardItem
   | 'wood_log' | 'firewood'
   | 'iron_ore' | 'forge_ingot' | 'raw_gem' | GemId | RuneDrop
   | DragonLegendary
@@ -90,6 +92,25 @@ export type ItemId =
   | 'cloth_chest_4' | 'leather_chest_4' | 'plate_chest_4'
   | 'rations' | 'concentrated_potion' | 'treasure_scroll' | 'fire_resist_potion'
   | 'refined_iron' | 'guard_bone' | 'rift_crystal' | 'dragon_ember';
+
+/** 银狼卫是独立的战士掉落外观，五个部位各有物品编号，不占用军装套装。 */
+export const WOLF_GUARD = {
+  head: 'wolf_guard_head', chest: 'wolf_guard_chest', hands: 'wolf_guard_hands',
+  legs: 'wolf_guard_legs', feet: 'wolf_guard_feet',
+} as const satisfies Record<ArmorSlot, WolfGuardItem>;
+export const WOLF_GUARD_CHANCE = { normal: .02, elite: .05 } as const;
+export function isWolfGuard(id: ItemId): id is WolfGuardItem {
+  return id.startsWith('wolf_guard_');
+}
+
+/** 与四阶散件使用相同的怪物等级区间，新增奖池不改动原装备的抽取。 */
+export function rollWolfGuard(level: number, elite: boolean, role: CharacterClass | undefined,
+  random: () => number): WolfGuardItem | null {
+  const [min, max] = ARMOR_SERIES.breaker.levelRange;
+  if (role !== 'adventurer' || level < min || level > max ||
+    random() >= (elite ? WOLF_GUARD_CHANCE.elite : WOLF_GUARD_CHANCE.normal)) return null;
+  return WOLF_GUARD[SET_PIECE_SLOTS[Math.floor(random() * SET_PIECE_SLOTS.length)]!];
+}
 
 /** PvP 战败时可能损失的普通补给；钥匙、材料和高级药剂不在其中。 */
 export const PVP_LOSS_SUPPLIES = ['potion', 'bandage', 'rations', 'carrot', 'battle_sigil', 'mana_potion'] as const satisfies readonly ItemId[];
@@ -452,6 +473,12 @@ function defineItems(): Record<ItemId, ItemDef> {
         sellPrice: spec.sell[i]!,
       });
     });
+  }
+  // 仅复用破军者的数值，不复制制作配方、商店价格或职业散件编号。
+  const guardNames = { head:'战盔', chest:'胸肩甲', hands:'护手', legs:'腿甲', feet:'战靴' };
+  for (const slot of SET_PIECE_SLOTS) {
+    const { tier, quality, armor, regen, sellPrice } = table[ARMOR_SERIES.breaker.items[slot]];
+    add(WOLF_GUARD[slot], '银狼卫' + guardNames[slot], { slot, tier, quality, material:'mail', armor, regen, sellPrice });
   }
   for (const role of ['knight', 'archer'] as const) {
     const material = role === 'knight' ? 'plate' : 'leather';

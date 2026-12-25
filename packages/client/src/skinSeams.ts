@@ -1,5 +1,5 @@
 // 本文件由图鉴维护，游戏通过 build-professions.mjs 同步。
-// 对分件穿戴处保留一圈相邻原面。头颈不参与扩展，完整套装仍只留原头颈。
+// 分件穿戴处保留一圈相邻原面。头颈不参与扩展，全盔可以独立遮住它。
 import { BufferGeometry, type Object3D, type SkinnedMesh } from 'three';
 
 // 裤脚高度各不相同。只穿裤子时保留到膝盖的原小腿，避免沿靴筒分区截断裸腿。
@@ -51,12 +51,14 @@ export function skinSeams(root: Object3D) {
       const indices = hidden.has(name) ? covered : exposed;
       for (const index of mesh.geometry.index!.array) indices.push(index);
     }
-    if (!exposed.length) return;
+    // 全盔只移除头颈区域，保留其它裸露部位需要的接缝。
+    const helmet = hidden.has('Skin');
+    if (!exposed.length && !helmet) return;
     const seam = seamIndices(exposed, covered, hidden.has('Pants') && !hidden.has('Boots') ? calf : undefined);
-    if (!seam.length) return;
+    if (!seam.length && !helmet) return;
     geometry = new BufferGeometry();
     geometry.attributes = { ...original.attributes };
-    geometry.setIndex([...original.index!.array, ...seam]);
+    geometry.setIndex(helmet ? seam : [...original.index!.array, ...seam]);
     skin.geometry = geometry;
   }
   return { update, dispose:reset };

@@ -872,7 +872,9 @@ pnpm --filter @mmo/server exec tsx ../../tools/models/export-atlas.mts --check
 (cd "$VIEWER" && npm run generate:preview -- "$GAME" && npm run generate:preview -- "$GAME" --check)
 ```
 
-装备快照由 `tools/models/export-atlas.mts` 读取共享物品表和客户端穿戴逻辑生成，使用工作区已有的 tsx 和模型工具依赖。产物为本地 `local-assets/atlas/manifest.json` 和青铜剑图标。更新职业归属、套装、模型、图标、握点或穿戴变换后重新导出并在图鉴中校验。第 2 版快照覆盖六种体型、24 个职业散件系列、28 套军装和拾荒者，共 398 件装备，另含军用钢锭及所需的发布文件摘要。该格式要求数字等级，军装导出为 1 表示从建角起只按职业与军衔解锁，游戏内不显示等级要求。军装配色、图标滤镜、镶边和光效从图鉴 `src/lib/militaryStyles.ts`、`militaryFabric.ts`、`militaryGlow.ts` 导入，两仓校验要同时通过。预览不需要访问游戏服务器或连接数据库。
+[银狼卫](docs/PLAYER_CATALOG.md#银狼卫战士锁甲)为 15 级战士锁甲。图鉴仓库保留确认稿 `generated/wolf-guard/male_wolf_guard.glb` 和分件脚本 `scripts/wolf-guard.mjs`。在游戏根目录运行 `node tools/models/build-wolf-guard.mjs`，加 `--check` 可复核。依赖安装在 `tools/models`，图鉴路径沿用 `MATERIAL_VIEWER`。五件装备使用 `outfits-v2/wolf_guard.glb` 的五个独立节点和 `ui/wolf_guard_*.webp`。模型、图标、配方和确认稿摘要见 `public/models/wolf-guard-manifest.json`。角色穿戴时按骨名绑定，掉落时复制单件子树。全盔只隐藏头颈、眼睛和头发，保留衣物接缝。更新后重新导出装备快照、核对模型基准并同步图鉴预览。
+
+装备快照由 `tools/models/export-atlas.mts` 读取共享物品表和客户端穿戴逻辑生成，使用工作区已有的 tsx 和模型工具依赖。产物为本地 `local-assets/atlas/manifest.json` 和青铜剑图标。更新职业归属、套装、模型、图标、握点或穿戴变换后重新导出并在图鉴中校验。第 2 版快照覆盖六种体型、24 个职业散件系列、28 套军装、拾荒者和银狼卫，共 403 件装备，另含军用钢锭及所需的发布文件摘要。该格式要求数字等级，军装导出为 1 表示从建角起只按职业与军衔解锁，游戏内不显示等级要求。军装配色、图标滤镜、镶边和光效从图鉴 `src/lib/militaryStyles.ts`、`militaryFabric.ts`、`militaryGlow.ts` 导入，两仓校验要同时通过。预览不需要访问游戏服务器或连接数据库。
 
 只在使用 dev schema 和 Redis 1 的独立测试服执行四职业混合压测。每两名机器人轮换一次职业，带 30 级装备入场，使用普通攻击与对应技能。脚本只处理本轮新建的开发账号。
 

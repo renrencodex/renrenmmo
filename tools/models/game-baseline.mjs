@@ -35,7 +35,7 @@ export async function calibratedCandle(doc, io, baseline) {
 
 // 整理库中静态版和绑定版指向同一 GLB。完整重建必须读取 Origin at 0 的原始 glTF。
 export function staticHairSource(store, baseline, spec, originals) {
-  const source = path.relative(store.root, spec.file);
+  const source = path.relative(store.root, spec.file).split(path.sep).join('/');
   const record = baseline === null ? null : baseline.hair[spec.id];
   const input = baseline === null
     ? 'Universal Base Characters[Source]/Hairstyles/Origin at 0/glTF (Godot)/' + path.basename(spec.file, '.glb') + '.gltf'
@@ -57,7 +57,7 @@ export function staticHairSource(store, baseline, spec, originals) {
   const json = JSON.parse(checked(entry.input, entry.sha));
   const resources = {};
   for (const { uri } of [...json.buffers, ...json.images]) {
-    const input = path.join(path.dirname(entry.input), decodeURIComponent(uri));
+    const input = path.posix.join(path.posix.dirname(entry.input), decodeURIComponent(uri));
     const sha = entry.dependencies?.[input];
     if (!sha) throw Error('未登记的发型依赖：' + input);
     resources[uri] = checked(input, sha);

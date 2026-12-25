@@ -41,6 +41,7 @@ try {
   build('advanced-items', originals, models, '--mage-only');
   build('outfits', originals, path.join(models, 'outfits-v2'));
   build('professions', '--output', work);
+  build('wolf-guard', '--output', work);
 
   const errors = [];
   const missing = new Set(Object.keys(baseline.models));
@@ -50,7 +51,7 @@ try {
     for (const file of fs.readdirSync(folder, { recursive:true })) {
       const source = path.join(folder, file);
       if (!fs.statSync(source).isFile()) continue;
-      const rel = path.relative(models, source);
+      const rel = path.relative(models, source).split(path.sep).join('/');
       const bytes = fs.readFileSync(source);
       if (rel.endsWith('.glb') && (!missing.delete(rel) || digest(bytes) !== baseline.models[rel]))
         errors.push('未登记或与基准不同 ' + rel);

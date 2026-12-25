@@ -123,7 +123,7 @@ import {
   SET_SUNDRAKE_PVP_COST_MULTIPLIER, SET_SUNDRAKE_PVP_CRIT_RATE, SET_SUNDRAKE_PVP_SPELL_POWER,
   SET_SUNDRAKE_SPELL_POWER, SET_SUNDRAKE_THRESHOLD,
   SAFE_ZONE_RADIUS,
-  setEffects, hasSetEffect, craftMilitary, militarySteelDrop,
+  setEffects, hasSetEffect, craftMilitary, militarySteelDrop, rollWolfGuard,
   SHOP_RANGE,
   sanitizeName,
   sellProblem,
@@ -437,7 +437,7 @@ export class World {
   /** 正式服与本地预览共用掉落开关。单测、测算仍可通过构造函数独立控制随机序列。 */
   static withRandomDrops(map: GameMap, persistence?: WorldPersistence, compute?: WorldCompute): World {
     return new World(map, Math.random, persistence, compute, undefined, undefined, undefined, undefined,
-      Math.random, undefined, undefined, undefined, Math.random, () => randomInt(10_000) / 10_000, Math.random);
+      Math.random, undefined, undefined, undefined, Math.random, () => randomInt(10_000) / 10_000, Math.random, Math.random);
   }
 
   /** lootRandom 决定掉什么、掉在哪，返回 [0, 1) 的随机数。测试里可以换成固定的序列。 */
@@ -458,7 +458,8 @@ export class World {
     private readonly steelRandom: () => number = () => 1,
     /** 命中独立抽取。实服与预览启用随机，单测可指定命中或落空，不干扰掉落与暴击。 */
     private readonly accuracyRandom: () => number = () => 0,
-    private readonly runeRandom: () => number = () => 1) {
+    private readonly runeRandom: () => number = () => 1,
+    private readonly wolfRandom: () => number = () => 1) {
     this.map = map;
     this.dragon = new DragonChallenge(dragonWorldKey(map.seed));
     this.lootRandom = lootRandom;
@@ -4480,6 +4481,10 @@ export class World {
       this.growth.duplicateSkipped(killer);
       batch.splice(batch.findIndex(entry => entry.item === equipment), 1);
     }
+    // 独立判定战士锁甲，精锐仍按本批装备的可穿戴职业分配归属。
+    const guard = rollWolfGuard(m.level, !!m.elite, lootClass, this.wolfRandom);
+    if (guard) batch.push({ item: guard, count: 1,
+      ...this.scatterPoint(m, angle - Math.PI * .65, this.wolfRandom) });
     let reservedFor: { characterId: number; until: number } | undefined;
     if (eligibleIds) {
       const byId = new Map(contributors.map(c => [c.characterId, c]));

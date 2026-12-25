@@ -4,14 +4,15 @@ import { CHARACTER_CLASSES, ITEM_IDS, ITEMS, canEquipClass } from '@mmo/shared';
 import { equipmentArt } from '../src/equipmentModels';
 import { equipmentIcon } from '../src/equipmentIcons';
 import { itemLook } from '../src/drops';
+import { bodyIndices } from '../src/bodyIndices';
 import { skinSeams } from '../src/skinSeams';
 import { applyMotionMount, handScale, motionStyle } from '../src/weaponMotions';
 
 describe('图鉴与游戏使用同一份装配数据', () => {
   it('装备有职业归属、图标和实际握点，保留共用装备与独立物品编号', () => {
     const items = ITEM_IDS.filter(id => ITEMS[id].slot);
-    expect(items).toHaveLength(398);
-    expect(CHARACTER_CLASSES.map(role => items.filter(id => canEquipClass(role,id)).length)).toEqual([107,107,92,107]);
+    expect(items).toHaveLength(403);
+    expect(CHARACTER_CLASSES.map(role => items.filter(id => canEquipClass(role,id)).length)).toEqual([112,107,92,107]);
     for (const id of items) {
       const icon = equipmentIcon(id);
       if (id !== 'sword') expect(icon?.file,id).toMatch(/\.webp$/);
@@ -41,9 +42,16 @@ describe('图鉴与游戏使用同一份装配数据', () => {
       return mesh;
     }
     const skin = layer('Skin',[9,10,11]), original = skin.geometry;
-    layer('Shirt',[0,1,2,2,3,4,5,6,7]);
-    layer('UpperSleeves',[0,1,8]);
+    const shirt = layer('Shirt',[0,1,2,2,3,4,5,6,7]);
+    const sleeves = layer('UpperSleeves',[0,1,8]);
+    const layers = [skin,shirt,sleeves].map(mesh => ({
+      name:mesh.material.name, indices:Uint16Array.from(mesh.geometry.index!.array),
+    }));
     const seams = skinSeams(root)!;
+    const helmet = new Set(['Skin','Eyes','Hair','Shirt']);
+    seams.update(helmet);
+    expect([...skin.geometry.index!.array]).toEqual([0,1,2]);
+    expect([...bodyIndices({ layers }, helmet)]).toEqual([0,1,2,0,1,8]);
     seams.update(new Set(['Shirt']));
     expect([...skin.geometry.index!.array]).toEqual([9,10,11,0,1,2]);
     expect(skin.geometry.attributes.position).toBe(position);

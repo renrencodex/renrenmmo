@@ -28,9 +28,11 @@ export function bodyIndices(source: BodySource, hidden: ReadonlySet<string>): Ui
   const result = new Uint16Array(size + seam.length);
   let offset = 0;
   for (const { name, indices } of source.layers) {
-    if (hidden.has(name)) continue;
-    result.set(indices, offset);
-    offset += indices.length;
+    if (!hidden.has(name)) {
+      result.set(indices, offset);
+      offset += indices.length;
+    }
+    // 全盔隐藏头部皮肤，身体各区之间的接缝仍由 Skin 绘制。
     if (name === 'Skin') {
       result.set(seam, offset);
       offset += seam.length;

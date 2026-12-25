@@ -33,11 +33,12 @@ if (check) {
   if (!fs.readFileSync(clientCode.file('skinSeams.ts')).equals(seams)) throw Error('服装接缝与素材库不一致');
 } else clientCode.write('skinSeams.ts',seams);
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
-const hash = file => sha(fs.readFileSync(file));
+// 与图鉴按 LF 校验脚本和动作，二进制素材仍逐字节计算。
+const hashSource = bytes => sha(bytes.toString('utf8').replaceAll('\r\n','\n'));
 const catalogPath = path.join(client, 'src/outfitCatalog.json');
 const catalog = JSON.parse(fs.readFileSync(catalogPath));
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
-const manifest = { license:'CC0-1.0', recipeSha256:hash(recipe), poseSha256:sha(pose), sources:{}, assets:[] };
+const manifest = { license:'CC0-1.0', recipeSha256:hashSource(fs.readFileSync(recipe)), poseSha256:hashSource(pose), sources:{}, assets:[] };
 function emit(file, bytes) {
   if (check) {
     if (!fs.readFileSync(out.file(file)).equals(Buffer.from(bytes))) throw new Error('与素材库不一致 '+file);

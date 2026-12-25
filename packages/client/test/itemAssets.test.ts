@@ -5,11 +5,16 @@ import { createHash } from 'node:crypto';
 import { Box3, Mesh, Vector3 } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { describe, expect, it } from 'vitest';
-import { AVATAR_MODELS, ITEMS, ITEM_IDS } from '@mmo/shared';
+import { AVATAR_MODELS, ITEMS, ITEM_IDS, WOLF_GUARD } from '@mmo/shared';
 import { BASE_BODY_LAYERS, itemModelRef, npcOutfitRef, outfitTargetBoneName, wornModelRef } from '../src/equipmentModels';
 import catalog from '../src/outfitCatalog.json';
 
 const publicDir = fileURLToPath(new URL('../public', import.meta.url));
+
+// Git 在 Windows 上会转换检出的源码行尾。与图鉴使用相同的 LF 摘要规则。
+function sourceHash(file: URL) {
+  return createHash('sha256').update(fs.readFileSync(file,'utf8').replaceAll('\r\n','\n')).digest('hex');
+}
 
 function glbJson(file: string): {
   scenes?: Array<{ extras?: { cuttingEdge?: unknown; shieldGrip?: { position: number[]; rotation: number[] } } }>;
@@ -58,7 +63,7 @@ describe('道具发布素材', () => {
     const positions: number[][] = [];
     const modelDir = path.join(publicDir, 'models');
     const manifest = JSON.parse(fs.readFileSync(path.join(modelDir, 'weapons-manifest.json'), 'utf8'));
-    expect(manifest.builderSha256).toBe(createHash('sha256').update(fs.readFileSync(fileURLToPath(new URL('../../../tools/models/build-weapons.mjs', import.meta.url)))).digest('hex'));
+    expect(manifest.builderSha256).toBe(sourceHash(new URL('../../../tools/models/build-weapons.mjs', import.meta.url)));
     for (let tier = 1; tier <= 5; tier++) {
       const file = path.join(modelDir, `item_shield_${tier}.glb`), json = glbJson(file);
       const grip = json.scenes![0]!.extras!.shieldGrip!;
@@ -104,6 +109,28 @@ describe('道具发布素材', () => {
     }
   });
 
+  it('银狼卫使用独立的五个分区和图标，模型不携带样衣动画', () => {
+    const dir = path.join(publicDir, 'models');
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir,'wolf-guard-manifest.json'),'utf8'));
+    const file = 'outfits-v2/wolf_guard.glb';
+    const gltf = glbJson(path.join(dir,file));
+    expect(fs.statSync(path.join(dir,file)).size).toBeLessThan(3*1024*1024);
+    expect(gltf.animations ?? []).toHaveLength(0);
+    expect(gltf.skins!.every(skin => skin.joints.length === 65)).toBe(true);
+    const expected = ['models/'+file];
+    for (const [slot,item] of Object.entries(WOLF_GUARD)) {
+      const part = 'Outfit_'+slot;
+      expect(gltf.nodes!.filter(n => n.name === part)).toHaveLength(1);
+      for (const model of AVATAR_MODELS) expect(wornModelRef(item,model)).toMatchObject({file,parts:[part]});
+      expected.push('ui/'+item+'.webp');
+    }
+    expect(Object.keys(manifest.files).sort()).toEqual(expected.sort());
+    for (const name of expected) {
+      const data = fs.readFileSync(path.join(publicDir,name));
+      expect(createHash('sha256').update(data).digest('hex')).toBe(manifest.files[name]);
+    }
+  });
+
   it('八个 Source 服装包具备原材质、骨骼、可审计来源且不夹带演示动画', () => {
     const dir = path.join(publicDir, 'models', catalog.directory);
     const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')) as {
@@ -115,8 +142,8 @@ describe('道具发布素材', () => {
     expect(manifest.sourcePack).toBe('Modular Character Outfits - Fantasy[Source]');
     const hash = (file: string) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
     expect(hash(path.join(dir, 'LICENSE.txt'))).toBe(manifest.license.sha256);
-    expect(hash(fileURLToPath(new URL('../src/outfitCatalog.json', import.meta.url)))).toBe(manifest.catalogSha256);
-    expect(hash(fileURLToPath(new URL('../../../tools/models/build-outfits.mjs', import.meta.url)))).toBe(manifest.builderSha256);
+    expect(sourceHash(new URL('../src/outfitCatalog.json', import.meta.url))).toBe(manifest.catalogSha256);
+    expect(sourceHash(new URL('../../../tools/models/build-outfits.mjs', import.meta.url))).toBe(manifest.builderSha256);
     expect(manifest.assets).toHaveLength(8);
     expect(manifest.assets.reduce((sum, asset) => sum + asset.bytes, 0)).toBeLessThanOrEqual(12 * 1024 * 1024);
     for (const asset of manifest.assets) {
@@ -240,8 +267,7 @@ describe('职业装配发布包', () => {
     const base = path.join(publicDir, 'models');
     const manifest = JSON.parse(fs.readFileSync(path.join(base, 'professions-manifest.json'), 'utf8'));
     expect(manifest.assets).toHaveLength(10);
-    expect(manifest.poseSha256).toBe(createHash('sha256')
-      .update(fs.readFileSync(path.resolve(publicDir, '../src/professionPose.ts'))).digest('hex'));
+    expect(manifest.poseSha256).toBe(sourceHash(new URL('../src/professionPose.ts',import.meta.url)));
     for (const { id, output, sha256 } of manifest.assets) {
       const file = path.join(base, output);
       const bytes = fs.readFileSync(file);

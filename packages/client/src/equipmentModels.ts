@@ -1,4 +1,4 @@
-import { ARMOR_SERIES, EQUIPMENT_SETS, MILITARY_STYLES, ITEMS } from '@mmo/shared';
+import { ARMOR_SERIES, EQUIPMENT_SETS, MILITARY_STYLES, ITEMS, isWolfGuard } from '@mmo/shared';
 import type { ArmorSlot, AvatarModel, DragonLegendary, EquipSlot, ItemId } from '@mmo/shared';
 import { militaryTint } from './militaryFabric';
 import catalog from './outfitCatalog.json';
@@ -6,7 +6,7 @@ import catalog from './outfitCatalog.json';
 export type OutfitStyle = 'peasant' | 'ranger' | 'wizard' | 'knight' | 'mail';
 // 名字兼容旧模型与 NPC；玩家将这些分区显示为原素材皮肤，而不是纯色衣服。
 export const BASE_BODY_LAYERS = ['Shirt', 'UpperSleeves', 'LowerSleeves', 'Hands', 'Pants', 'Boots'] as const;
-export type BodyLayer = typeof BASE_BODY_LAYERS[number];
+export type BodyLayer = typeof BASE_BODY_LAYERS[number] | 'Skin' | 'Eyes' | 'Hair';
 // 各套胸甲和上衣只替换躯干；完整手臂由 Arms 模块替换，不能随胸甲一起隐藏。
 export const COVERED_LAYERS: Partial<Record<EquipSlot, readonly BodyLayer[]>> = {
   chest: ['Shirt'], hands: ['UpperSleeves', 'LowerSleeves', 'Hands'], legs: ['Pants'], feet: ['Boots'],
@@ -81,6 +81,11 @@ export function itemModelRef(id: ItemId): ItemModelRef {
 export function wornModelRef(id: ItemId, model: AvatarModel): WornModelRef | null {
   const def = ITEMS[id];
   if (!def.material || !def.slot) return null;
+  if (isWolfGuard(id)) return {
+    file: `${catalog.directory}/wolf_guard.glb`,
+    parts: [`Outfit_${def.slot}`],
+    covers: def.slot === 'head' ? ['Skin', 'Eyes', 'Hair'] : COVERED_LAYERS[def.slot] ?? [],
+  };
   const definition = catalog.armor[def.material];
   // 法师套装没有帽子，沿用同包的兜帽；骑士头部使用真正的盔甲。
   const style = def.slot === 'head' ? definition.headStyle : definition.style;
@@ -100,6 +105,7 @@ const WEAPON_TINT: readonly [number, number, number][] = [
 /** 只改变 Quaternius 原材质的色调，不改变或生成网格。 */
 export function equipmentTint(id: ItemId): [number, number, number] {
   const def = ITEMS[id];
+  if (isWolfGuard(id)) return [1, 1, 1];
   if (def.quality === 'legendary') return [1.28, .93, .55];
   const fixed = ITEM_TINT[id];
   if (fixed) return [fixed[0], fixed[1], fixed[2]];

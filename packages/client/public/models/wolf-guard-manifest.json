@@ -1,0 +1,12 @@
+{
+  "source": "e84e6c54e8b46fe3ce9d8e3c8950a74267316cf247c182e8dd776deaf4cc6d0d",
+  "recipe": "7bdfbcacd0a9bdad1b4cc39e90af347de69b4fb68e8b37a25d3707de934a67f7",
+  "files": {
+    "models/outfits-v2/wolf_guard.glb": "9898bcb3c4b34ba009fe99e3f0347a9c8241f12547aab532e6f9be55bbe10987",
+    "ui/wolf_guard_head.webp": "3ae2cff8e66155e52606d015f6ec806ba0baaf3ea03841a2c628ca32d62708d3",
+    "ui/wolf_guard_chest.webp": "af3e8335285dd93aae77c69d04f0c8f71c48a8cc9eb58971110392e5b39b4b5f",
+    "ui/wolf_guard_hands.webp": "af1dc879bb631a1fff512781bfb63454e58410ceeaf97d7a07cee2caf0822580",
+    "ui/wolf_guard_legs.webp": "01daca950b0af5c6be6f5992069d0a835b4524605451e81e91a8b78584ab3a86",
+    "ui/wolf_guard_feet.webp": "eb4cd64065c28e74dfe805406a2a18085450b624e3dcbc30d7828abfe6ff638e"
+  }
+}

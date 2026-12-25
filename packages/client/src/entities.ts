@@ -1572,7 +1572,8 @@ export class EntityView {
     const hidden = new Set([...this.worn.values()].flatMap(worn => worn.covers));
     for (const cover of this.npcOutfit?.covers ?? []) hidden.add(cover);
     for (const { material } of this.ownedMaterials) {
-      if (!material.userData.entityOutfit && (BASE_BODY_LAYERS as readonly string[]).includes(material.name)) {
+      if (!material.userData.entityOutfit && (material.name === 'Eyes' || material.name === 'Hair' ||
+          (BASE_BODY_LAYERS as readonly string[]).includes(material.name))) {
         material.visible = !hidden.has(material.name as BodyLayer);
       }
     }
