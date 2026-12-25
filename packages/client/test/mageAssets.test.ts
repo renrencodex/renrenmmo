@@ -7,7 +7,7 @@ function glb(file: string) {
   return JSON.parse(bytes.subarray(20, 20 + bytes.readUInt32LE(12)).toString());
 }
 describe('法师来源素材与预算', () => {
-  it('六种体型独立加载八个真实施法动作，原身体保持 38 动作和 1.6 MiB 预算', () => {
+  it('六种体型独立加载八个施法动作，基础模型保留 40 段动作且小于 1.6 MiB', () => {
     const manifest = JSON.parse(readFileSync(new URL('mage/manifest.json', root), 'utf8'));
     expect(manifest.license).toBe('CC0-1.0'); expect(manifest.assets).toHaveLength(6);
     for (const asset of manifest.assets) {
@@ -24,7 +24,9 @@ describe('法师来源素材与预算', () => {
       }
       const body = asset.output.replace('mage/', 'characters-v2/');
       expect(statSync(new URL(body, root)).size).toBeLessThan(1.6 * 1024 * 1024);
-      expect(glb(body).animations).toHaveLength(38);
+      const bodyClips = glb(body).animations.map((a: { name: string }) => a.name);
+      expect(bodyClips).toHaveLength(40);
+      for (const animation of doc.animations) expect(bodyClips).not.toContain(animation.name);
     }
   });
   it('练习枪复用枪械，法力药水使用两个独立源模型并保留蓝色液体', () => {
