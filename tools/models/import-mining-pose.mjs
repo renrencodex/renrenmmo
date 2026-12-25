@@ -15,11 +15,16 @@ const manifest = JSON.parse(read(models.file('mining-manifest.json')));
 if (sha(read(path.join(viewer,'scripts/mining.mjs'))) !== manifest.recipeSha256)
   throw Error('采矿配方已变更，请运行 build-mining.mjs');
 const pose = read(path.join(viewer,'src/lib/miningPose.ts'));
+const curves = read(path.join(viewer,'src/lib/workMotion.json'));
 if (process.argv.includes('--check')) {
+  if (sha(curves)!==manifest.workMotionSha256 || curves!==read(src.file('workMotion.json')))
+    throw Error('采集动作采样与素材库不同步');
   if (sha(pose)!==manifest.poseSha256 || pose!==read(src.file('miningPose.ts')))
     throw Error('挥镐、挥斧动作与素材库不同步');
 } else {
   manifest.poseSha256 = sha(pose);
+  manifest.workMotionSha256 = sha(curves);
+  src.write('workMotion.json',curves);
   src.write('miningPose.ts',pose);
   models.write('mining-manifest.json',JSON.stringify(manifest,null,2)+'\n');
   batch.commit();

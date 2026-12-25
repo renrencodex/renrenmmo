@@ -1,5 +1,13 @@
 import { MathUtils, Matrix4, Object3D, Quaternion, Vector3, type SkinnedMesh } from 'three';
 
+import workMotion from './workMotion.json' with { type:'json' };
+
+function sample(keys:number[], phase:number) {
+  const frame = phase*(keys.length-1);
+  const i = Math.min(keys.length-2,Math.floor(frame));
+  return MathUtils.lerp(keys[i],keys[i+1],frame-i);
+}
+
 const v = (x=0,y=0,z=0) => new Vector3(x,y,z);
 const smooth = (x:number) => MathUtils.smoothstep(x,0,1);
 const pos = (joint:Object3D) => joint.getWorldPosition(v());
@@ -153,9 +161,14 @@ export class MiningSwing {
     const t = (Math.max(0,seconds)+1-STRIKE_TIME)%1;
     const apex = chop ? .66 : axe ? .71 : .68;
     const drop = Math.max(0,(t-apex)/(1-apex));
-    const lift = t < apex ? smooth((t-.034)/(apex-.034)) : 1-drop*drop*(1.85-.85*drop);
+    // 抬手、髋高和胸椎旋转分别采样。源片段的触碰和蓄力帧对齐到游戏的固定节拍。
+    const keys = chop ? workMotion.Chop_Tree : axe ? workMotion.Chop_Wood : workMotion.Mining;
+    const phase = .5*(t < apex ? t/apex : 1+drop);
+    const arcLift = t < apex ? smooth((t-.034)/(apex-.034)) : 1-drop*drop*(1.85-.85*drop);
+    const lift = MathUtils.lerp(arcLift,sample(keys.lift,phase),.48);
     const follow = smooth((t-.05)/(apex-.12)) * (1-smooth((t-apex+.07)/(1-apex+.07)));
-    const load = 1-follow;
+    const load = 1-MathUtils.lerp(follow,sample(keys.rise,phase),.55);
+    const turn = MathUtils.lerp(follow,sample(keys.turn,phase),.62);
     const bounce = (chop ? .06 : axe ? .052 : .078)*Math.sin(Math.PI*smooth(t/.17));
     // 保留底层动画中双脚的位置和朝向，让膝盖吸收重心变化。
     const feet = this.legs.map(([,,foot]) => ({at:pos(foot),rotation:rot(foot)}));
@@ -167,9 +180,9 @@ export class MiningSwing {
       this.solve(this.legs[i],foot.at,foot.rotation,pole,false);
     }
     const lean = (chop ? .29 : axe ? .47 : .51)+.14*far;
-    const yaw = chop ? .48-.75*follow : .36-.38*follow;
-    this.waist.rotateX(lean*.6*load);
-    this.spine.rotateX(lean*.4*load-.08*follow);
+    const yaw = chop ? .48-.75*turn : .36-.38*turn;
+    this.waist.rotateX(lean*.6*(1-turn));
+    this.spine.rotateX(lean*.4*(1-turn)-.08*turn);
     this.spine.rotateY(yaw);
     this.neck.rotateY(-yaw*.75+.12);
     this.neck.rotateX((chop ? .04 : .14)*follow-.14*load);

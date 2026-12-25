@@ -1,6 +1,6 @@
 {
   "recipeSha256": "b9f004c351df471200275e21492bf4f7db428dc3eb10e446b2c16c6073d3e925",
-  "poseSha256": "1d35680f010427fd043430ca5fe8b74de2f077e626152a06971bdb63163a2a2b",
+  "poseSha256": "72635f4663c82e4745a5d8c8e47a4beac646194668ebf8bbe24a08b6026c7ab3",
   "assets": [
     {
       "id": "wood_log",
@@ -299,5 +299,6 @@
       "sha256": "b2113a6b3c7a031d55a65563d46f31ab8bbbe5148ae32801ea17f3191376daba",
       "icon": "606f26f30a36a62afa211655c961272b92ba3a0ca5e2cd7cb8678312cb6fed9a"
     }
-  ]
+  ],
+  "workMotionSha256": "b92d0a67eebad6bd59352e3f565db8d47f9fdf349a1e5a8441a65933df09b9cd"
 }

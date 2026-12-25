@@ -593,7 +593,8 @@ Quaternius 的人物、基础动作、怪物、自然模型、三维道具和装
 | 素材包 | 用到的内容 | 授权 |
 | --- | --- | --- |
 | [Universal Base Characters（Source）](https://quaternius.itch.io/universal-base-characters) | 男女各三种身体、32 种成人与少年发型、眼睛和皮肤贴图 | CC0 1.0 |
-| [Universal Animation Library（Pro）](https://quaternius.itch.io/universal-animation-library) | 38 段无根位移动作：待机、前后左右跑步、转弯、攻击、翻滚、受击、饮用和倒地等 | CC0 1.0 |
+| [Universal Animation Library（Pro）](https://quaternius.itch.io/universal-animation-library) | 保留 22 段通用动作，包括持械前跑、横移、转弯、饮用和倒地等 | CC0 1.0 |
+| 男性人物动作、女性人物动作 | 18 段游戏动作与 3 组采集时序 | 项目方提供，原件授权单独管理 |
 | [Stylized Nature MegaKit（Pro）](https://quaternius.itch.io/stylized-nature-megakit) | 15 种树、12 种岩石及 29 种灌木、蘑菇、花草 | CC0 1.0 |
 | [Ultimate Animated Animal Pack（Standard）](https://quaternius.com/packs/ultimateanimatedanimals.html) | 灰脊狼、荒原蛮牛及其骨骼动作 | CC0 1.0 |
 | [TextureCan：Mink Fur Coat](https://www.texturecan.com/details/399/) / [Fur Texture of Animals](https://www.texturecan.com/details/266/) | 狼的长毛、蛮牛的短毛颜色与微表面细节，烘焙到原有模型 | CC0 1.0 |
@@ -619,7 +620,7 @@ Quaternius 的人物、基础动作、怪物、自然模型、三维道具和装
 - 在右手的骨头下面加一个叫 `Weapon_R` 的空节点，位置在握拳的手心，方向顺着手里握的东西。基础动作把近战武器和法杖挂在此节点，专用动作分别使用 `AxeSocket`、`StaffSocket`。手枪使用独立的 `Pistol_R` 节点，枪管沿 +Z，枪口火光定位于原模型的 `Muzzle` 节点。
 - 左手使用 `Shield_L` 挂点，由 `shield-socket.mjs` 按六种体型的手掌和手指计算。挂点的 `shieldGripPose` 保存从待机动作提取并调整的 15 个左手手指局部旋转；客户端在原动画之后叠加握把手型，卸盾时平滑恢复，保留手腕、手臂和身体动作。
 - 贴图缩小并转成 WebP，去掉用不到的数据。脚本生成共享的造型目录，选角界面和服务端都从中读取实际存在的造型。
-- 从动作库只抽取游戏会用到的 38 段无根位移动作，避免动画自己改变权威位置。左右转弯、倒跑和待机张望隔帧取样。侧跑保留按体型校准的双腿完整旋转轨道，其余轨道隔帧取样。六种身体各自低于 1.6 MiB。
+- 从两类动作库抽取游戏会用到的 40 段无根位移动作，避免动画自己改变权威位置。左右转弯、倒跑和待机张望隔帧取样。侧跑保留按体型校准的双腿完整旋转轨道，其余轨道隔帧取样。六种身体各自低于 1.6 MiB。
 
 六个身体输出到 `models/characters-v2/`；旧路径的身体文件不覆盖也不删除，保证旧页面的延迟加载兼容。使用 `node tools/models/build.mjs --complete --bodies-only` 同时更新身体与 `packages/client/src/runGaits.json`，不会重建发型或改写共享造型目录。身体导出还会读取素材库仓库的 `generated/side-steps.json` 和 `src/lib/runGaits.json`，两个目录应与 `material-store/` 同级。
 
@@ -777,7 +778,7 @@ node tools/models/build.mjs "$VIEWER/material-store" "$WORK" --accept-hair
 
 ```bash
 npm --prefix tools/models install --no-package-lock
-node tools/models/build.mjs --complete     # 六种身体、32 种发型和 38 段动作
+node tools/models/build.mjs --complete     # 六种身体、32 种发型和 40 段动作
 node tools/models/build-surfaces.mjs       # 四套服装与六种体型的增强贴图
 node tools/models/build-combat.mjs         # 六种身体各两套独立持械动作
 node tools/models/build-creatures.mjs      # 怪物、形态和告示牌
@@ -795,6 +796,29 @@ node tools/models/build-effects.mjs "/root/workspace/renrenmmo-3dview/material-s
 五款盾牌可以直接从游戏现有 GLB 重新测量握把。运行 `node tools/models/build-weapons.mjs --shield-grips` 会逐款校验，按量化后的模型顶点更新场景中的 `shieldGrip` 和资源清单，保留网格、材质和地面姿态。守桥鸢盾和遗迹塔盾各有独立握点。可选的第二个参数是已有五个盾牌模型和 `weapons-manifest.json` 的工作目录。
 
 中世纪装备、手枪、高阶补给和服装工具仍读取原始工程中的分离式 glTF 或 OBJ/MTL。请把原始工程目录作为第一个参数。普通物品的 `build-items.mjs` 另兼容旧版 Standard 和 Pro 原包，当前来源清单按基础库生成。完整验收见[核对游戏模型基准](#核对游戏模型基准)。
+
+### 男女角色动作
+
+全部 250 段动作保存在游戏仓库 `packages/client/src/assets/human-actions/`，分为常用 21、移动 60、武器 52、战斗 37、日常 80，共约 5.34 MiB。游戏按实际玩法触发动作。`CharacterAssets.loadHumanAction(appearance, id)` 按 ID 读取对应分包，返回适配角色体型的独立片段，登录、打开背包和试穿无需下载这些分包。逐个查看、搜索或试播请使用[素材库的人物搭配](http://127.0.0.1:4173/?motion=Human_Jog&body=Regular_Male&game=1)。背包保留装备试穿和人物旋转。
+
+素材库的 `generated/animations/Human/` 中五个分包和清单由 `男性人物动作.glb` 和 `女性人物动作.glb` 共同生成。两份源文件的 250 个片段关键帧相同，绑定姿态分别保留。每个身体离线适配 18 段，另有 22 段沿用原素材库。普通前跑使用 `Jog_Free_Loop`，双手武器的专用携行动作继续以 `Jog_Fwd_Loop` 为基础。开宝箱使用 `Chest_Open`，其他交互仍使用 `Interact`。旧身体缺少新片段时使用原有前跑和交互。
+
+采矿、伐木和木墩劈柴从三个源片段提取抬腕、屈膝和转身时序。游戏读取 `workMotion.json`，按角色骨长、工具尺寸及落点解算双手，保留每秒挥动一次和第 0.82 秒击中的节拍。采集时显示对应工具并对齐资源点。完整分包和采集轨道独立于六种角色模型。
+
+在素材库用 `npm run generate:human -- /原件目录 --check` 核对派生包。日常构建只需派生包和整理库。设置 `MATERIAL_ROOT` 后在游戏根目录运行以下命令。
+
+```sh
+node tools/models/build.mjs --complete --bodies-only
+node tools/models/import-mining-pose.mjs
+node tools/models/import-mining-pose.mjs --check
+node tools/models/import-human-actions.mjs
+node tools/models/import-human-actions.mjs --check
+pnpm --filter @mmo/server exec tsx ../../tools/models/export-atlas.mts
+```
+
+导入工具逐包核对摘要和轨道，将四元数压缩成归一化 16 位整数，并从图鉴同步 `src/lib/retarget.ts` 到游戏 `packages/client/src/humanRetarget.ts`。中文名由图鉴维护。`humanActions.test.ts` 覆盖六种身体全部 1,500 组绑定、分包缓存和失败重试。
+
+核对游戏模型基准并同步图鉴职业预览。六种身体的步频、双手握点和交互切换见 `footprints.test.ts`、`weaponMotions.test.ts`、`miningPose.test.ts` 和 `entityAnimation.test.ts`。图鉴的 `profession-preview.test.js` 按同一动作进度比较两端挂点。
 
 ### 持械动作包
 

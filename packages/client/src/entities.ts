@@ -264,6 +264,15 @@ export class CharacterAssets {
     return this.loadFile(this.files(appearance).body.replace('characters-v2/', `combat/${style}/`));
   }
 
+  /** 按玩法所需的动作 ID 加载片段。只读取绑定骨架，播放由调用方的角色状态控制。 */
+  async loadHumanAction(appearance: Appearance, id: string): Promise<THREE.AnimationClip | null> {
+    const { humanActions, loadHumanAction } = await import('./humanActions');
+    const entry = humanActions.find(action => action.name === id);
+    if (!entry) return null;
+    const outfit = await this.load(appearance, true);
+    return outfit ? loadHumanAction(entry, outfit.model.scene, appearance.model) : null;
+  }
+
   loadMage(appearance: Appearance): Promise<CharacterModel | null> {
     return this.loadFile(this.files(appearance).body.replace('characters-v2/', 'mage/'));
   }
@@ -498,6 +507,7 @@ export class EntityView {
   private idle: THREE.AnimationAction | null = null;
   private idleVariants: THREE.AnimationAction[] = [];
   private run: THREE.AnimationAction | null = null;
+  private freeRun: THREE.AnimationAction | null = null;
   private runTurnLeft: THREE.AnimationAction | null = null;
   private runTurnRight: THREE.AnimationAction | null = null;
   private runBackward: THREE.AnimationAction | null = null;
@@ -577,6 +587,7 @@ export class EntityView {
   private restLoop: THREE.AnimationAction | null = null;
   private restExit: THREE.AnimationAction | null = null;
   private interactAction: THREE.AnimationAction | null = null;
+  private openChestAction: THREE.AnimationAction | null = null;
 
   private walk: THREE.AnimationAction | null = null;
   private walking = false;
@@ -993,12 +1004,13 @@ export class EntityView {
       this.idle = clip(CLIP_IDLE);
       this.idleVariants = CLIP_IDLE_VARIANTS.map(clip).filter((action) => action !== null);
       this.run = clip(CLIP_RUN);
+      this.freeRun = clip('Jog_Free_Loop');
       this.runTurnLeft = clip(CLIP_RUN_TURN_LEFT);
       this.runTurnRight = clip(CLIP_RUN_TURN_RIGHT);
       this.runBackward = clip(CLIP_RUN_BACKWARD);
       this.runLeft = clip(CLIP_RUN_LEFT);
       this.runRight = clip(CLIP_RUN_RIGHT);
-      for (const run of [this.run, this.runTurnLeft, this.runTurnRight, this.runBackward, this.runLeft, this.runRight]) {
+      for (const run of [this.run, this.freeRun, this.runTurnLeft, this.runTurnRight, this.runBackward, this.runLeft, this.runRight]) {
         if (!run) continue;
         const lower = split.lower.get(run.getClip().name);
         if (lower) {
@@ -1012,6 +1024,7 @@ export class EntityView {
       this.restLoop = clip('GroundSit_Idle_Loop');
       this.restExit = clip('GroundSit_Exit');
       this.interactAction = clip('Interact');
+      this.openChestAction = clip('Chest_Open');
       this.mageActions.clear(); this.mageUpper.clear();
       this.combatActions.clear();
       for (const name of COMBAT_ANIMATIONS) {
@@ -1021,7 +1034,7 @@ export class EntityView {
         action.clampWhenFinished = true;
         this.combatActions.set(name, action);
       }
-      for (const action of [this.restEnter, this.restExit, this.interactAction]) {
+      for (const action of [this.restEnter, this.restExit, this.interactAction, this.openChestAction]) {
         action?.setLoop(THREE.LoopOnce, 1);
         if (action) action.clampWhenFinished = true;
       }
@@ -1868,9 +1881,10 @@ export class EntityView {
     if (action?.getClip().name.startsWith('Staff_') || action?.getClip().name.startsWith('Spell_')) action.time = 0;
   }
 
-  interact(): void {
-    if (this.dead || this.moving || this.punching || !this.interactAction) return;
-    this.playTransient(this.interactAction);
+  interact(kind?: 'chest'): void {
+    const action = kind === 'chest' ? this.openChestAction ?? this.interactAction : this.interactAction;
+    if (this.dead || this.moving || this.punching || !action) return;
+    this.playTransient(action);
   }
 
   drink(): void {
@@ -2098,7 +2112,7 @@ export class EntityView {
     this.motionSets.clear();
     this.motionRequest++;
     this.combatActions.clear();
-    this.mixer = this.idle = this.run = this.talk = this.drinkAction = this.castAction = this.guard = this.death = this.current =
+    this.mixer = this.idle = this.run = this.freeRun = this.talk = this.drinkAction = this.castAction = this.guard = this.death = this.current =
       this.punch = this.transient = null;
     this.overlay = this.punchUpper = this.runTurnLeft = this.runTurnRight = this.runBackward = this.runLeft = this.runRight = null;
     this.lowerRuns.clear();
@@ -2109,7 +2123,7 @@ export class EntityView {
     this.pistolShots = [];
     this.pistolShotsUpper = [];
     this.pistolAims = [];
-    this.restEnter = this.restLoop = this.restExit = this.interactAction = null;
+    this.restEnter = this.restLoop = this.restExit = this.interactAction = this.openChestAction = null;
     this.walk = null; this.walking = false; this.motionDistance = 0; this.motionRatio = 1;
     this.animationClock.reset();
     this.idleVariants = [];
@@ -2163,9 +2177,11 @@ export class EntityView {
     } else if (combat) pose = this.combatActions.get(COMBAT_CLIPS[combat.skill]);
     // 三段素材只提供骨骼姿势。即使模型尚未加载、动作未切换，也要同步整个人物的高度。
     this.root.position.y = lift;
+    // 专用持械轨道按原版前跑的肩膀和腿部轨迹烘焙，不能替换其底层动作。
+    const forward = motions ? this.run : this.freeRun ?? this.run;
     const run = this.runDirection === 'backward' ? this.runBackward ?? this.run :
       this.runDirection === 'left' ? this.runLeft ?? this.run : this.runDirection === 'right' ? this.runRight ?? this.run :
-        this.runningTurn < 0 ? this.runTurnLeft ?? this.run : this.runningTurn > 0 ? this.runTurnRight ?? this.run : this.run;
+        this.runningTurn < 0 ? this.runTurnLeft ?? this.run : this.runningTurn > 0 ? this.runTurnRight ?? this.run : forward;
     const mageClip = this.magePose === 'double' ? 'Spell_Double_Idle_Loop' : 'Spell_Simple_Shoot';
     const casting = this.magePose && now < this.mageDeadline;
     const staff = casting && motions?.style === 'staff' ? motions.actions.get(

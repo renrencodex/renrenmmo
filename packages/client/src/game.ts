@@ -687,7 +687,7 @@ export class Game {
         if (msg.state) {
           const object = this.map.sites?.objects.find(o => o.id === msg.state!.objectId);
           if (object) this.selfView?.turnTo(object.x, object.z);
-          if (msg.state.phase === 'opening') this.selfView?.interact();
+          if (msg.state.phase === 'opening') this.selfView?.interact('chest');
         }
         break;
       case 'interactionError': this.interactions.error(msg.reason); break;

@@ -33,7 +33,7 @@ describe('地表和足印的资源与动画', () => {
       const { scene, animations } = await loader.parseAsync(Uint8Array.from(readFileSync(file)).buffer, '');
       const mixer = new THREE.AnimationMixer(scene);
       const jogs = animations.filter(a => a.name.startsWith('Jog_'));
-      expect(jogs).toHaveLength(6);
+      expect(jogs).toHaveLength(7);
       const scale = body.endsWith('teen') ? .86 : 1;
       const rates = runGaits[body.startsWith('female') ? 'female' : 'male'][scale === 1 ? 'adult' : 'teen'];
       for (const clip of jogs) {
@@ -63,7 +63,7 @@ describe('地表和足印的资源与动画', () => {
       const feet = ['ball_l', 'ball_r'].map(name => scene.getObjectByName(name)!);
       const stride = StridePose.fromModel(scene)!;
       for (const [name, rate, bearing] of [
-        ['Jog_Fwd_Loop', rates.forward, 0], ['Jog_Bwd_Loop', rates.backward, 180],
+        ['Jog_Fwd_Loop', rates.forward, 0], ['Jog_Free_Loop', rates.forward, 0], ['Jog_Bwd_Loop', rates.backward, 180],
         ['Jog_Left_Loop', rates.side, 90], ['Jog_Right_Loop', rates.side, -90],
       ] as const) {
         const clip = THREE.AnimationClip.findByName(jogs, name);

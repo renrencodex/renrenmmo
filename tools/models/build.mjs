@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { NodeIO, PropertyType } from '@gltf-transform/core';
-import { ALL_EXTENSIONS, EXTTextureWebP } from '@gltf-transform/extensions';
+import { ALL_EXTENSIONS, EXTTextureWebP, KHRMeshQuantization } from '@gltf-transform/extensions';
 import { dedup, prune, quantize, resample } from '@gltf-transform/functions';
 import sharp from 'sharp';
 import { materialBatch, materialOutput, openMaterialStore } from './material-store.mjs';
@@ -492,7 +492,42 @@ function copyAnimations(doc, source, clips = CLIPS, sideSteps) {
 
 // ---------- 组装 ----------
 
-async function buildCharacter(spec, animationSource, referenceHeads) {
+// 只选用图鉴明确映射到游戏的片段。沿用原动作时长，避免改变步频、命中和技能分段。
+async function playerLibrary(viewer, base) {
+  const dir = path.join(viewer, 'generated/animations/Human');
+  const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+  const bytes = fs.readFileSync(path.join(dir, 'player.glb'));
+  if (digest(bytes) !== manifest.packs.player) throw Error('图鉴人物动作包摘要不匹配');
+  const mapping = new Map(manifest.clips.filter(c => c.game).map(c => [c.name, c.game]));
+  const names = new Set(mapping.values());
+  if (!names.has('Chest_Open') || !names.has('Jog_Free_Loop') || names.size !== mapping.size ||
+      [...names].some(n => n !== 'Chest_Open' && n !== 'Jog_Free_Loop' && !CLIPS.includes(n))) throw Error('图鉴人物动作映射无效');
+  const duration = a => Math.max(...a.listSamplers().map(s => s.getInput().getArray().at(-1)));
+  const durations = new Map(base.getRoot().listAnimations().map(a => [a.getName(),duration(a)]));
+  durations.set('Jog_Free_Loop',durations.get('Jog_Fwd_Loop'));
+  const sources = {};
+  for (const gender of AVATAR_MODELS) {
+    const source = await io.readBinary(bytes);
+    if (gender === 'female') for (const node of source.getRoot().listNodes())
+      node.setRotation(node.getExtras().femaleRotation);
+    for (const action of source.getRoot().listAnimations()) {
+      const name = mapping.get(action.getName());
+      if (!name) continue;
+      action.setName(name);
+      if (!durations.has(name)) continue;
+      const rate = durations.get(name) / duration(action);
+      // 原始时间轴可能跨片段复用，改速时独立复制。
+      for (const sampler of action.listSamplers()) {
+        const input = sampler.getInput();
+        sampler.setInput(input.clone().setArray(input.getArray().map(t => t * rate)));
+      }
+    }
+    sources[gender] = source;
+  }
+  return { sources, names:[...names], remaining:CLIPS.filter(name => !names.has(name)) };
+}
+
+async function buildCharacter(spec, animationSource, referenceHeads, player) {
   const doc = await io.readBinary(store.readOutput(spec.file).data);
   const head = headMeasurements(doc);
   const root = doc.getRoot();
@@ -546,7 +581,10 @@ async function buildCharacter(spec, animationSource, referenceHeads) {
 
   addHairSockets(doc, referenceHeads, head);
   addWeaponSocket(doc);
-  const largestCorrection = copyAnimations(doc, animationSource, CLIPS, gaits.rigs[spec.name]);
+  const largestCorrection = Math.max(
+    copyAnimations(doc, animationSource, player.remaining, gaits.rigs[spec.name]),
+    copyAnimations(doc, player.sources[spec.modelSeries], player.names),
+  );
   addShieldSocket(doc);
 
   await doc.transform(
@@ -558,6 +596,8 @@ async function buildCharacter(spec, animationSource, referenceHeads) {
     // 位置保持原样，其余属性压成整数，文件更小。
     quantize({ pattern: /^(NORMAL|TEXCOORD_\d+|WEIGHTS_\d+)$/ }),
   );
+  // 位置保留浮点时，量化工具不会自动声明已压缩的 SHORT 法线。
+  doc.createExtension(KHRMeshQuantization).setRequired(true);
   splitSleeves(doc, root.listMeshes().find(mesh => mesh.getName() === 'Body'));
 
   const bytes = await io.writeBinary(doc);
@@ -664,7 +704,8 @@ if (!bodiesOnly) {
   }
   console.log(originals ? '从原始静态网格重建发型' : '从图鉴扩展包恢复已校验发型');
 }
-for (const spec of bodies) await buildCharacter(spec, animationSource, referenceHeads);
+const player = await playerLibrary(viewer, animationSource);
+for (const spec of bodies) await buildCharacter(spec, animationSource, referenceHeads, player);
 const client = localOut ? models : batch.output(new URL('../../packages/client/src', import.meta.url));
 client.write('runGaits.json', rateData);
 client.write('stridePose.ts', fs.readFileSync(path.join(viewer, 'src/lib/stridePose.ts')));

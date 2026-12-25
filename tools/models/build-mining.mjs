@@ -16,7 +16,9 @@ const viewer = process.env.MATERIAL_VIEWER ?? path.dirname(base);
 const store = openMaterialStore(base);
 const recipe = path.join(viewer,'scripts/mining.mjs');
 const { mining, prepareResource } = await import(pathToFileURL(recipe));
-const pose = fs.readFileSync(path.join(viewer,'src/lib/miningPose.ts'));
+const readSource = file => fs.readFileSync(path.join(viewer,file),'utf8').replaceAll('\r\n','\n');
+const pose = readSource('src/lib/miningPose.ts');
+const curves = readSource('src/lib/workMotion.json');
 const batch = materialBatch(base);
 const models = batch.output(process.argv[3] ?? new URL('../../packages/client/public/models/', import.meta.url));
 const ui = batch.output(path.resolve(models.file('.'),'../ui'));
@@ -67,8 +69,9 @@ for (const spec of mining) {
   assets.push({id,...origin,output,bytes:bytes.length,sha256:sha(bytes),icon:sha(icon)});
 }
 src.write('miningPose.ts',pose);
+src.write('workMotion.json',curves);
 models.write('mining-manifest.json', JSON.stringify({
-  recipeSha256:sha(fs.readFileSync(recipe)), poseSha256:sha(pose),assets,
+  recipeSha256:sha(readSource('scripts/mining.mjs')), poseSha256:sha(pose), workMotionSha256:sha(curves),assets,
 },null,2)+'\n');
 batch.commit();
 console.log('已生成', assets.length,'个采集、宝石和符文模型及图标。');

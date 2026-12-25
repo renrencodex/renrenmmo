@@ -22,7 +22,7 @@ afterEach(() => {
   vi.restoreAllMocks(); vi.unstubAllGlobals();
 });
 
-function fixture(creature = false, skeleton?: THREE.Object3D) {
+function fixture(creature = false, skeleton?: THREE.Object3D, freeRun = false) {
   const scene = new THREE.Group(), spine = new THREE.Bone(), arm = new THREE.Bone(), leg = new THREE.Bone();
   spine.name = 'spine_01'; arm.name = 'arm'; leg.name = 'leg';
   if (skeleton) {
@@ -44,10 +44,11 @@ function fixture(creature = false, skeleton?: THREE.Object3D) {
     Hit_Chest: 2, Hit_Head: 2, Hit_Shoulder_L: 2, Hit_Shoulder_R: 2, Hit_Stomach: 2,
     Pistol_Idle_Loop: 1, Pistol_Aim_Down: 1, Pistol_Aim_Neutral: 1, Pistol_Aim_Up: 1,
     Pistol_Shoot: 2, Pistol_Reload: 2,
-    GroundSit_Enter: 2, GroundSit_Idle_Loop: 2, GroundSit_Exit: 2, Interact: 2,
+    GroundSit_Enter: 2, GroundSit_Idle_Loop: 2, GroundSit_Exit: 2, Interact: 2, Chest_Open: 2,
     Roll: 2, Kick: 2, Jump_Start: 1.3, Jump_Loop: 2, Jump_Land: 1.2,
     Death01: .25, Death02: .25,
   };
+  if (freeRun) poses.Jog_Free_Loop = 1.5;
   const animations = Object.entries(poses).map(([name, value]) => {
     // 真实 Roll 的最后一段已经站直，保留这一段用于验证动作和位移的收尾时机。
     const times = name === 'Roll' ? [0, .6, .85, 1] : [0, 1];
@@ -246,6 +247,16 @@ describe('角色单次动作衔接', () => {
     view.update(.5);
     expect(view.root.rotation.y).toBeCloseTo(0, 6);
     expect(view.root.position.x).toBeCloseTo(1.025);
+  });
+
+  it('新身体直跑用人物动作，旧身体缺片段时仍用原有前跑', () => {
+    for (const enabled of [true,false]) {
+      const { view, current } = fixture(false,undefined,enabled);
+      view.setPose(0,.1,true);
+      view.update(1/60);
+      expect(current()).toBe(enabled ? 'Jog_Free_Loop' : 'Jog_Fwd_Loop');
+      expect(view.stepSeconds).toBeCloseTo(.5 / runGaits.male.adult.forward);
+    }
   });
 
   it('携带物资和减速时按移动距离放慢步频，松键后停止脚步声', () => {
@@ -691,7 +702,12 @@ describe('角色单次动作衔接', () => {
     expect(f.current()).toBe('GroundSit_Idle_Loop');
     f.view.setResting(false); f.advance(2);
     expect(f.bone.rotation.z).toBeCloseTo(1);
-    f.view.interact(); f.advance(2);
+    f.view.interact();
+    expect(f.current()).toBe('Interact');
+    f.advance(2);
+    f.view.interact('chest');
+    expect(f.current()).toBe('Chest_Open');
+    f.advance(2);
     expect(f.bone.rotation.z).toBeCloseTo(1);
     f.view.setEquipment({ mainHand: 'pistol_1' }); f.advance(.3);
     f.view.setReload(2000, 0); f.advance(3);

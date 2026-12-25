@@ -12,7 +12,7 @@ const requiredAnimations = [
   'Jog_Bwd_Loop', 'Jog_Left_Loop', 'Jog_Right_Loop', 'Punch_Jab', 'Punch_Cross', 'Sword_Idle', 'Sword_Attack',
   'Hit_Chest', 'Hit_Head', 'Hit_Shoulder_L', 'Hit_Shoulder_R', 'Hit_Stomach',
   'Drink', 'Death01', 'Death02', 'Roll', 'Fixing_Kneeling', 'Kick', 'Jump_Start', 'Jump_Loop', 'Jump_Land',
-  'GroundSit_Enter', 'GroundSit_Idle_Loop', 'GroundSit_Exit', 'Interact',
+  'GroundSit_Enter', 'GroundSit_Idle_Loop', 'GroundSit_Exit', 'Interact', 'Chest_Open', 'Jog_Free_Loop',
   'Pistol_Idle_Loop', 'Pistol_Aim_Down', 'Pistol_Aim_Neutral', 'Pistol_Aim_Up', 'Pistol_Shoot', 'Pistol_Reload',
 ];
 
@@ -30,7 +30,7 @@ function glbJson(file: string): Record<string, unknown> {
 }
 
 describe('人物发布素材', () => {
-  it('6 种身体都包含完整的 38 段无位移动作，单个文件不超过 1.6 MiB', () => {
+  it('6 种身体都包含完整的 40 段无位移动作，单个文件不超过 1.6 MiB', () => {
     expect(AVATAR_BODIES).toHaveLength(6);
     for (const id of AVATAR_BODIES) {
       const file = bodyFile(id);
@@ -40,6 +40,7 @@ describe('人物发布素材', () => {
         .toEqual(expect.arrayContaining(['Skin', 'Shirt', 'UpperSleeves', 'LowerSleeves', 'Hands', 'Pants', 'Boots']));
       expect((json.nodes as Array<{ name: string }>).map(node => node.name), id)
         .toEqual(expect.arrayContaining(['Head', 'neck_01', 'Weapon_R', 'Pistol_R', 'Shield_L', 'hand_l', 'hand_r']));
+      expect(json.extensionsRequired).toContain('KHR_mesh_quantization');
       const names = (json.animations as Array<{ name?: string }>).map(({ name }) => name);
       expect(names, id).toEqual(expect.arrayContaining(requiredAnimations));
       expect(names, id).toHaveLength(requiredAnimations.length);
