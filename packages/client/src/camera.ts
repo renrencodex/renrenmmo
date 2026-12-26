@@ -2,16 +2,19 @@ import * as THREE from 'three';
 
 const FOV = 35;
 const DEFAULT_YAW = 45;
-const DEFAULT_PITCH = 45;
-/** 最低俯角大于一半的垂直视场角，让画面上沿仍朝向地面。 */
-const MIN_PITCH = 30;
+const DEFAULT_PITCH = 35;
+const MIN_PITCH = 10;
 const MAX_PITCH = 80;
-/** 按 45° 俯角下的最远地面范围控制浅俯角，免得越过服务器同步的区域太多。 */
-const FULL_ZOOM_PITCH = 45;
-const FULL_ZOOM_TOP_SINE = Math.sin(THREE.MathUtils.degToRad(FULL_ZOOM_PITCH - FOV / 2));
+/** 低于 25° 时按比例收窄视场，俯角 10° 时画面上沿仍向下 3°，可以点地。 */
+const FULL_FOV_PITCH = 25;
+/** 默认俯角下，画面上沿中央到角色的地面距离与镜头距离的比值。 */
+const GROUND_REACH = Math.sin(THREE.MathUtils.degToRad(FOV / 2))
+  / Math.sin(THREE.MathUtils.degToRad(DEFAULT_PITCH - FOV / 2));
 const MIN_DISTANCE = 16;
 const MAX_DISTANCE = 60;
 const DEFAULT_DISTANCE = 34;
+/** 低俯角拉近时，在角色脚底上方为人物和头顶名牌留出约 3 米。 */
+const MIN_HEADROOM = 3;
 /** 跟随的平滑程度，越大跟得越紧。 */
 const FOLLOW_SHARPNESS = 18;
 const ZOOM_SHARPNESS = 8;
@@ -149,11 +152,16 @@ export class CameraRig {
     return Math.max(MIN_DISTANCE, Math.min(MAX_DISTANCE, MAX_VIEW_DISTANCE / this.scale));
   }
 
+  private verticalFov(): number {
+    return FOV * Math.min(1, this.pitch / FULL_FOV_PITCH);
+  }
+
   private pitchDistanceLimit(): number {
-    if (this.pitch >= FULL_ZOOM_PITCH) return Infinity;
-    // 上沿射线与地面的交点到角色的距离正比于 镜头距离 / sin(俯角 − 半视场角)。
-    const topRay = THREE.MathUtils.degToRad(this.pitch - FOV / 2);
-    return Math.max(MIN_DISTANCE, this.maxDistance() * Math.sin(topRay) / FULL_ZOOM_TOP_SINE);
+    if (this.pitch >= DEFAULT_PITCH) return Infinity;
+    // 按当前半视场角反推镜头距离，让画面上沿的最远落点保持在默认俯角的范围内。
+    const halfFov = THREE.MathUtils.degToRad(this.verticalFov() / 2);
+    const topRay = THREE.MathUtils.degToRad(this.pitch) - halfFov;
+    return Math.max(MIN_DISTANCE, this.maxDistance() * GROUND_REACH * Math.sin(topRay) / Math.sin(halfFov));
   }
 
   /** 立刻对准某个位置，不做平滑。 */
@@ -211,8 +219,16 @@ export class CameraRig {
   }
 
   private apply(): void {
+    const fov = this.verticalFov();
+    if (this.camera.fov !== fov) {
+      this.camera.fov = fov;
+      this.camera.updateProjectionMatrix();
+    }
     // Three.js 的极角从正上方起算，游戏里的俯角从地平线起算。
     const distance = Math.min(this.distance, this.pitchDistanceLimit()) * this.scale;
+    // 投影矩阵的纵向缩放是半视场角的余切。只在上半幅高度不足时抬高跟随点。
+    const halfHeight = distance / this.camera.projectionMatrix.elements[5];
+    this.target.y = Math.max(0, MIN_HEADROOM - halfHeight);
     this.camera.position.setFromSphericalCoords(
       distance, THREE.MathUtils.degToRad(90 - this.pitch), THREE.MathUtils.degToRad(this.yaw),
     ).add(this.target);

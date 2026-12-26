@@ -409,6 +409,20 @@ it('中键只旋转，之后右键按新视角命中同一个地面坐标', () =
   expect(z).toBeCloseTo(19);
 });
 
+it('俯角降到 10° 后右键点击画面上沿仍能命中地面', () => {
+  const canvas = makeCanvas();
+  const rig = new CameraRig(canvas, 1, 16);
+  const move = vi.fn<(x: number, z: number) => void>();
+  new Input(canvas, rig.camera, move, () => false);
+  rig.rotateBy(0, -100);
+  mouse(canvas, 'pointerdown', 55, 8, 2, 2);
+  expect(move).toHaveBeenCalledOnce();
+  const [x, z] = move.mock.calls[0];
+  const projected = new Vector3(x, 0, z).project(rig.camera);
+  expect(projected.x).toBeCloseTo(0);
+  expect(projected.y).toBeCloseTo(1);
+});
+
 it('左键只发手动攻击，按住低频续报，松开或失活立即停止', () => {
   const canvas = makeCanvas();
   const move = vi.fn(), pick = vi.fn(() => false), attackPick = vi.fn(() => true), attack = vi.fn();
