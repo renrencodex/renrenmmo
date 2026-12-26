@@ -8,7 +8,7 @@ import { RUNE_KIND_NAMES, AFFIX_KINDS, AFFIX_CAPS, BASE_CRIT_DAMAGE, BASE_CRIT_R
 import type { Affix, AffixKind } from './affixes';
 import { ARMOR_SERIES, CLASS_SERIES, SET_PIECE_SLOTS, WARRIOR_SERIES_IDS, setStatBonuses, setEffects, hasSetEffect, EQUIPMENT_SETS, MILITARY_SET_IDS } from './sets';
 import { MILITARY_RANKS } from './militaryRanks';
-import type { SetId, ArmorSeriesId, SetPieceSlot } from './sets';
+import type { SetId, ArmorSeriesId, MilitarySetId, SetPieceSlot } from './sets';
 
 export const BAG_SIZE = 40;
 export const EQUIP_SLOTS = ['head', 'shoulders', 'chest', 'hands', 'mainHand', 'offHand', 'belt', 'legs', 'feet'] as const;
@@ -27,15 +27,20 @@ export const SLOT_NAMES: Record<EquipSlot, string> = {
 export const SEPARATE_ARMOR_SLOTS = ['shoulders', 'belt'] as const;
 export const ARMOR_SLOTS = [...SET_PIECE_SLOTS, ...SEPARATE_ARMOR_SLOTS] as const;
 export type ArmorSlot = (typeof ARMOR_SLOTS)[number];
-export type ArmorMaterial = 'cloth' | 'leather' | 'plate' | 'mail';
+const ARMOR_MATERIALS = ['cloth', 'leather', 'plate', 'mail'] as const;
+export type ArmorMaterial = typeof ARMOR_MATERIALS[number];
 export type MeleeWeaponKind = 'blade' | 'axe' | 'hammer';
 export type WeaponKind = MeleeWeaponKind | 'pistol' | 'staff' | 'bow';
 export type Quality = 'common' | 'fine' | 'rare' | 'legendary';
 export const QUALITY_NAMES = { common: '普通', fine: '精良', rare: '稀有', legendary: '传奇' } as const;
-export const DRAGON_LEGENDARIES = ['dragon_blade', 'dragon_axe', 'dragon_hammer', 'dragon_pistol', 'dragon_shield', 'dragon_plate', 'dragon_bow', 'dragon_mace', 'dragon_staff', 'dragon_mail', 'dragon_cloth', 'dragon_leather'] as const;
+export const DRAGON_LEGENDARIES = [
+  'dragon_blade', 'dragon_axe', 'dragon_hammer', 'dragon_pistol', 'dragon_shield', 'dragon_plate',
+  'dragon_bow', 'dragon_mace', 'dragon_staff', 'dragon_mail', 'dragon_cloth', 'dragon_leather',
+  ...ARMOR_MATERIALS.flatMap(material => SEPARATE_ARMOR_SLOTS.map(slot => `dragon_${material}_${slot}` as const)),
+] as const;
 export type DragonLegendary = typeof DRAGON_LEGENDARIES[number];
 /** 军装和拾荒者使用独立的套装编号，旧职业散件的编号不变。 */
-export type SetItemId = `${SetId}_${SetPieceSlot}`;
+export type SetItemId = `${MilitarySetId}_${ArmorSlot}` | `scavenger_${SetPieceSlot}`;
 export const GEM_COLORS = ['red', 'green', 'blue'] as const;
 export type GemId = `gem_${typeof GEM_COLORS[number]}_${1 | 2 | 3}`;
 export interface WeaponSocket { gem?: GemId }
@@ -54,7 +59,7 @@ export type ItemId =
   | `mage_pistol_${2 | 3 | 4 | 5 | 6 | 7}`
   | `mage_staff_${1 | 2 | 3 | 4 | 5 | 6 | 7}`
   | SetItemId
-  | `${ArmorSeriesId}_${SetPieceSlot}`
+  | `${ArmorSeriesId}_${ArmorSlot}`
   | 'military_steel'
   | 'gold'
   | 'potion'
@@ -91,7 +96,7 @@ export type ItemId =
   | `pistol_${1 | 2 | 3 | 4 | 5 | 6 | 7}`
   | `shield_${1 | 2 | 3 | 4 | 5}`
   | `${ArmorMaterial}_${ArmorSlot}_${1 | 2}`
-  | `${ArmorMaterial}_${typeof SEPARATE_ARMOR_SLOTS[number]}_4`
+  | `${ArmorMaterial}_${typeof SEPARATE_ARMOR_SLOTS[number]}_${4 | 5 | 6 | 7}`
   | 'cloth_hands_3' | 'leather_feet_3' | 'plate_head_3'
   | 'cloth_chest_4' | 'leather_chest_4' | 'plate_chest_4'
   | 'rations' | 'concentrated_potion' | 'treasure_scroll' | 'fire_resist_potion'
@@ -380,7 +385,7 @@ function defineItems(): Record<ItemId, ItemDef> {
     leather: { names: ['斥候', '苍隼'], parts: ['皮帽', '皮甲', '手套', '护腿', '猎靴'] },
     plate: { names: ['铁卫', '狮心'], parts: ['战盔', '胸铠', '护手', '腿铠', '战靴'] },
   };
-  for (const material of ['cloth', 'leather', 'plate', 'mail'] as const) {
+  for (const material of ARMOR_MATERIALS) {
     for (const tier of [1, 2] as const) {
       SET_PIECE_SLOTS.forEach((slot, i) => {
         const weight = ARMOR_WEIGHTS[i]!;
@@ -430,7 +435,7 @@ function defineItems(): Record<ItemId, ItemDef> {
       description: '拾荒者套装：3 件拾取半径 +2 米；5 件每拾取 6 次掉落获得 1 枚战技徽记和 5 金币。',
     });
   }
-  // 战士从二阶起每件提供 0.4 点休息加成，避免近战失血拖长连续练级。
+  // 战士从二阶起，头、胸、手、腿、足每件提供 0.4 点休息加成，护肩与腰带不增加回复。
   const setArmor = [
     { set: 'pioneer', material: 'cloth', quality: 'common', tier: 1, parts: ['兜帽', '旅装', '护手', '长裤', '软靴'],
       armorTotal: 60, regen: 0.2, buy: [20, 35, 20, 30, 20], sell: [10, 15, 10, 12, 10] },
@@ -493,18 +498,29 @@ function defineItems(): Record<ItemId, ItemDef> {
       });
     });
   }
-  // 独立护肩和腰带沿用同材质、同档护手的防御和价格，不计入五件套或职业散件池。
+  // 护肩和腰带沿用同档护手的防御和售价，不额外叠加休息回复。
   const trim = { shoulders: '护肩', belt: '腰带' };
-  const rare = { mail: '铁壁', plate: '狮鹫', cloth: '月影', leather: '逐风' };
-  for (const material of ['cloth', 'leather', 'plate', 'mail'] as const) {
-    for (const tier of [1, 2, 4] as const) {
-      const source = tier === 4 ? ARMOR_SERIES[CLASS_SERIES[ARMOR_CLASS[material]][3]].items.hands
-        : `${material}_hands_${tier}` as const;
+  for (const series of Object.values(ARMOR_SERIES)) {
+    const { material, tier, quality, armor, sellPrice } = table[series.items.hands];
+    for (const slot of SEPARATE_ARMOR_SLOTS) {
+      add(series.items[slot], series.name + trim[slot], { series: series.id, slot, material, tier, quality, armor, sellPrice });
+    }
+  }
+  const rare = {
+    mail: ['铁壁', '霜岭', '守桥', '裂隙'], plate: ['狮鹫', '磐石', '黎明', '圣裁'],
+    cloth: ['月影', '星辉', '暮光', '星穹'], leather: ['逐风', '疾影', '苍鹰', '逐日'],
+  };
+  for (const material of ARMOR_MATERIALS) {
+    const series = CLASS_SERIES[ARMOR_CLASS[material]];
+    for (const tier of [1, 2, 4, 5, 6, 7] as const) {
+      const source = tier === 1 || tier === 2 ? `${material}_hands_${tier}` as const
+        : ARMOR_SERIES[series[Math.min(tier, series.length) - 1]!].items.hands;
       const { quality, armor, sellPrice } = table[source];
-      const prefix = tier === 4 ? rare[material] : sets[material].names[tier - 1]!;
+      const prefix = tier < 4 ? sets[material].names[tier - 1]! : rare[material][tier - 4]!;
       for (const slot of SEPARATE_ARMOR_SLOTS) {
         add(`${material}_${slot}_${tier}`, prefix + trim[slot], {
-          slot, tier, material, quality, armor, sellPrice, buyPrice: tier === 1 ? table[source].buyPrice : undefined,
+          slot, tier, material, quality, armor: tier === 7 ? armor! + 1 : armor,
+          sellPrice: tier === 7 ? 60 : sellPrice, buyPrice: tier === 1 ? table[source].buyPrice : undefined,
         });
       }
     }
@@ -518,14 +534,16 @@ function defineItems(): Record<ItemId, ItemDef> {
   // 每 12 点按原部位权重分配，余数也按固定次序增加，保证升阶时任何部位都不降甲。
   const armorOrder = [1, 3, 0, 4, 1, 2, 3, 1, 4, 0, 3, 1];
   for (const set of MILITARY_SET_IDS) {
-    const suit = EQUIPMENT_SETS[set], total = suit.armorTotal!;
-    SET_PIECE_SLOTS.forEach((slot, i) => {
+    const suit = EQUIPMENT_SETS[set], total = suit.coreArmor;
+    ARMOR_SLOTS.forEach((slot, i) => {
       const source = table[ARMOR_SERIES[suit.effectKey!].items[slot]], material = source.material!;
-      const armor = Math.floor(total / 12) * ARMOR_WEIGHTS[i]! + armorOrder.slice(0, total % 12).filter(x => x === i).length;
-      add(suit.items[slot], suit.name + sets[material].parts[i], {
+      const extra = slot === 'shoulders' || slot === 'belt';
+      const armor = extra ? suit.extraArmor[slot]
+        : Math.floor(total / 12) * ARMOR_WEIGHTS[i]! + armorOrder.slice(0, total % 12).filter(x => x === i).length;
+      add(suit.items[slot], suit.name + (extra ? trim[slot] : sets[material].parts[i]), {
         set, slot, material, armor, regen: source.regen, maxAffixes: 1, tier: suit.tier, quality: suit.quality,
         classOnly: suit.classOnly, sellPrice: 1, discardable: false,
-        description: suit.description,
+        description: extra ? suit.description + ' · 不计套装件数' : suit.description,
       });
     });
   }
@@ -605,6 +623,13 @@ function defineItems(): Record<ItemId, ItemDef> {
   add('dragon_mail', '余烬龙环锁甲', { ...dragon, slot: 'chest', material: 'mail', armor: 60 });
   add('dragon_cloth', '余烬龙纹法衣', { ...dragon, slot: 'chest', material: 'cloth', armor: 48, regen: 5 });
   add('dragon_leather', '余烬龙影皮甲', { ...dragon, slot: 'chest', material: 'leather', armor: 55, regen: 2 });
+  const dragonNames = { mail: '余烬龙环', plate: '余烬龙鳞', cloth: '余烬龙纹', leather: '余烬龙影' };
+  for (const material of ARMOR_MATERIALS) {
+    for (const slot of SEPARATE_ARMOR_SLOTS) {
+      const armor = table[`${material}_${slot}_7`].armor! + 2;
+      add(`dragon_${material}_${slot}`, dragonNames[material] + trim[slot], { ...dragon, slot, material, armor });
+    }
+  }
   for (const d of Object.values(table)) {
     if (!d.slot) continue;
     if (d.set !== 'scavenger' && !d.classOnly) {
@@ -643,11 +668,11 @@ export const TREASURE_LOOT = ITEM_IDS.filter((id) => !ITEMS[id].mining && !ITEMS
  */
 export type EquipmentDropTier = (typeof EQUIPMENT_DROP_TIERS)[number]['tier'];
 const meleeOf = (tier: number) => (['blade', 'axe', 'hammer', 'knight_blade', 'knight_hammer', 'bow'] as const).map((kind) => `${kind}_${tier}` as ItemId);
-const armorOf = (tier: 1 | 2 | 4) => ITEM_IDS.filter((id) => {
+const armorOf = (tier: 1 | 2 | 4 | 5 | 6 | 7) => ITEM_IDS.filter((id) => {
   const item = ITEMS[id];
   if (!item.material || item.set || item.series || item.tier !== tier || isWolfGuard(id)) return false;
   // 旧版 _chest_4 是 30 级胸甲，仍只放进第七档。
-  return tier !== 4 || SEPARATE_ARMOR_SLOTS.some(slot => slot === item.slot);
+  return tier < 4 || SEPARATE_ARMOR_SLOTS.some(slot => slot === item.slot);
 });
 export const EQUIPMENT_DROP_POOLS: Readonly<Record<EquipmentDropTier, readonly ItemId[]>> = {
   1: [...meleeOf(1), 'shield_1', 'mage_staff_1', ...armorOf(1)],
@@ -658,6 +683,13 @@ export const EQUIPMENT_DROP_POOLS: Readonly<Record<EquipmentDropTier, readonly I
   6: [...meleeOf(6), 'pistol_6', 'mage_pistol_6', 'mage_staff_6', 'shield_4', 'cloth_hands_3', 'leather_feet_3', 'plate_head_3'],
   7: [...meleeOf(7), 'pistol_7', 'mage_pistol_7', 'mage_staff_7', 'shield_5', 'cloth_chest_4', 'leather_chest_4', 'plate_chest_4', 'mail_chest_4'],
 };
+
+/** 高等级普通护肩、腰带使用原有各档之后的空白区间，不挤占武器、盾牌或胸甲。 */
+export const HIGH_ARMOR_DROPS = [
+  { tier: 5, minLevel: 20, maxLevel: 24, chance: .003, items: armorOf(5) },
+  { tier: 6, minLevel: 25, maxLevel: 29, chance: .002, items: armorOf(6) },
+  { tier: 7, minLevel: 30, maxLevel: 30, chance: .00125, items: armorOf(7) },
+] as const;
 
 // 每次只在所属职业的普通装备中抽一次，避免绕过职业散件的独立掉率。
 function equipmentDropPool(tier: EquipmentDropTier, classId: CharacterClass): readonly ItemId[] {
@@ -680,7 +712,7 @@ export function equipmentDrop(level: number, random: () => number, setRandom: ()
   const setId = seriesForLevel(level, classId);
   if (setId) {
     if (setRandom() < ARMOR_SERIES[setId].dropChance) {
-      const slot = SET_PIECE_SLOTS[Math.floor(setRandom() * SET_PIECE_SLOTS.length)]!;
+      const slot = ARMOR_SLOTS[Math.floor(setRandom() * ARMOR_SLOTS.length)]!;
       return ARMOR_SERIES[setId].items[slot];
     }
   }
@@ -692,6 +724,11 @@ export function equipmentDrop(level: number, random: () => number, setRandom: ()
       return pool[Math.floor(random() * pool.length)]!;
     }
     roll -= band.chance;
+  }
+  for (const band of HIGH_ARMOR_DROPS) {
+    if (level < band.minLevel || level > band.maxLevel || roll >= band.chance) continue;
+    const pool = band.items.filter(id => canEquipClass(classId, id));
+    return pool[Math.floor(random() * pool.length)]!;
   }
   return null;
 }

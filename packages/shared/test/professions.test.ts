@@ -5,7 +5,7 @@ import {
 } from '../src';
 
 describe('职业目录一致性', () => {
-  it('每个职业有六个独有主动技能、两个被动和完整的五件套成长路线', () => {
+  it('每个职业有六个独有主动技能、两个被动和完整的七件军装成长路线', () => {
     expect(new Set(Object.values(CLASS_SKILLS).flat()).size).toBe(24);
     expect(new Set(Object.values(CLASS_SETS).flat()).size).toBe(28);
     for (const role of CHARACTER_CLASSES) {
@@ -17,7 +17,7 @@ describe('职业目录一致性', () => {
       for (const [n, id] of CLASS_SETS[role].entries()) {
         const set = EQUIPMENT_SETS[id];
         expect(set.tier).toBe(n + 1);
-        expect(Object.keys(set.items)).toHaveLength(5);
+        expect(Object.keys(set.items)).toHaveLength(7);
         for (const item of Object.values(set.items)) {
           expect(canEquipClass(role, item), item).toBe(true);
           expect(ITEMS[item].material).toBe(({ adventurer: 'mail', knight: 'plate', archer: 'leather', mage: 'cloth' })[role]);

@@ -72,14 +72,14 @@ it.skipIf(!chromiumPath)('电脑和手机军需按领取时军衔展示，等待
       });
       expect(await grade.inputValue()).toBe('1');
       expect(await content.locator('.uniform-ready').innerText()).toBe('需要下士 · 当前下士');
-      expect(await content.locator('.uniform-totals').textContent()).toContain('全套护甲 96');
+      expect(await content.locator('.uniform-totals').textContent()).toContain('全套护甲 112');
       expect(await confirm.isEnabled()).toBe(true);
       await fixture.evaluate(({ panel, status }: Fixture) => {
         panel.update({ ...status, rank: 0, total: 30, combat: 30 });
       });
       expect(await grade.inputValue()).toBe('0');
       expect(await content.locator('.uniform-ready').innerText()).toBe('需要列兵 · 当前列兵');
-      expect(await content.locator('.uniform-totals').textContent()).toContain('全套护甲 72');
+      expect(await content.locator('.uniform-totals').textContent()).toContain('全套护甲 84');
       expect(await confirm.isEnabled()).toBe(true);
       await page.locator('[data-page=career]')[activate]();
       expect(await hero.innerText()).toContain('列兵');
@@ -162,10 +162,15 @@ it.skipIf(!chromiumPath)('电脑和手机军需按领取时军衔展示，等待
       });
       await page.locator('[data-page=armory]')[activate]();
       expect(await grade.inputValue()).toBe('3');
-      expect(await content.locator('.uniform-parts button').count()).toBe(5);
+      const parts = content.locator('.uniform-parts button');
+      expect(await parts.count()).toBe(7);
+      expect(await content.locator('.uniform-independent').count()).toBe(0);
+      expect(await content.innerText()).toContain('护肩和腰带不计套装件数');
+      expect(await parts.evaluateAll((buttons: HTMLElement[]) => buttons.every(button =>
+        button.clientWidth >= 24 && button.scrollWidth <= button.clientWidth + 1)), `${width}×${height}`).toBe(true);
       const piece = content.locator('.uniform-piece'), totals = content.locator('.uniform-totals');
       expect(await piece.textContent()).toContain('力量 +2');
-      expect(await totals.textContent()).toContain('力量 +5 · 敏捷 +2');
+      expect(await totals.textContent()).toContain('力量 +5 · 敏捷 +4');
       expect(await confirm.textContent()).toBe('确认制作');
       if (height < 500) expect(await confirm.evaluate((el: HTMLElement) =>
         el.getBoundingClientRect().bottom <= el.closest('.military-content')!.getBoundingClientRect().bottom)).toBe(true);
@@ -262,12 +267,12 @@ it.skipIf(!chromiumPath)('电脑和手机军需按领取时军衔展示，等待
       expect(await piece.textContent()).toContain('力量 +1');
       await fixture.evaluate(({ panel }: Fixture) => panel.setPlayer('archer', 30));
       expect(await piece.textContent()).toContain('敏捷 +1');
-      expect(await totals.textContent()).toContain('力量 +4 · 敏捷 +3');
+      expect(await totals.textContent()).toContain('力量 +4 · 敏捷 +5');
       await fixture.evaluate(({ panel }: Fixture) => panel.setPlayer('mage', 30));
       expect(await piece.textContent()).toContain('智慧 +1');
-      expect(await totals.textContent()).toContain('力量 +4 · 敏捷 +1 · 智慧 +2');
+      expect(await totals.textContent()).toContain('力量 +4 · 敏捷 +1 · 智慧 +4');
       await grade.selectOption('0');
-      expect(await totals.textContent()).toContain('力量 +3 · 敏捷 +1 · 智慧 +2');
+      expect(await totals.textContent()).toContain('力量 +3 · 敏捷 +1 · 智慧 +4');
       for (const row of [piece, totals]) {
         expect(await row.evaluate(async (el: HTMLElement) => {
           await document.fonts.ready;
@@ -278,6 +283,36 @@ it.skipIf(!chromiumPath)('电脑和手机军需按领取时军衔展示，等待
         }), `${width}×${height}`).toBe(true);
       }
       expect(await orders()).toHaveLength(4);
+      if (width === 390) {
+        await page.setViewportSize({ width: 320, height: 568 });
+        expect(await parts.evaluateAll((buttons: HTMLElement[]) =>
+          buttons.every(button => button.scrollWidth <= button.clientWidth + 1))).toBe(true);
+      }
+      for (const [i, slot, label] of [[5, 'shoulders', '护肩'], [6, 'belt', '腰带']] as const) {
+        if (height < 500) await page.setViewportSize({ width: i === 5 ? 568 : 600, height: 320 });
+        await parts.nth(i)[activate]();
+        expect(await piece.textContent()).toContain('列兵秘法' + label);
+        expect(await piece.textContent()).toContain('智慧 +1');
+        expect(await content.locator('.uniform-independent').textContent()).toBe('不计套装件数');
+        await source.selectOption('');
+        if (height < 500) {
+          expect(await content.evaluate((el: HTMLElement) => {
+            el.scrollTop = 0;
+            const frame = el.getBoundingClientRect();
+            return el.scrollWidth <= el.clientWidth + 1 &&
+              Array.from(el.querySelectorAll('.uniform-heading select, .uniform-parts button, .uniform-confirm')).every(control => {
+                const rect = control.getBoundingClientRect();
+                return rect.top >= frame.top && rect.bottom <= frame.bottom + 1 &&
+                  control.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+              });
+          }), label).toBe(true);
+        }
+        await confirm[activate]();
+        expect((await orders()).at(-1)).toMatchObject({ item: `mil_mage_1_${slot}`, requestId: i });
+        await fixture.evaluate(({ panel }: Fixture, requestId: number) => {
+          panel.crafted({ t: 'militaryCraftResult', requestId, ok: true, text: '制作完成' });
+        }, i);
+      }
       await page.close();
     }
   } finally { await browser.close(); }

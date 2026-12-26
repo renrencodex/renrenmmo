@@ -222,6 +222,12 @@ describe('旧角色一次重塑', () => {
       if (!ITEMS[item].slot) { expect(next).toBe(item); continue; }
       expect(canEquipClass(role, next), item + ' => ' + next).toBe(true);
       if (ITEMS[item].set || ITEMS[item].quality === 'legendary') expect(ITEMS[next].quality).toBe(ITEMS[item].quality);
+      const { slot, tier, quality, series, set } = ITEMS[item];
+      if (slot === 'shoulders' || slot === 'belt') {
+        expect(ITEMS[next], item + ' => ' + next).toMatchObject({ slot, tier, quality });
+        expect(!!ITEMS[next].series).toBe(!!series);
+        expect(!!ITEMS[next].set).toBe(!!set);
+      }
     }
   });
   it.runIf(process.env.MMO_TEST_DATABASE_URL)('并发确认只写一次历史，满背包的副手及强化待领，仓库、符文和金币不丢失', async () => {

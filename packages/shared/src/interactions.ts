@@ -1,5 +1,5 @@
-import type { ItemId } from './items';
-import { ARMOR_SERIES, SET_PIECE_SLOTS } from './sets';
+import { ARMOR_SLOTS, type ItemId } from './items';
+import { ARMOR_SERIES } from './sets';
 
 export const INTERACTION_RANGE = 3;
 export const CLIENT_INTERACTION_RANGE = 2.5;
@@ -12,8 +12,8 @@ export function campHealPerSecond(maxHp: number, bonus: number): number {
   return Math.max(1, Math.floor(maxHp * CAMP_HEAL_FRACTION)) + Math.round(bonus * 100) / 100;
 }
 
-/** 珍藏箱平均套装件数；独立于普通怪的固定套装掉率。 */
-const TREASURE_SET_AVERAGE = 1.6;
+/** 珍藏箱平均职业散件数，独立于野怪的散件掉率。 */
+const TREASURE_SERIES_AVERAGE = 1.6;
 
 export const CHEST_KINDS = ['supply', 'iron', 'treasure'] as const;
 export type ChestKind = (typeof CHEST_KINDS)[number];
@@ -62,14 +62,14 @@ export function chestRewards(kind: ChestKind, random: () => number): ChestReward
   if (random() < 0.05) rewards.push({ item: 'pistol_3', count: 1 });
   if (random() < 0.3) rewards.push({ item: 'concentrated_potion', count: 1 });
   // 珍藏箱固定平均每箱 1.6 件：先保证 1 件，再用 60% 的概率补第二件。
-  let setRolls = TREASURE_SET_AVERAGE;
-  while (setRolls > 0) {
-    if (random() < Math.min(1, setRolls)) {
-      const set = random() < 0.5 ? 'garrison' : 'windstalker';
-      const slot = SET_PIECE_SLOTS[Math.floor(random() * SET_PIECE_SLOTS.length)]!;
-      rewards.push({ item: ARMOR_SERIES[set].items[slot], count: 1 });
+  let seriesRolls = TREASURE_SERIES_AVERAGE;
+  while (seriesRolls > 0) {
+    if (random() < Math.min(1, seriesRolls)) {
+      const series = random() < 0.5 ? 'garrison' : 'windstalker';
+      const slot = ARMOR_SLOTS[Math.floor(random() * ARMOR_SLOTS.length)]!;
+      rewards.push({ item: ARMOR_SERIES[series].items[slot], count: 1 });
     }
-    setRolls -= 1;
+    seriesRolls -= 1;
   }
   return rewards;
 }

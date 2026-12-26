@@ -28,6 +28,10 @@ const DRAGON_ART: Partial<Record<ItemId, ItemId>> = {
   dragon_bow: 'bow_7', dragon_mace: 'hammer_7', dragon_staff: 'mage_staff_7',
   dragon_cloth: 'cloth_chest_4', dragon_mail: 'mail_chest_2', dragon_leather: 'leather_chest_4',
   dragon_shield: 'shield_3', dragon_plate: 'plate_chest_4',
+  dragon_mail_shoulders: 'mail_shoulders_2', dragon_mail_belt: 'mail_belt_2',
+  dragon_plate_shoulders: 'plate_shoulders_2', dragon_plate_belt: 'plate_belt_2',
+  dragon_cloth_shoulders: 'cloth_shoulders_2', dragon_cloth_belt: 'cloth_belt_2',
+  dragon_leather_shoulders: 'leather_shoulders_2', dragon_leather_belt: 'leather_belt_2',
 } satisfies Record<DragonLegendary, ItemId>;
 
 /** 套装专属染色：仍复用同一套 GLB，只覆盖材质颜色，不新增美术资源。 */

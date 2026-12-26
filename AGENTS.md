@@ -166,7 +166,7 @@ pnpm capacity --count 1000 --suite   # 独立测试服常规验收 Tick P95/P99 
 
 **武器和装备**
 
-- 协议 51 增加 `shoulders` 与 `belt`，两者独立保存、渲染、强化和镶嵌。七个防具位用 `ARMOR_SLOTS`，五件套装和职业散件用 `SET_PIECE_SLOTS`。迁移 036 固定升级时的旧物品映射，仅通过迁移记录执行一次。跨越该迁移须备份，旧程序不能读取新增物品。拆分规则、装备配置和图标同时按图鉴的 `scripts/outfit-parts.mjs`、`scripts/outfit-catalog.json`、`scripts/wolf-guard.mjs` 重建并核对。
+- 协议 51 增加 `shoulders` 与 `belt`，两者独立保存、渲染、强化和镶嵌。职业散件和军装的七件列表用 `ARMOR_SLOTS`，激活军装效果、荣誉光环与拾荒者只按 `SET_PIECE_SLOTS` 原五件计数。图鉴导出 `countsForSet`，军装护肩、腰带仍按军衔制作与穿戴。迁移 036 固定升级时的旧物品映射，仅通过迁移记录执行一次。跨越该迁移须备份，旧程序不能读取新增物品。拆分规则、装备配置和图标同时按图鉴的 `scripts/outfit-parts.mjs`、`scripts/outfit-catalog.json`、`scripts/wolf-guard.mjs` 重建并核对。
 - `Player.equipment` 的九个部位独立于行囊。装备请求带格子序号和物品，替换时旧装备回到原格。卸下请求带部位和原物品，行囊有空格时才执行。捡到的装备由玩家主动穿戴。
 - 确认装备与右键穿戴共用 `requestEquip`。客户端发送正安全整数 `equip.requestId`，服务端按连接拒绝重复或回退的序号，兼容省略编号的旧请求。成功后仅在存档确认的 `inv.equipRequestId` 上回执一次，失败按原编号返回 `equipError`。只有匹配的回执或连接结束才解除等待，关面板与普通背包刷新保持等待，断线不重发。
 - `inv` 把格子、金币和全部装备发给本人。`CharacterInfo.equipment` 随进入视野下发，`equipment` 可靠消息覆盖之后的换装。比较拾取与消耗时，使用 `carriedItems` 把所有穿戴件计入前后总数。
@@ -186,7 +186,7 @@ pnpm capacity --count 1000 --suite   # 独立测试服常规验收 Tick P95/P99 
 - 普通及传奇装备穿戴与功勋兑换按职业和 `requiredLevel` 校验。职业军装无 `requiredLevel`，单件穿戴、制作、升阶、改制按职业和目标 `requiredRank` 校验已确认的军衔，未授衔不能当作列兵。拾荒者仍需 25 级且达到列兵。旧档普通装备保留，卸下后重新校验。前四阶职业散件的重复过滤在抽取之后执行，使用独立随机数，不补抽、不占掉落序列。
 - 人物面板、装备槽和提示框通过 `equipmentPreview` 取试穿后的装备、强化和符文。预览、右键菜单和服务端换装共用 `matchesEquipped`，物品、强化和符文全部相同才视为已装备。同款不同属性按选中原格交换，整理行囊要比较符文，镶拆符文保留强化等级。军装制作页用 `itemAttributes` 显示单件和全套原始加成。
 - 持续普攻测算按 `TICK_MS` 对攻击间隔和换弹时间分别向上取整，换阶时按同一角色等级比较。`pnpm balance` 的整套路线保留满命中基准，逐件换装按实际敏捷逐击抽取，命中与掉落随机源分开。只在逐槽配置和命中序列均相同时复用战果，缓存命中也要消耗同样的随机数。跨分钟不重抽，同分钟多场分别结算。
-- 二十四个职业散件系列的掉率和等级段在 `ARMOR_SERIES`。`EQUIPMENT_SETS` 仅含四职业各七套军装与一套拾荒者。军装不进掉落池，拾荒者由 25 级精锐掉落或功勋兑换。改掉率时同步 `README.md`、`docs/PLAYER_CATALOG.md` 和 `docs/MILITARY_SETS.md`。
+- 二十四个职业散件系列的掉率和等级段在 `ARMOR_SERIES`。20、25、30 级普通护肩与腰带用 `HIGH_ARMOR_DROPS`，同一个随机数先扣普通档位概率，不能稀释原武器池。`EQUIPMENT_SETS` 仅含四职业各七套军装与一套拾荒者。军装不进掉落池，拾荒者由 25 级精锐掉落或功勋兑换。改掉率时同步 `README.md`、`docs/PLAYER_CATALOG.md` 和 `docs/MILITARY_SETS.md`。
 
 **符文与镶嵌**
 

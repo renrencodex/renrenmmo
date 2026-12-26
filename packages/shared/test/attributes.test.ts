@@ -43,7 +43,7 @@ describe('穿戴固定属性', () => {
       const gear = { ...ARMOR_SERIES[seriesForLevel(30, role)!].items, mainHand: mains[role],
         ...(role === 'knight' && { offHand: 'shield_5' as const }) };
       const bonus = equipmentAttributes(role, EMPTY_ALLOCATION, gear);
-      expect(attributeCount(bonus), role).toBe(11);
+      expect(attributeCount(bonus), role).toBe(13);
       expect(attributeStats(role, 30, EMPTY_ALLOCATION, bonus).remaining).toBe(29);
     }
     const permanent = { ...EMPTY_ALLOCATION, dexterity: 7 };

@@ -11,8 +11,8 @@ import { applyMotionMount, handScale, motionStyle } from '../src/weaponMotions';
 describe('图鉴与游戏使用同一份装配数据', () => {
   it('装备有职业归属、图标和实际握点，保留共用装备与独立物品编号', () => {
     const items = ITEM_IDS.filter(id => ITEMS[id].slot);
-    expect(items).toHaveLength(429);
-    expect(CHARACTER_CLASSES.map(role => items.filter(id => canEquipClass(role,id)).length)).toEqual([120,113,98,113]);
+    expect(items).toHaveLength(565);
+    expect(CHARACTER_CLASSES.map(role => items.filter(id => canEquipClass(role,id)).length)).toEqual([154,147,132,147]);
     for (const id of items) {
       const icon = equipmentIcon(id);
       if (id !== 'sword') expect(icon?.file,id).toMatch(/\.webp$/);

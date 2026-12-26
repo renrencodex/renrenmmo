@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   ARMOR_SERIES, BAG_SIZE, CHARACTER_CLASSES, CLASS_SERIES, CLASS_SETS, EQUIPMENT_SETS, EQUIPMENT_DROP_POOLS,
-  ITEMS, MERIT_OFFERS, MILITARY_GRADES, SCAVENGER_ITEMS, SET_PIECE_SLOTS, TREASURE_LOOT,
+  ITEMS, MERIT_OFFERS, MILITARY_GRADES, SCAVENGER_ITEMS, ARMOR_SLOTS, TREASURE_LOOT,
   bagTotals, copyBag, canEquip, craftMilitary, decodeClientMsg, enhanceCost, exchangeMerit, militaryQuote, militarySource,
   militarySteelDrop, newVillageAssets, prepareDiscard, readBag, runeSockets, warehouseTransfer,
   type Bag, type MilitaryCraft, type MilitaryCrafter,
@@ -12,14 +12,14 @@ const direct: MilitaryCraft = { t: 'militaryCraft', item: 'mil_adventurer_7_head
 const base = { index: 0, item: 'mil_adventurer_1_head', enhance: 9, rune: 'critRate_3' } as const;
 
 describe('军装的授衔与等级边界', () => {
-  it('逐一校验四职业七档五个部位，升阶不降甲，强化按六阶', () => {
+  it('逐一校验四职业七档七个部位，升阶不降甲，强化按六阶', () => {
     for (const [i, role] of CHARACTER_CLASSES.entries()) {
       const other = CHARACTER_CLASSES[(i + 1) % 4];
       for (const [n, grade] of MILITARY_GRADES.entries()) {
         const suit = EQUIPMENT_SETS[CLASS_SETS[role][n]!];
         expect(suit.requiredLevel).toBeUndefined();
         let total = 0;
-        for (const slot of SET_PIECE_SLOTS) {
+        for (const slot of ARMOR_SLOTS) {
           const id = suit.items[slot], d = ITEMS[id];
           expect(canEquip(role, 30, id)).toBe(false);
           expect(d.requiredLevel).toBeUndefined();
@@ -37,7 +37,8 @@ describe('军装的授衔与等级边界', () => {
           if (n) expect(d.armor).toBeGreaterThanOrEqual(ITEMS[EQUIPMENT_SETS[CLASS_SETS[role][n - 1]!].items[slot]].armor!);
           total += d.armor!;
         }
-        expect(total).toBe(grade.armor[i]);
+        expect(total).toBe(suit.armorTotal);
+        expect(total - ITEMS[suit.items.shoulders].armor! - ITEMS[suit.items.belt].armor!).toBe(grade.armor[i]);
       }
     }
     expect(canEquip('knight', 30, 'shield_5')).toBe(true);
@@ -47,7 +48,7 @@ describe('军装的授衔与等级边界', () => {
 
   it('列兵全套护甲介于一、二阶散件之间，下士对齐三阶，少尉与少校保留对应改制原件护甲', () => {
     for (const role of CHARACTER_CLASSES) {
-      const armor = CLASS_SERIES[role].map(id => SET_PIECE_SLOTS.reduce((total, slot) =>
+      const armor = CLASS_SERIES[role].map(id => ARMOR_SLOTS.reduce((total, slot) =>
         total + ITEMS[ARMOR_SERIES[id].items[slot]].armor!, 0));
       const military = CLASS_SETS[role].map(id => EQUIPMENT_SETS[id].armorTotal!);
       expect(military[0]).toBe((armor[0] + armor[1]) / 2);
@@ -76,7 +77,7 @@ describe('军装的授衔与等级边界', () => {
 
 describe('制作、升阶、改制与保管', () => {
   it('校验每一档费用，跨档与逐档总价一致，所有散件只能改制到指定档位', () => {
-    for (const role of CHARACTER_CLASSES) for (const slot of SET_PIECE_SLOTS) {
+    for (const role of CHARACTER_CLASSES) for (const slot of ARMOR_SLOTS) {
       const old = CLASS_SERIES[role].map(id => ARMOR_SERIES[id].items[slot]);
       const grades = CLASS_SETS[role].map(id => EQUIPMENT_SETS[id].items[slot]);
       for (const [index, id] of grades.entries()) {
@@ -117,9 +118,11 @@ describe('制作、升阶、改制与保管', () => {
     }
   });
 
-  it('同格改制和升阶都继承强化与符文，拒绝陈旧原件和双符文', () => {
+  it.each(ARMOR_SLOTS)('%s 同格改制和升阶继承强化与符文，拒绝陈旧原件和双符文', slot => {
+    const base = { index: 0, item: EQUIPMENT_SETS.mil_adventurer_1.items[slot], enhance: 9, rune: 'critRate_3' } as const;
+    const target = EQUIPMENT_SETS.mil_adventurer_7.items[slot];
     const affixes = [{ kind: 'critRate', tier: 3 }] as const;
-    const bag = readBag({ gold: 750 }, [{ item: 'breaker_head', count: 1, enhance: 9, affixes },
+    const bag = readBag({ gold: 750 }, [{ item: ARMOR_SERIES.breaker.items[slot], count: 1, enhance: 9, affixes },
       { item: 'military_steel', count: 11 }]);
     const source = militarySource(bag.slots[0]!, 0);
     const order = { item: base.item, source };
@@ -127,10 +130,10 @@ describe('制作、升阶、改制与保管', () => {
     expect(craftMilitary({ ...player(bag), rank: 0, merit: 0 }, order)).toMatchObject({ merit: 0, action: '改制' });
     const converted = craftMilitary(player(bag), order);
     if (typeof converted === 'string') throw Error(converted);
-    expect(craftMilitary({ ...player(converted.bag), rank: 14 }, { ...direct, source: base })).toContain('大元帅');
-    const upgraded = craftMilitary(player(converted.bag), { ...direct, source: base });
+    expect(craftMilitary({ ...player(converted.bag), rank: 14 }, { item: target, source: base })).toContain('大元帅');
+    const upgraded = craftMilitary(player(converted.bag), { item: target, source: base });
     expect(upgraded).toMatchObject({ action: '升阶', merit: 0,
-      bag: { gold: 0, slots: [{ item: direct.item, count: 1, enhance: 9, affixes }, null] } });
+      bag: { gold: 0, slots: [{ item: target, count: 1, enhance: 9, affixes }, null] } });
     expect(craftMilitary(player(bag), { ...order, source: { ...source, rune: null } })).toContain('变化');
     expect(craftMilitary(player(bag), { ...order, source: { ...source, enhance: 8 } })).toContain('变化');
     bag.slots[0]!.affixes = [...affixes, { kind: 'thorns', tier: 1 }];

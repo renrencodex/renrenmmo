@@ -1,10 +1,10 @@
 import {
   FACTION_NAMES, MAJOR, MILITARY_BOARDS, MILITARY_LEVEL_GAP, MILITARY_MIN, MILITARY_POINTS,
-  CLASS_NAMES, CLASS_SETS, EQUIPMENT_SETS, MILITARY_GRADES, SET_PIECE_SLOTS, SLOT_NAMES,
+  CLASS_NAMES, CLASS_SETS, EQUIPMENT_SETS, MILITARY_GRADES, ARMOR_SLOTS, SLOT_NAMES,
   bagTotals, canEquip, craftMilitary, enhanceName, militaryQuote, militarySource, runeName,
   ITEMS, MILITARY_RANKS, MILITARY_SUPPLY_MIN, MILITARY_TITLES, eligibleForTitle, militarySupplyItems,
 } from '@mmo/shared';
-import type { Bag, CharacterClass, Equipment, MilitaryCraft, MilitaryCraftResult, MilitarySource, SetPieceSlot, MilitaryBoard, MilitaryRequest, MilitaryStandings, MilitaryStatus } from '@mmo/shared';
+import type { Bag, CharacterClass, Equipment, MilitaryCraft, MilitaryCraftResult, MilitarySource, ArmorSlot, MilitaryBoard, MilitaryRequest, MilitaryStandings, MilitaryStatus } from '@mmo/shared';
 import type { Hud } from './hud';
 import { itemAttributes, itemIcon, uiIcon } from './ui';
 import { CharacterPreview } from './characterPreview';
@@ -50,7 +50,7 @@ export class MilitaryPanel {
   private gear: Equipment = {};
   private merit = 0;
   private grade?: number;
-  private slot: SetPieceSlot = 'chest';
+  private slot: ArmorSlot = 'chest';
   // 成功后清空选择。直接制作必须有明确的 'new'，不能把消耗掉的原件当成付费新做。
   private source: MilitarySource | 'new' | undefined = 'new';
   private preview?: CharacterPreview;
@@ -255,14 +255,19 @@ export class MilitaryPanel {
       model.append(this.preview.surface);
       this.showPreview(this.preview);
     }
-    const totals = itemAttributes(...SET_PIECE_SLOTS.map(slot => set.items[slot]));
+    const totals = itemAttributes(...ARMOR_SLOTS.map(slot => set.items[slot]));
     model.append(node('div', 'military-note', CLASS_NAMES[role] + ' · ' + set.description),
       node('div', 'military-note uniform-totals', [`全套护甲 ${set.armorTotal}`,
         ...totals.map(({ label, value }) => `${label} ${value}`)].join(' · ')));
     const form = node('div', 'uniform-form');
-    form.append(node('div', allowed ? 'uniform-ready' : 'level-warning', rankRequirement(item, rank)));
+    const requirements = node('div', 'uniform-requirements');
+    requirements.append(node('span', allowed ? 'uniform-ready' : 'level-warning', rankRequirement(item, rank)));
+    if (this.slot === 'shoulders' || this.slot === 'belt') {
+      requirements.append(node('span', 'uniform-independent', '不计套装件数'));
+    }
+    form.append(requirements);
     const parts = node('div', 'uniform-parts');
-    for (const slot of SET_PIECE_SLOTS) {
+    for (const slot of ARMOR_SLOTS) {
       const part = set.items[slot];
       const b = button('', () => {
         if (this.slot === slot) return;
@@ -357,6 +362,7 @@ export class MilitaryPanel {
     else form.append(node('div', 'military-note', '先卸下原件再选择升阶或改制。升阶只补差价，制作不扣军功。'));
     columns.append(model, form);
     const effects = node('div', 'uniform-effects');
+    effects.append(node('div', 'military-note', '套装只计算头、胸、手、腿、足，护肩和腰带不计套装件数。'));
     for (const effect of set.effects) {
       const line = node('div', '');
       line.append(node('b', '', effect.pieces + ' 件 · ' + effect.name + '　'), effect.text);

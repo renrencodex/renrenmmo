@@ -2,9 +2,9 @@ import { MILITARY_STYLES } from './militaryStyles';
 import { CHARACTER_CLASSES } from './classes';
 import type { CharacterClass } from './classes';
 import { PICKUP_RADIUS } from './constants';
-import type { EquipSlot, Equipment, ItemId } from './items';
+import type { ArmorSlot, EquipSlot, Equipment, ItemId } from './items';
 
-/** 套装和职业散件仍按原五个部位生成，护肩和腰带独立。 */
+/** 只有这五个部位激活套装效果和光效。军装和职业散件另有同款护肩、腰带。 */
 export const SET_PIECE_SLOTS = ['head', 'chest', 'hands', 'legs', 'feet'] as const satisfies readonly EquipSlot[];
 export type SetPieceSlot = (typeof SET_PIECE_SLOTS)[number];
 
@@ -19,7 +19,7 @@ export const ARMOR_SERIES_IDS = [...WARRIOR_SERIES_IDS, ...MAGE_SERIES_IDS, ...K
 export type ArmorSeriesId = typeof ARMOR_SERIES_IDS[number];
 
 /** 军装只按军衔分档。列兵护甲介于一、二阶散件之间，下士对齐三阶散件。
- * 每件的累计费用，跨档升阶只收差额。数组按战士、骑士、法师、游侠排列。 */
+ * 每件的累计费用，跨档升阶只收差额。armor 为原五件的护甲和，按战士、骑士、法师、游侠排列。 */
 export const MILITARY_GRADES = [
   { tier: 1, rank: 0, steel: 1, merit: 0, gold: 50, armor: [72, 84, 54, 60], names: ['列兵突击', '列兵守卫', '列兵秘法', '列兵斥候'] },
   { tier: 2, rank: 2, steel: 2, merit: 2, gold: 100, armor: [96, 108, 72, 84], names: ['士官猛攻', '士官铁壁', '士官星辉', '士官猎风'] },
@@ -94,7 +94,7 @@ interface ArmorSeries {
   readonly dropChance: number;
   readonly color: number;
   readonly quality: 'common' | 'fine' | 'rare';
-  readonly items: Readonly<Record<SetPieceSlot, ItemId>>;
+  readonly items: Readonly<Record<ArmorSlot, ItemId>>;
 }
 
 export interface EquipmentSetDef {
@@ -104,7 +104,6 @@ export interface EquipmentSetDef {
   readonly requiredRank: number;
   readonly requiredLevel?: number;
   readonly classOnly?: CharacterClass;
-  readonly armorTotal?: number;
   readonly effectKey?: ArmorSeriesId;
   readonly quality: 'common' | 'fine' | 'rare' | 'legendary';
   readonly description: string;
@@ -114,12 +113,27 @@ export interface EquipmentSetDef {
   readonly effects: readonly SetEffectDef[];
 }
 
-const slots = (set: SetId | ArmorSeriesId): Record<SetPieceSlot, ItemId> => ({
+interface MilitarySetDef extends EquipmentSetDef {
+  readonly id: MilitarySetId;
+  readonly tier: MilitaryTier;
+  readonly items: Readonly<Record<ArmorSlot, ItemId>>;
+  readonly coreArmor: number;
+  readonly extraArmor: Readonly<Record<Exclude<ArmorSlot, SetPieceSlot>, number>>;
+  readonly armorTotal: number;
+}
+
+const coreSlots = (set: SetId | ArmorSeriesId): Record<SetPieceSlot, ItemId> => ({
   head: `${set}_head` as ItemId,
   chest: `${set}_chest` as ItemId,
   hands: `${set}_hands` as ItemId,
   legs: `${set}_legs` as ItemId,
   feet: `${set}_feet` as ItemId,
+});
+
+const slots = (set: MilitarySetId | ArmorSeriesId): Record<ArmorSlot, ItemId> => ({
+  ...coreSlots(set),
+  shoulders: `${set}_shoulders`,
+  belt: `${set}_belt`,
 });
 
 // 旧职业外观只决定散件的造型、等级和掉落，不再参与套装计数。
@@ -156,7 +170,8 @@ function armorSeries() {
     result[id] = { id, name, color, tier: (i + 1) as ArmorSeries['tier'], items: slots(id),
       quality: i === 0 ? 'common' : i < 3 ? 'fine' : 'rare',
       levelRange: [Math.max(1, i * 5), i === 5 ? 30 : i * 5 + 4],
-      dropChance: [.4, .3, .16, .06, .02, .015][i]! };
+      // Ⅴ、Ⅵ 阶按标准路线的 648、724 次击杀校准七件集齐率，见 GROWTH_BALANCE.md。
+      dropChance: [.4, .3, .16, .06, .0315, .024][i]! };
   });
   return result;
 }
@@ -226,26 +241,30 @@ const effectsByKey: Partial<Record<ArmorSeriesId, readonly SetEffectDef[]>> = {
 };
 
 function militarySets() {
-  const sets = {} as Record<MilitarySetId, EquipmentSetDef>;
+  const sets = {} as Record<MilitarySetId, MilitarySetDef>;
   CHARACTER_CLASSES.forEach((role, roleIndex) => MILITARY_GRADES.forEach((grade, i) => {
     const id = CLASS_SETS[role][i]!;
     const effectKey = CLASS_SERIES[role][grade.tier <= 2 ? 3 : grade.tier === 3 ? 4 : 5];
     const style = MILITARY_STYLES[i]!;
+    const coreArmor = grade.armor[roleIndex]!;
+    // 前四档每件相当于原五件护甲的 1/12，法师首档的半点向护肩取整。校官后每升一档各加 1。
+    const unit = grade.tier <= 4 ? coreArmor / 12 : MILITARY_GRADES[3].armor[roleIndex]! / 12 + grade.tier - 4;
+    const extraArmor = { shoulders: Math.ceil(unit), belt: Math.floor(unit) };
     sets[id] = { id, tier: grade.tier, name: grade.names[roleIndex]!, classOnly: role,
-      requiredRank: grade.rank, armorTotal: grade.armor[roleIndex]!,
+      requiredRank: grade.rank, coreArmor, extraArmor, armorTotal: coreArmor + extraArmor.shoulders + extraArmor.belt,
       quality: 'rare', items: slots(id), color: style.base, glow: style.glow,
       description: style.name + '军装 · 角色绑定', effectKey, effects: effectsByKey[effectKey]! };
   }));
   return sets;
 }
 
-export const EQUIPMENT_SETS: Readonly<Record<SetId, EquipmentSetDef>> = {
+export const EQUIPMENT_SETS: Readonly<Record<MilitarySetId, MilitarySetDef> & { scavenger: EquipmentSetDef }> = {
   ...militarySets(),
   scavenger: {
     id: 'scavenger', name: '拾荒者', tier: 0, requiredLevel: 25, requiredRank: 0, quality: 'fine',
     description: '收集战场遗留物资的布皮混搭防具。', color: 0x8c9b74,
     glow: { intensity: 0, layers: 0, color: 0x8c9b74, particles: 0, rings: 0 },
-    items: slots('scavenger'),
+    items: coreSlots('scavenger'),
     effects: [
       { pieces: 3, name: '捡漏', text: '拾取半径 +2 米（1.2 → 3.2 米）；仍需视线可达。' },
       { pieces: 5, name: '破烂换饷', text: '每拾取 6 次普通掉落，获得 1 枚战技徽记和 5 金币。' },
@@ -255,7 +274,7 @@ export const EQUIPMENT_SETS: Readonly<Record<SetId, EquipmentSetDef>> = {
 
 const ITEM_TO_SET = new Map<ItemId, SetId>();
 for (const id of SET_IDS) {
-  for (const slot of SET_PIECE_SLOTS) ITEM_TO_SET.set(EQUIPMENT_SETS[id].items[slot], id);
+  for (const item of Object.values(EQUIPMENT_SETS[id].items)) ITEM_TO_SET.set(item, id);
 }
 
 export type SetCounts = Readonly<Record<SetId, number>>;

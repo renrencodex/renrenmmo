@@ -22,7 +22,7 @@ export const AFFIX_VALUES: Readonly<Record<AffixKind, readonly [number, number, 
   thorns: [0.03, 0.05, 0.07],
   threat: THREAT_RUNE_VALUES,
 };
-/** 汇总后的安全上限；现有装备量下到不了，只防极端叠加。仇恨不进战斗属性，上限在 threat.ts。 */
+/** 基础、职业、套装与符文加成汇总后的上限。仇恨不进战斗属性，上限在 threat.ts。 */
 export const AFFIX_CAPS = { critRate: 0.5, critDamage: 2.5, lifesteal: 0.15, thorns: 0.3 } as const;
 /** 全员自带的基础暴击。 */
 export const BASE_CRIT_RATE = 0.05;

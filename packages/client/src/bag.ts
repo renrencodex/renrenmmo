@@ -890,6 +890,7 @@ export class BagPanel {
       title.append(need);
       const setInfo = setInfoFor(id, view.equipment);
       if (setInfo) {
+        if (def.slot === 'shoulders' || def.slot === 'belt') title.append(uiText('detail-note', '不计套装件数'));
         const active = setInfo.bonuses.filter(bonus => bonus.active)
           .map(bonus => `${bonus.pieces} 件 ${bonus.name}`).join('、');
         title.append(uiText('detail-set',

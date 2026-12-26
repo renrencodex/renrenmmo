@@ -9,6 +9,15 @@ const gear = (set: SetId, pieces: number, extra: Equipment = {}): Equipment => (
 });
 
 describe('客户端套装发光分级', () => {
+  it('混搭更高阶的护肩和腰带不能点亮、提档或增加光效层数', () => {
+    const { shoulders, belt } = EQUIPMENT_SETS.mil_knight_7.items;
+    expect(bestSetGlow({ shoulders, belt })).toBeNull();
+    for (let count = 1; count <= 5; count++) {
+      const core = gear('mil_knight_3', count);
+      expect(bestSetGlow({ ...core, shoulders, belt })).toEqual(bestSetGlow(core));
+    }
+  });
+
   it('一件不发光，零光效套装即使满套也不发光', () => {
     expect(bestSetGlow(gear('mil_adventurer_2', 1))).toBeNull();
     expect(bestSetGlow(gear('mil_adventurer_1', 5))).toBeNull();

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BAG_SIZE, CHARACTER_CLASSES, CLASS_SETS, EQUIPMENT_SETS, ITEMS, MILITARY_GRADES, MILITARY_RANKS, SET_PIECE_SLOTS,
+  BAG_SIZE, CHARACTER_CLASSES, CLASS_SETS, EQUIPMENT_SETS, ITEMS, MILITARY_GRADES, MILITARY_RANKS, ARMOR_SLOTS,
   activeSetBonuses, bagTotals, defaultAppearance, emptyMap, mentorPosition, militarySource, newVillageAssets,
   playerMaxHp, totalXpForLevel, type BagStack, type Equipment, type MilitaryCraft, type ServerMsg,
 } from '@mmo/shared';
@@ -31,7 +31,7 @@ function setup({ total = 880, level = 25, gear = {}, slots = [], far = false }:
 }
 
 describe('战团导师和军装存档', () => {
-  it('四职业 1 级达到各档最低军衔即可制作并穿齐五件，费用和激活档位与重连后一致', () => {
+  it('四职业 1 级达到各档最低军衔即可制作并穿齐七件，费用和激活档位与重连后一致', () => {
     for (const role of CHARACTER_CLASSES) for (const grade of MILITARY_GRADES) {
       const world = new World(emptyMap(256), () => .99);
       const total = MILITARY_RANKS[grade.rank].total;
@@ -39,14 +39,14 @@ describe('战团导师和军装存档', () => {
       const set = CLASS_SETS[role][grade.tier - 1]!, gear = EQUIPMENT_SETS[set].items;
       const messages: ServerMsg[] = [], conn = { send: (m: ServerMsg) => messages.push(m) };
       const id = world.join('军装试制', conn, 0, mentorPosition(world.map.size, 'stonewatch'), undefined,
-        { gold: grade.gold * 5, military_steel: grade.steel * 5 }, null, {
+        { gold: grade.gold * ARMOR_SLOTS.length, military_steel: grade.steel * ARMOR_SLOTS.length }, null, {
           characterId: 5, appearance: defaultAppearance('male'), classId: role, faction: 'stonewatch',
-          xp: 0, assets: { ...newVillageAssets(), merit: grade.merit * 5, earned: 500 },
+          xp: 0, assets: { ...newVillageAssets(), merit: grade.merit * ARMOR_SLOTS.length, earned: 500 },
         });
       const p = world['players'].get(id)!;
       expect(p.publishedLevel).toBe(1);
       expect(p.military?.rank).toBe(grade.rank);
-      for (const [i, slot] of SET_PIECE_SLOTS.entries()) {
+      for (const [i, slot] of ARMOR_SLOTS.entries()) {
         const item = gear[slot], requestId = i + 1;
         world.militaryCraft(id, { t: 'militaryCraft', item, requestId }, 10000 + i);
         expect(messages).toContainEqual(expect.objectContaining({ t: 'militaryCraftResult', requestId, ok: true }));

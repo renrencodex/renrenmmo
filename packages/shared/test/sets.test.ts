@@ -5,7 +5,7 @@ import {
   ITEM_IDS,
   ITEMS,
   MILITARY_SET_IDS,
-  SET_PIECE_SLOTS,
+  ARMOR_SLOTS, SET_PIECE_SLOTS, setProgress,
   activeSetBonuses,
   equipmentDrop,
   readAffixes,
@@ -24,29 +24,44 @@ const gear = (set: SetId, pieces: number, extra: Equipment = {}): Equipment => (
 });
 
 describe('军衔套装和职业散件', () => {
-  it('二十八套各五件，物品、槽位与套装标记一一对应', () => {
-    const ids = MILITARY_SET_IDS.flatMap(set => SET_PIECE_SLOTS.map(slot => EQUIPMENT_SETS[set].items[slot]));
-    expect(ids).toHaveLength(140);
-    expect(new Set(ids).size).toBe(140);
+  it('二十八套各七件，物品、槽位与套装标记一一对应', () => {
+    const ids = MILITARY_SET_IDS.flatMap(set => ARMOR_SLOTS.map(slot => EQUIPMENT_SETS[set].items[slot]));
+    expect(ids).toHaveLength(196);
+    expect(new Set(ids).size).toBe(196);
     for (const id of ids) {
       const item = ITEMS[id];
       expect(item.set).toBeDefined();
       expect(item.maxAffixes).toBe(1);
       expect(item.slot).toBeDefined();
-      expect(SET_PIECE_SLOTS).toContain(item.slot as never);
+      expect(ARMOR_SLOTS).toContain(item.slot as never);
       expect(setForItem(id)).toBe(item.set);
       expect(EQUIPMENT_SETS[item.set!].quality).toBe(item.quality);
     }
     // 武器和副手不属于任何套装，不能靠它们凑齐件数。
     expect(setForItem('blade_5')).toBeUndefined();
     expect(setForItem('shield_4')).toBeUndefined();
-    expect(ITEM_IDS.filter(id => ITEMS[id].set)).toHaveLength(145);
+    expect(ITEM_IDS.filter(id => ITEMS[id].set)).toHaveLength(201);
     expect(EQUIP_SLOTS).toContain('offHand');
   });
 
-  it('每件旧职业防具保留两个孔，不再组成套装', () => {
+  it('军装护肩、腰带保留归属，但不激活、提档或补齐五件套', () => {
+    const { shoulders, belt } = EQUIPMENT_SETS.mil_adventurer_7.items;
+    expect(setForItem(shoulders)).toBe('mil_adventurer_7');
+    expect(setForItem(belt)).toBe('mil_adventurer_7');
+    for (const pieces of [0, 1, 2, 3, 4, 5]) {
+      const core = gear('mil_adventurer_2', pieces);
+      const mixed = { ...core, shoulders, belt };
+      expect(setProgress(mixed, 'mil_adventurer_2')).toEqual({ pieces, total: 5, progress: pieces + '/5' });
+      expect(setCounts(mixed)).toEqual(setCounts(core));
+      expect(activeSetBonuses(mixed)).toEqual(activeSetBonuses(core));
+      expect(setStatBonuses(mixed)).toEqual(setStatBonuses(core));
+      expect(setTooltipLines(mixed)).toEqual(setTooltipLines(core));
+    }
+  });
+
+  it('每件职业散件保留两个孔，不再组成套装', () => {
     const pieces = Object.values(ARMOR_SERIES).flatMap(d => Object.values(d.items));
-    expect(new Set(pieces).size).toBe(120);
+    expect(new Set(pieces).size).toBe(168);
     for (const id of pieces) {
       expect(setForItem(id)).toBeUndefined();
       expect(runeSockets(id)).toBe(2);
@@ -146,9 +161,9 @@ describe('军衔套装和职业散件', () => {
     expect(equipmentDrop(5, () => 0.999, seq(0.299, 0), 'mage')).toBe('frostwhisper_head');
     expect(equipmentDrop(10, () => 0.999, seq(0.159, 0), 'mage')).toBe('firefly_head');
     expect(equipmentDrop(15, () => 0.999, seq(0.059, 0), 'mage')).toBe('riftweaver_head');
-    expect(equipmentDrop(20, () => 0.999, seq(0.019, 0), 'mage')).toBe('moonveil_head');
-    expect(equipmentDrop(25, () => 0.999, seq(0.01499, 0), 'mage')).toBe('sundrake_head');
-    expect(equipmentDrop(30, () => 0.999, seq(0.015, 0), 'mage')).toBeNull();
+    expect(equipmentDrop(20, () => 0.999, seq(0.03149, 0), 'mage')).toBe('moonveil_head');
+    expect(equipmentDrop(25, () => 0.999, seq(0.02399, 0), 'mage')).toBe('sundrake_head');
+    expect(equipmentDrop(30, () => 0.999, seq(0.024, 0), 'mage')).toBeNull();
     expect(equipmentDrop(12, () => 0.999, seq(0.159, 0))).toBe('windstalker_head');
   });
 
@@ -169,7 +184,7 @@ describe('军衔套装和职业散件', () => {
     expect(samples('adventurer').filter((id) => ITEMS[id].series === 'firststar')).toHaveLength(0);
   });
 
-  it('六档散件按等级段使用固定掉率，命中后五个部位等概率', () => {
+  it('六档散件按等级段使用固定掉率，命中后七个部位等概率', () => {
     const seq = (...values: number[]) => {
       let index = 0;
       return () => values[Math.min(index++, values.length - 1)]!;
@@ -188,12 +203,12 @@ describe('军衔套装和职业散件', () => {
     expect(equipmentDrop(15, () => 0.999, seq(0.059, 0))).toBe('breaker_head');
     expect(equipmentDrop(15, () => 0.999, seq(0.061, 0))).toBeNull();
     expect(equipmentDrop(19, () => 0.999, seq(0.059, 0))).toBe('breaker_head');
-    // 20–24 级守誓者 2%，25–30 级龙裔 1.5%。
-    expect(equipmentDrop(20, () => 0.999, seq(0.019, 0))).toBe('oathkeeper_head');
-    expect(equipmentDrop(20, () => 0.999, seq(0.021, 0))).toBeNull();
-    expect(equipmentDrop(24, () => 0.999, seq(0.019, 0))).toBe('oathkeeper_head');
-    expect(equipmentDrop(25, () => 0.999, seq(0.01499, 0))).toBe('dragonspawn_head');
-    expect(equipmentDrop(25, () => 0.999, seq(0.015, 0))).toBeNull();
-    expect(equipmentDrop(30, () => 0.999, seq(0.01499, 0.99))).toBe('dragonspawn_feet');
+    // 20–24 级守誓者 3.15%，25–30 级龙裔 2.4%。
+    expect(equipmentDrop(20, () => 0.999, seq(0.03149, 0))).toBe('oathkeeper_head');
+    expect(equipmentDrop(20, () => 0.999, seq(0.0315, 0))).toBeNull();
+    expect(equipmentDrop(24, () => 0.999, seq(0.03149, 0))).toBe('oathkeeper_head');
+    expect(equipmentDrop(25, () => 0.999, seq(0.02399, 0))).toBe('dragonspawn_head');
+    expect(equipmentDrop(25, () => 0.999, seq(0.024, 0))).toBeNull();
+    expect(equipmentDrop(30, () => 0.999, seq(0.02399, 0.99))).toBe('dragonspawn_belt');
   });
 });

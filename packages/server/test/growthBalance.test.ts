@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ARMOR_SERIES, CHARACTER_CLASSES, seriesForLevel,
   ITEM_IDS, ITEMS, MAX_LEVEL, MAX_TOTAL_XP, TICK_MS, defaultAppearance, emptyMap, mentorPosition, newVillageAssets,
   readQuestState, totalXpForLevel,
 } from '@mmo/shared';
@@ -7,6 +8,7 @@ import type { CharacterClass, Equipment, ItemId, ServerMsg } from '@mmo/shared';
 import { World } from '../src/world';
 import { encounter, expectedCost, killsPerHour, loadout, regularDps, routeEconomy, simulate } from '../scripts/growthModel';
 import { fieldFight, fieldGrowth, wearDrop } from '../scripts/fieldGrowth';
+import { armorChoices, armorTrial, collectionChance } from '../scripts/armorBalance';
 
 const profile = (level: number, characterId = 1, classId: CharacterClass = 'adventurer') => ({
   characterId, faction: 'stonewatch' as const, appearance: defaultAppearance('male'), classId,
@@ -16,6 +18,44 @@ const conn = { send() {} };
 const pos = { x: 90.5, z: 90.5 };
 
 describe('成长节奏与战斗', () => {
+  it('逐次计算收齐概率，七件高阶散件收齐难度与原五件相近', () => {
+    expect(collectionChance(6, 1, 7)).toBe(0);
+    expect(collectionChance(2, .5, 2)).toBe(.125);
+    const { kills } = simulate();
+    for (const [level, original] of [[20, .02], [25, .015]] as const) {
+      const series = ARMOR_SERIES[seriesForLevel(level)!];
+      const count = kills.filter(l => l >= level && l <= series.levelRange[1]).length;
+      const chance = collectionChance(count, series.dropChance, Object.keys(series.items).length);
+      expect(Math.abs(chance - collectionChance(count, original, 5))).toBeLessThan(.02);
+    }
+  });
+
+  it('新部位升档只提高护甲，保留原有属性、符文上限和休息回复', () => {
+    for (const role of CHARACTER_CLASSES) {
+      const options = armorChoices(role);
+      const core = armorTrial(role, options.五件散件);
+      const old = armorTrial(role, options.配十五级);
+      const full = armorTrial(role, options.六阶七件);
+      const ordinary = armorTrial(role, options.配三十级);
+      const dragon = armorTrial(role, options.配传奇);
+      const military = armorTrial(role, options.军装七件);
+      expect(full.armor).toBeGreaterThan(old.armor);
+      expect(ordinary.armor).toBeGreaterThan(full.armor);
+      expect(dragon.armor).toBeGreaterThan(ordinary.armor);
+      expect(dragon.effectiveHp / old.effectiveHp).toBeLessThan(1.05);
+      expect((100 + dragon.enhanced) / (100 + old.enhanced)).toBeLessThan(1.06);
+      expect(full.dragonHit - core.dragonHit).toBe(role === 'mage' ? 0 : 1);
+      expect(full.mana - core.mana).toBe(role === 'mage' ? 4 : 0);
+      expect(military.sockets).toBe(7);
+      expect(military.regen).toBe(armorTrial(role, options.军装五件).regen);
+      for (const result of [full, ordinary, dragon]) {
+        expect(result).toMatchObject({ hp: core.hp, regen: core.regen, dexterity: old.dexterity,
+          intelligence: old.intelligence, sockets: 14, critRate: old.critRate, critDamage: 2.5,
+          lifesteal: .15, thorns: .3, threat: .5 });
+      }
+    }
+  });
+
   it('每段接近 35 小时，首日 5 级，三周周常能换完整主手路线', () => {
     const { milestones: t, xp, merit } = simulate();
     expect(t[2]).toBeLessThan(.5);
@@ -74,8 +114,8 @@ describe('成长节奏与战斗', () => {
       const result = fieldFight(29, 'adventurer', equipment, {}, () => draws++ === 0 ? first : 0, cache);
       return { result, draws };
     }
-    // 29 级精锐需要 25 敏捷，战士穿齐散件为 9 敏捷，92% 命中。
-    const hit = fight(.919), miss = fight(.92);
+    // 29 级精锐需要 25 敏捷，战士穿齐七件散件为 11 敏捷，93% 命中。
+    const hit = fight(.929), miss = fight(.93);
     expect(hit.draws).toBeGreaterThan(0);
     expect(miss.result.seconds).toBeGreaterThan(hit.result.seconds);
     expect(miss.result.hpLost).toBeGreaterThan(hit.result.hpLost);

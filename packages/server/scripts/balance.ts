@@ -1,8 +1,9 @@
 import { printAttributeBalance } from './attributeBalance';
+import { collectionChance, printArmorBalance } from './armorBalance';
 import {
   ARMOR_SERIES, CHARACTER_CLASSES, CLASS_NAMES, CLASS_SERIES, CLASS_SETS, EMPTY_ALLOCATION, EQUIPMENT_SETS,
   combatStats, equipmentAttributes, playerMaxHp,
-  INGOT_COSTS, MINES, ORE_PER_INGOT, ingotCost, MILITARY_GRADES, MILITARY_RANKS, STEEL_DROPS, SET_PIECE_SLOTS, ITEMS, MERIT_OFFERS, XP_SCALE, duplicateSeriesChance, equipmentDrop, rollMageWeaponDrop,
+  INGOT_COSTS, MINES, ORE_PER_INGOT, ingotCost, MILITARY_GRADES, MILITARY_RANKS, STEEL_DROPS, ARMOR_SLOTS, ITEMS, MERIT_OFFERS, XP_SCALE, duplicateSeriesChance, equipmentDrop, rollMageWeaponDrop,
 } from '@mmo/shared';
 import type { CharacterClass, Equipment, ItemId } from '@mmo/shared';
 import { encounter, expectedCost, regularDps, routeEconomy, simulate } from './growthModel';
@@ -85,18 +86,27 @@ function drops(classId: CharacterClass) {
   return { 职业: classId, 散件原判定: rolled / runs, 实际保留: kept / runs,
     自然获得指定主手档数: main / runs, 补齐功勋: missing / runs };
 }
-console.log('固定种子，100 次单人路线，保留首件，指定主手为二至七阶剑或法杖，未计宝箱和首领装备。');
+console.log('固定种子，100 次单人路线，保留首件，指定主手为二至七阶剑、弓或法杖，未计宝箱和首领装备。');
 console.table([drops('adventurer'), drops('knight'), drops('mage'), drops('archer')]);
-console.log('逐件换装，每职业路线 100 次，按实际敏捷逐击独立抽取普攻命中。五阶、六阶为达到 25、30 级时集齐的次数，缺件占比为 20 级起未穿齐当阶职业散件的战斗百分比。');
+console.log('标准路线按实际击杀数计算集齐概率，四职业同档共用掉率。');
+console.table(CLASS_SERIES.adventurer.map(id => {
+  const { tier, levelRange: [min, max], dropChance, items } = ARMOR_SERIES[id];
+  const kills = base.kills.filter(level => min <= level && level <= max).length;
+  const pieces = Object.keys(items).length;
+  return { 散件阶: tier, 击杀: kills, 件数: pieces, 掉率: dropChance,
+    预计集齐百分比: +(100 * collectionChance(kills, dropChance, pieces)).toFixed(2) };
+}));
+console.log('逐件换装，每职业路线 100 次，按实际敏捷逐击独立抽取普攻命中。五阶、六阶为达到 25、30 级时集齐七件的次数，缺件占比为 20 级起未穿齐当阶职业散件的战斗百分比。');
 console.table(routes.map(route => fieldSummary(route)));
 
-console.log('军装五件直接制作总价，升阶只补差价。护甲按战士、骑士、法师、游侠排列，未计职业和套装加成。');
-const pieces = SET_PIECE_SLOTS.length;
+console.log('军装七件直接制作总价，升阶只补差价。护甲按战士、骑士、法师、游侠排列，未计职业和套装加成。');
+const pieces = ARMOR_SLOTS.length;
 console.table(MILITARY_GRADES.map(g => ({
   军衔: MILITARY_RANKS[g.rank].name, 累计军功: MILITARY_RANKS[g.rank].total, 其中对战军功: MILITARY_RANKS[g.rank].combat,
-  钢锭: pieces * g.steel, 功勋: pieces * g.merit, 金币: pieces * g.gold, 护甲: g.armor.join(' / '),
+  钢锭: pieces * g.steel, 功勋: pieces * g.merit, 金币: pieces * g.gold,
+  护甲: CHARACTER_CLASSES.map(role => EQUIPMENT_SETS[CLASS_SETS[role][g.tier - 1]!].armorTotal).join(' / '),
 })));
-console.log('1 级五件防具的理论承伤量：生命上限 × (1 + 实际护甲 / 100)，含职业与套装护甲，不计盾牌、强化、技能和逐击取整。');
+console.log('1 级七件防具的理论承伤量：生命上限 × (1 + 实际护甲 / 100)，含职业与套装护甲，不计盾牌、强化、技能和逐击取整。');
 console.table(CHARACTER_CLASSES.map(role => {
   function endurance(gear: Equipment) {
     const hp = playerMaxHp(1, role, equipmentAttributes(role, EMPTY_ALLOCATION, gear));
@@ -125,4 +135,5 @@ console.table((['blade_1','blade_3','blade_5','blade_7','dragon_blade'] as const
     到10级:sum(10), 单岸普通矿参考小时: +(sum(10)/perHour).toFixed(2) };
 }));
 
+printArmorBalance();
 printAttributeBalance();

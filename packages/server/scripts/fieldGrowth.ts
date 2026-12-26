@@ -1,6 +1,6 @@
 import {
   STARTING_ITEMS, BATTLE_SIGIL_DROP_CHANCE, ARMOR_SERIES, EQUIP_SLOTS, ITEMS, MAX_LEVEL, MERIT_OFFERS,
-  POTION_DROP_CHANCE, SET_PIECE_SLOTS, SWORD_DROP_CHANCE, SWORD_DROP_MAX_LEVEL,
+  POTION_DROP_CHANCE, ARMOR_SLOTS, SWORD_DROP_CHANCE, SWORD_DROP_MAX_LEVEL,
   EMPTY_ALLOCATION, attributeAccuracy, canEquip, equipmentAttributes, equipmentDrop, monsterHitPercent,
   rollMageWeaponDrop, seriesForLevel,
 } from '@mmo/shared';
@@ -133,7 +133,7 @@ export function fieldGrowth(route: Route, seed: number, cache = new Map<string, 
       if (level >= 20) {
         highKills++;
         const set = ARMOR_SERIES[seriesForLevel(level, classId)!];
-        if (SET_PIECE_SLOTS.some(slot => equipment[slot] !== set.items[slot])) partial++;
+        if (ARMOR_SLOTS.some(slot => equipment[slot] !== set.items[slot])) partial++;
       }
       potions -= fight.potions;
       sigils -= fight.sigils;
@@ -166,7 +166,7 @@ export function fieldSummary(route: Route, samples = 100) {
     complete.length ? +(complete.reduce((n, r) => n + value(r), 0) / complete.length).toFixed(2) : null;
   return {
     路线: route, 满级: complete.length, 样本: samples,
-    五阶集齐: complete.filter(r => r.fifth === 5).length, 六阶集齐: complete.filter(r => r.sixth === 5).length,
+    五阶集齐: complete.filter(r => r.fifth === ARMOR_SLOTS.length).length, 六阶集齐: complete.filter(r => r.sixth === ARMOR_SLOTS.length).length,
     六阶平均件数: average(r => r.sixth), 高级缺件战斗占比: average(r => 100 * r.partial / r.highKills),
     '10级': average(r => r.milestones[10]), '20级': average(r => r.milestones[20]), '30级': average(r => r.milestones[30]),
     消耗功勋: average(r => r.spentMerit), 补给支出: average(r => r.supplies), 余金: average(r => r.balance),

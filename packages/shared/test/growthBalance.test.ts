@@ -61,10 +61,10 @@ describe('成长与任务存档', () => {
 });
 
 describe('装备成长', () => {
-  it('140 件军装按军衔解锁，其他装备保留穿戴等级，龙装仅限满级', () => {
+  it('196 件军装按军衔解锁，其他装备保留穿戴等级，龙装仅限满级', () => {
     const gear = ITEM_IDS.filter(id => ITEMS[id].slot);
-    expect(gear).toHaveLength(429);
-    expect(gear.filter(id => ITEMS[id].requiredLevel === undefined)).toHaveLength(140);
+    expect(gear).toHaveLength(565);
+    expect(gear.filter(id => ITEMS[id].requiredLevel === undefined)).toHaveLength(196);
     for (const id of gear) {
       const d = ITEMS[id];
       const job = d.classOnly ?? 'adventurer';
@@ -85,8 +85,8 @@ describe('装备成长', () => {
   });
 
   it('散件基础护甲依序增长，只有前四阶会过滤重复件', () => {
-    for (const [sets, totals] of [[WARRIOR_SERIES_IDS, [60,84,96,108,120,144]],
-      [MAGE_SERIES_IDS, [48,60,72,84,96,120]]] as const) {
+    for (const [sets, totals] of [[WARRIOR_SERIES_IDS, [70,98,112,126,140,168]],
+      [MAGE_SERIES_IDS, [56,70,84,98,112,140]]] as const) {
       sets.forEach((set, i) => {
         const parts = Object.values(ARMOR_SERIES[set].items);
         expect(parts.reduce((n, item) => n + ITEMS[item].armor!, 0)).toBe(totals[i]);

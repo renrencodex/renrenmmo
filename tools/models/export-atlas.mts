@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { Object3D } from 'three';
 import { AVATAR_BODY_SCALES, AVATAR_MODELS, BODY_TYPES, CHARACTER_CLASSES, CLASS_NAMES, CLASS_SETS, CLASS_SERIES, ARMOR_SERIES, MILITARY_RANKS, MILITARY_STYLES,
-  EQUIPMENT_SETS, ITEMS, ITEM_IDS, STARTING_ITEMS, canEquipClass, isTwoHanded } from '../../packages/shared/src/index';
+  EQUIPMENT_SETS, ITEMS, ITEM_IDS, SET_PIECE_SLOTS, STARTING_ITEMS, canEquipClass, isTwoHanded } from '../../packages/shared/src/index';
 import { itemLook } from '../../packages/client/src/drops';
 import { itemModelRef, wornModelRef, equipmentTint } from '../../packages/client/src/equipmentModels';
 import { equipmentIcon } from '../../packages/client/src/equipmentIcons';
@@ -63,7 +63,8 @@ const items = ITEM_IDS.filter(id => ITEMS[id].slot).map(id => {
   else if (id !== 'sword') throw Error('缺少装备图标 ' + id);
   const suit = set && EQUIPMENT_SETS[set];
   const common = { id, name, slot, tier, quality, requiredLevel, set, series: def.series, material,
-    ...(suit && { requiredRank: suit.requiredRank, rank: MILITARY_RANKS[suit.requiredRank].name,
+    ...(suit && { countsForSet: SET_PIECE_SLOTS.some(key => key === slot),
+      requiredRank: suit.requiredRank, rank: MILITARY_RANKS[suit.requiredRank].name,
       ...(suit.tier && { style: MILITARY_STYLES[suit.tier - 1]!.name }) }), icon: sprite ?? { file:'sword.webp' },
     classes: CHARACTER_CLASSES.filter(role => canEquipClass(role, id)) };
   if (material) {

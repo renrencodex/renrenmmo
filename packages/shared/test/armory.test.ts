@@ -3,7 +3,7 @@ import {
   ARMOR_SLOTS, WOLF_GUARD,
   BAG_SIZE,
   EQUIP_SLOTS,
-  EQUIPMENT_DROP_POOLS,
+  EQUIPMENT_DROP_POOLS, HIGH_ARMOR_DROPS,
   EQUIPMENT_DROP_TIERS,
   EQUIPMENT_SETS, ARMOR_SERIES,
   equipmentDrop,
@@ -33,17 +33,17 @@ import {
 import type { AffixMap, Equipment, ItemId } from '../src';
 
 describe('装备目录和战斗属性', () => {
-  it('494 种物品各有来源，所有槽位和材质都有基础及精制品', () => {
-    expect(ITEM_IDS).toHaveLength(494);
+  it('630 种物品各有来源，所有槽位和材质都有基础及精制品', () => {
+    expect(ITEM_IDS).toHaveLength(630);
     const mageWeapons = ITEM_IDS.filter(id => id.startsWith('mage_staff_') || /^mage_pistol_[2-7]$/.test(id));
     const specialLoot: ItemId[] = ['pistol_2', 'pistol_3', 'pistol_4', 'pistol_5', 'pistol_6', 'pistol_7',
       'treasure_scroll', 'concentrated_potion', 'refined_iron', 'guard_bone', 'rift_crystal', 'dragon_ember',
       'apprentice_pistol', 'military_steel'];
     expect(new Set(['gold', 'battle_sigil', ...SHOP_GOODS, ...FIELD_LOOT, ...TREASURE_LOOT,
-      ...Object.values(EQUIPMENT_DROP_POOLS).flat(), ...Object.values({ ...EQUIPMENT_SETS, ...ARMOR_SERIES }).flatMap(set => Object.values(set.items)),
+      ...Object.values(EQUIPMENT_DROP_POOLS).flat(), ...HIGH_ARMOR_DROPS.flatMap(b => b.items), ...Object.values({ ...EQUIPMENT_SETS, ...ARMOR_SERIES }).flatMap(set => Object.values(set.items)),
       ...mageWeapons, ...Object.values(WOLF_GUARD), ...specialLoot, ...ITEM_IDS.filter(i => ITEMS[i].mining || ITEMS[i].forestry || ITEMS[i].runeDrop), ...DRAGON_LEGENDARIES])).toEqual(new Set(ITEM_IDS));
     const ordinary = new Set([...SHOP_GOODS, ...FIELD_LOOT, ...TREASURE_LOOT,
-      ...Object.values(EQUIPMENT_DROP_POOLS).flat(), ...mageWeapons]);
+      ...Object.values(EQUIPMENT_DROP_POOLS).flat(), ...HIGH_ARMOR_DROPS.flatMap(b => b.items), ...mageWeapons]);
     expect(ITEM_IDS.filter(id => ITEMS[id].quality === 'legendary')).toEqual(DRAGON_LEGENDARIES);
     for (const id of DRAGON_LEGENDARIES) {
       expect(ordinary.has(id)).toBe(false);
@@ -243,10 +243,11 @@ describe('装备按怪物等级分档掉落', () => {
     // 13 级怪只有 3 阶的 1.2%。
     expect(poolOf(equipmentDrop(13, fixed(0.005)))).toEqual([3]);
     expect(equipmentDrop(13, fixed(0.02))).toBeNull();
-    // 20 级怪只有 4、5 阶，合计 1.05%。
+    // 20 级怪只有 4、5 阶。原池合计 1.05%，之后 0.30% 才出高等级普通护肩和腰带。
     expect(poolOf(equipmentDrop(20, fixed(0.001)))).toEqual([4]);
     expect(poolOf(equipmentDrop(20, fixed(0.0065)))).toEqual([5]);
-    expect(equipmentDrop(20, fixed(0.011))).toBeNull();
+    expect(equipmentDrop(20, fixed(0.011))).toBe('mail_shoulders_5');
+    expect(equipmentDrop(20, fixed(0.014))).toBeNull();
     // 30 级只出 6、7 阶，5 阶在 29 级截止。
     expect(poolOf(equipmentDrop(29, fixed(0.0005)))).toEqual([5]);
     expect(poolOf(equipmentDrop(30, fixed(0.0009)))).toEqual([6]);

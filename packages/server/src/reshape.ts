@@ -3,7 +3,7 @@ import {
   cloneSlots, levelForXp, maxMana, putInBag, readAffixes, readBag, readEquipment, playerMaxHp, isItemId, sanitizeEnhance,
   EMPTY_ALLOCATION, equipmentAttributes, sumAttributes, readMana,
 } from '@mmo/shared';
-import type { Affix, BagStack, CharacterClass, Equipment, EnhanceMap, ItemId, ReshapeLine, SetPieceSlot } from '@mmo/shared';
+import type { Affix, BagStack, CharacterClass, Equipment, EnhanceMap, ItemId, ReshapeLine, ArmorSlot } from '@mmo/shared';
 import type { Queryable, SavedCharacter } from './characters';
 
 const main = { adventurer: 'blade', knight: 'knight_blade', mage: 'mage_staff', archer: 'bow' } as const;
@@ -14,14 +14,17 @@ const chest = { adventurer: 'dragon_mail', knight: 'dragon_plate', mage: 'dragon
 export function replacement(item: ItemId, role: CharacterClass): ItemId {
   const d = ITEMS[item];
   if (!d.slot || canEquipClass(role, item)) return item;
-  if (d.quality === 'legendary') return d.material ? chest[role] : relic[role];
+  if (d.quality === 'legendary') {
+    if (!d.material) return relic[role];
+    return d.slot === 'shoulders' || d.slot === 'belt' ? `${chest[role]}_${d.slot}` : chest[role];
+  }
   if (d.set && d.set !== 'scavenger') {
     const next = CLASS_SETS[role][EQUIPMENT_SETS[d.set].tier - 1]!;
-    return EQUIPMENT_SETS[next].items[d.slot as SetPieceSlot];
+    return EQUIPMENT_SETS[next].items[d.slot as ArmorSlot];
   }
   if (d.series) {
     const series = CLASS_SERIES[role][ARMOR_SERIES[d.series].tier - 1]!;
-    return ARMOR_SERIES[series].items[d.slot as SetPieceSlot];
+    return ARMOR_SERIES[series].items[d.slot as ArmorSlot];
   }
   if (d.material) {
     const alternatives = ITEM_IDS.filter(id => !ITEMS[id].set && !ITEMS[id].series && ITEMS[id].slot === d.slot &&
@@ -29,7 +32,7 @@ export function replacement(item: ItemId, role: CharacterClass): ItemId {
     const same = alternatives.find(id => ITEMS[id].requiredLevel === d.requiredLevel);
     if (same) return same;
     const set = CLASS_SERIES[role][5];
-    return ARMOR_SERIES[set].items[d.slot as SetPieceSlot];
+    return ARMOR_SERIES[set].items[d.slot as ArmorSlot];
   }
   if (item === 'shield_3' || item.startsWith('dawn_')) {
     return ({adventurer:'dawn_blade', mage:'dawn_staff', archer:'dawn_bow', knight:'knight_blade_3'} as const)[role];
