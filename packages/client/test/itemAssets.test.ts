@@ -17,7 +17,7 @@ function sourceHash(file: URL) {
 }
 
 function glbJson(file: string): {
-  scenes?: Array<{ extras?: { cuttingEdge?: unknown; shieldGrip?: { position: number[]; rotation: number[] } } }>;
+  scenes?: Array<{ nodes?: number[]; extras?: { cuttingEdge?: unknown; shieldGrip?: { position: number[]; rotation: number[] } } }>;
   nodes?: Array<{ name?: string; mesh?: number; skin?: number }>;
   skins?: Array<{ joints: number[] }>;
   animations?: unknown[];
@@ -109,7 +109,20 @@ describe('道具发布素材', () => {
     }
   });
 
-  it('银狼卫使用独立的五个分区和图标，模型不携带样衣动画', () => {
+  it('男女护甲合并部件后只保留一个有内容的装配场景', () => {
+    const files = new Set<string>();
+    for (const id of ITEM_IDS) {
+      if (!ITEMS[id].material) continue;
+      for (const model of AVATAR_MODELS) files.add(wornModelRef(id, model)!.file);
+    }
+    for (const file of files) {
+      const { scenes } = glbJson(path.join(publicDir, 'models', file));
+      expect(scenes, file).toHaveLength(1);
+      expect(scenes![0]!.nodes?.length, file).toBeGreaterThan(0);
+    }
+  });
+
+  it('银狼卫使用独立的七个分区和图标，模型不携带样衣动画', () => {
     const dir = path.join(publicDir, 'models');
     const manifest = JSON.parse(fs.readFileSync(path.join(dir,'wolf-guard-manifest.json'),'utf8'));
     const file = 'outfits-v2/wolf_guard.glb';

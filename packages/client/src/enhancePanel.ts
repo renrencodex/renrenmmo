@@ -50,7 +50,7 @@ function button(className: string, label: string, click: (event: MouseEvent) => 
 function percent(value: number): string {
   return `${Number((value * 100).toFixed(1))}%`;
 }
-const FORGE_SLOT_ORDER: readonly EquipSlot[] = ['mainHand', 'offHand', 'head', 'chest', 'hands', 'legs', 'feet'];
+const FORGE_SLOT_ORDER: readonly EquipSlot[] = ['mainHand', 'offHand', 'head', 'shoulders', 'chest', 'hands', 'belt', 'legs', 'feet'];
 type ForgeScope = 'all' | 'equipped' | 'bag';
 type ForgeItem = Pick<BagStack, 'item' | 'affixes' | 'gem'> & { enhance: number };
 type WornEntry = ForgeItem & { kind: 'equipped'; slot: EquipSlot };

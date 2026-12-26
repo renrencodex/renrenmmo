@@ -2,10 +2,10 @@ import { MILITARY_STYLES } from './militaryStyles';
 import { CHARACTER_CLASSES } from './classes';
 import type { CharacterClass } from './classes';
 import { PICKUP_RADIUS } from './constants';
-import type { ArmorSlot, Equipment, ItemId } from './items';
+import type { EquipSlot, Equipment, ItemId } from './items';
 
-/** 套装只覆盖五个防具位；武器和副手不参与计数。 */
-export const SET_PIECE_SLOTS = ['head', 'chest', 'hands', 'legs', 'feet'] as const satisfies readonly ArmorSlot[];
+/** 套装和职业散件仍按原五个部位生成，护肩和腰带独立。 */
+export const SET_PIECE_SLOTS = ['head', 'chest', 'hands', 'legs', 'feet'] as const satisfies readonly EquipSlot[];
 export type SetPieceSlot = (typeof SET_PIECE_SLOTS)[number];
 
 export const WARRIOR_SERIES_IDS = ['pioneer', 'garrison', 'windstalker', 'breaker', 'oathkeeper', 'dragonspawn'] as const;

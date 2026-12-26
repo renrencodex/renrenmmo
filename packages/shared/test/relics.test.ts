@@ -38,7 +38,13 @@ describe('个人仓库与战团功勋', () => {
     expect(exchangeMerit(bag, 10, 'supplies')).toBeNull();
     expect(bag.slots).toHaveLength(39);
     expect([...new Set(MERIT_OFFERS.map(o => o.cost))].sort((a,b)=>a-b)).toEqual([10,15,25,30,35,50,60,70,75]);
-    expect(MERIT_OFFERS.filter(o => o.cost === 30)).toHaveLength(20);
+    const armor = MERIT_OFFERS.filter(o => o.cost === 30);
+    expect(armor).toHaveLength(28);
+    for (const material of ['mail','plate','leather','cloth']) {
+      for (const slot of ['shoulders','belt']) {
+        expect(armor.some(offer => offer.id === `${material}_${slot}_2`)).toBe(true);
+      }
+    }
     expect(MERIT_OFFERS.filter(o => o.cost === 60)).toHaveLength(10);
     expect(MERIT_OFFERS.filter(o => o.cost === 75)).toHaveLength(10);
     expect([99,100,299,300,799,800].map(honorTitle)).toEqual(['','遗迹行者','遗迹行者','战团先锋','战团先锋','裂隙守卫']);

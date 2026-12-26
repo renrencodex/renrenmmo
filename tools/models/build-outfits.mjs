@@ -1,27 +1,33 @@
 // 把 Quaternius Modular Character Outfits - Fantasy Source 模块合并成游戏运行时资源。
 //
-// 用法：node build-outfits.mjs <素材总目录> [输出目录]
+// 用法：node tools/models/build-outfits.mjs "$MATERIAL_ORIGINALS" [输出目录]
 // 八个 GLB 与旧资源分开发布，只保留原始网格、骨骼和 PBR 贴图；不创建替代几何体。
 
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Document, NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, EXTTextureWebP } from '@gltf-transform/extensions';
-import { dedup, mergeDocuments, prune, quantize, unpartition } from '@gltf-transform/functions';
+import { compactPrimitive, dedup, mergeDocuments, prune, quantize, unpartition } from '@gltf-transform/functions';
 import sharp from 'sharp';
 import { outfitIcon } from './outfit-icons.mjs';
+import { materialBatch } from './material-store.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sourceRoot = process.argv[2];
-const catalogFile = path.join(here, '../../packages/client/src/outfitCatalog.json');
-const catalog = JSON.parse(fs.readFileSync(catalogFile, 'utf8'));
-const outDir = process.argv[3] ?? path.join(here, '../../packages/client/public/models', catalog.directory);
+const viewer = path.resolve(process.env.MATERIAL_VIEWER || path.join(here, '../../../renrenmmo-3dview'));
+const recipe = path.join(viewer, 'scripts/outfit-parts.mjs');
 if (!sourceRoot) {
-  console.error('用法：node build-outfits.mjs <素材总目录> [输出目录]');
+  console.error('用法：node tools/models/build-outfits.mjs "$MATERIAL_ORIGINALS" [输出目录]');
   process.exit(1);
 }
+const { selectOutfitPart } = await import(pathToFileURL(recipe));
+// 与图鉴的预览导入器共用 LF 口径。贴图和原件仍按原字节计算。
+const sourceText = file => fs.readFileSync(file, 'utf8').replaceAll('\r\n','\n');
+const sourceHash = text => createHash('sha256').update(text).digest('hex');
+const catalogText = sourceText(path.join(viewer, 'scripts/outfit-catalog.json'));
+const catalog = JSON.parse(catalogText);
 
 const packName = 'Modular Character Outfits - Fantasy[Source]';
 const candidates = [
@@ -39,6 +45,12 @@ const ICON_COLUMNS = 6;
 
 const bundles = catalog.bundles;
 const textureCache = new Map();
+const documents = new Map();
+const batch = materialBatch(sourceRoot, [viewer]);
+const target = process.argv[3];
+const out = batch.output(target ?? new URL('../../packages/client/public/models/outfits-v2/',import.meta.url));
+const ui = batch.output(target ? path.resolve(target, '../../ui') : new URL('../../packages/client/public/ui/',import.meta.url));
+if (!target) batch.output(new URL('../../packages/client/src/',import.meta.url)).write('outfitCatalog.json',catalogText);
 
 function sha256(file) {
   return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -83,6 +95,10 @@ async function buildBundle(name, parts) {
     const source = await io.read(file);
     // 源服装里个别部件带跑步演示，不能合并进人物的正式动作或保留无用关键帧。
     for (const animation of source.getRoot().listAnimations()) animation.dispose();
+    selectOutfitPart(source, name, part);
+    if (part === 'belt' && name.endsWith('_knight')) {
+      for (const mesh of source.getRoot().listMeshes()) for (const p of mesh.listPrimitives()) compactPrimitive(p);
+    }
     const sourceScene = source.getRoot().getDefaultScene() ?? source.getRoot().listScenes()[0];
     const copied = mergeDocuments(doc, source).get(sourceScene);
     if (!copied) throw new Error(`无法复制服装素材：${sourceName}`);
@@ -112,29 +128,29 @@ async function buildBundle(name, parts) {
   );
   const bytes = await io.writeBinary(doc);
   if (bytes.byteLength > 3 * 1024 * 1024) throw new Error(`${name} 超过 3 MiB 上限`);
-  fs.mkdirSync(outDir, { recursive: true });
   const output = `${name}.glb`;
-  fs.writeFileSync(path.join(outDir, output), bytes);
+  out.write(output,bytes);
+  if (name.startsWith('male_')) documents.set(name, await io.readBinary(bytes));
   const entry = { output, sources, license: 'CC0-1.0', triangles: triangleCount(doc), bytes: bytes.byteLength };
   console.log(`${output}  ${(bytes.byteLength / 1024).toFixed(1)} KB，${entry.triangles} 个三角形`);
   return entry;
 }
 
 async function writeOutfitIcons() {
-  const documents = new Map();
-  for (const name of Object.keys(bundles)) documents.set(name, await io.read(path.join(outDir, `${name}.glb`)));
   const specs = [];
   for (const material of ['cloth', 'leather', 'plate']) {
     for (const tier of [1, 2]) {
       for (const slot of ['head', 'chest', 'hands', 'legs', 'feet']) specs.push({ material, tier, slot });
+      for (const slot of ['shoulders','belt']) {
+        const png = await outfitIcon({ material, tier, slot }, documents, catalog);
+        ui.write(`${material}_${slot}_${tier}.webp`, await sharp(png).webp({quality:94}).toBuffer());
+      }
     }
   }
   const icons = [];
   for (const spec of specs) icons.push(await outfitIcon(spec, documents, catalog));
   const rows = Math.ceil(icons.length / ICON_COLUMNS);
-  const uiDir = path.resolve(outDir, '../../ui');
-  fs.mkdirSync(uiDir, { recursive: true });
-  await sharp({
+  const atlas = await sharp({
     create: {
       width: ICON_COLUMNS * ICON_SIZE,
       height: rows * ICON_SIZE,
@@ -145,7 +161,8 @@ async function writeOutfitIcons() {
     input,
     left: (index % ICON_COLUMNS) * ICON_SIZE,
     top: Math.floor(index / ICON_COLUMNS) * ICON_SIZE,
-  }))).webp({ quality: 95, alphaQuality: 100 }).toFile(path.join(uiDir, 'quaternius-outfits-v2.webp'));
+  }))).webp({ quality: 95, alphaQuality: 100 }).toBuffer();
+  ui.write('quaternius-outfits-v2.webp',atlas);
   console.log(`quaternius-outfits-v2.webp  ${icons.length} 枚图标，${ICON_COLUMNS} 列 ${rows} 行`);
 }
 
@@ -155,13 +172,15 @@ for (const [name, parts] of Object.entries(bundles)) assets.push(await buildBund
 await writeOutfitIcons();
 const total = assets.reduce((sum, entry) => sum + entry.bytes, 0);
 if (total > 12 * 1024 * 1024) throw new Error(`服装模型共 ${(total / 1048576).toFixed(2)} MiB，超过 12 MiB 上限`);
-fs.copyFileSync(licenseFile, path.join(outDir, 'LICENSE.txt'));
-fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify({
+out.write('LICENSE.txt',fs.readFileSync(licenseFile));
+out.write('manifest.json', JSON.stringify({
   generatedBy: 'tools/models/build-outfits.mjs',
   sourcePack: packName,
-  catalogSha256: sha256(catalogFile),
-  builderSha256: sha256(fileURLToPath(import.meta.url)),
+  catalogSha256: sourceHash(catalogText),
+  outfitPartsSha256: sourceHash(sourceText(recipe)),
+  builderSha256: sourceHash(sourceText(fileURLToPath(import.meta.url))),
   license: { file: path.relative(sourceRoot, licenseFile), sha256: sha256(licenseFile), id: 'CC0-1.0' },
   assets,
 }, null, 2) + '\n');
+batch.commit();
 console.log(`服装模型合计 ${(total / 1048576).toFixed(2)} MiB`);

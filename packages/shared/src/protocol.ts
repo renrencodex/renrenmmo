@@ -65,7 +65,7 @@ export const STATE_DEAD = 2;
 export type EntityState = typeof STATE_IDLE | typeof STATE_MOVING | typeof STATE_DEAD;
 
 /** 本次伤害结算时的战技标记；只供视觉使用，不能据此维护增益或血量。 */
-export interface ReshapeLine { item: ItemId; next: ItemId; source: '穿戴' | '行囊' | '仓库'; level: number }
+export interface ReshapeLine { item: ItemId; next: ItemId; source: '穿戴' | '行囊' | '仓库' | '待领'; level: number }
 export interface ReshapeOffer {
   profile: CharacterProfile;
   roles: Record<CharacterClass, { changes: ReshapeLine[]; returned: number; waiting: number }>;

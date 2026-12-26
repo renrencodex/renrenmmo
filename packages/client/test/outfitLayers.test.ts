@@ -416,11 +416,21 @@ describe('基础身体与服务器装备的显示分层', () => {
     view.dispose();
   });
 
-  it('胸甲缺少肩甲时整件拒绝挂载，手套加载失败仍保留完整手臂和双手', async () => {
-    const f = fixture(), view = f.create(), chest = f.gear('plate_chest_2');
-    chest.source.model.scene.getObjectByName('Outfit_shoulders_spike')!.removeFromParent();
-    f.load.mockImplementation(async item => item === 'plate_chest_2' ? chest.source : null);
-    view.setEquipment({ chest: 'plate_chest_2', hands: 'plate_hands_2' }); await settled();
+  it('护肩损坏时仅拒绝肩部，卸下胸甲仍保留腰带，手套加载失败不遮住双臂', async () => {
+    const f = fixture(), view = f.create(), shoulders = f.gear('plate_shoulders_2');
+    shoulders.source.model.scene.getObjectByName('Outfit_shoulders_spike')!.removeFromParent();
+    f.load.mockImplementation(async item => item === 'plate_shoulders_2' ? shoulders.source :
+      item === 'plate_hands_2' ? null : f.gear(item).source);
+    view.setEquipment({ chest:'plate_chest_2', shoulders:'plate_shoulders_2', belt:'plate_belt_1', hands:'plate_hands_2' });
+    await settled();
+    expect(view.root.getObjectByName('item_plate_shoulders_2')).toBeUndefined();
+    expect(view.root.getObjectByName('item_plate_chest_2')).toBeDefined();
+    expect(bodyVisible(view, 'Shirt')).toBe(false);
+    const belt = view.root.getObjectByName('item_plate_belt_1');
+    expect(belt).toBeDefined();
+    view.setEquipment({ shoulders:'plate_shoulders_1', belt:'plate_belt_1' }); await settled();
+    expect(view.root.getObjectByName('item_plate_belt_1')).toBe(belt);
+    expect(view.root.getObjectByName('item_plate_shoulders_1')).toBeDefined();
     expect(view.root.getObjectByName('item_plate_chest_2')).toBeUndefined();
     for (const layer of BASE_BODY_LAYERS) expect(bodyVisible(view, layer)).toBe(true);
     view.dispose();

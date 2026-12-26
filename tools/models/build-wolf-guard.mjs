@@ -73,7 +73,7 @@ for (const [slot, group] of Object.entries(groups)) {
   let mantle;
   for (const node of group.listChildren()) {
     if (node.getMatrix().some((x,i) => x !== (i%5 ? 0 : 1))) throw Error('银狼卫含未应用的物体变换');
-    // 单独保留披风形态键和名称，胸甲和肩甲继续走常规合批。
+    // 单独保留胸甲上的披风形态键，肩甲和腰带各用自己的子树。
     if (node.getMesh().getWeights().length) {
       if (mantle || slot!=='chest' || !node.getName().startsWith('W09 ')) throw Error('银狼卫出现未知形态键');
       mantle = node;
@@ -126,7 +126,7 @@ for (const node of groups.hands.listChildren()) {
   }
 }
 groups.hands.setRotation([0,0,Math.sin(.4),Math.cos(.4)]);
-const icons = { armor:{ mail:{ style:'wolf_guard',headStyle:'wolf_guard',chestParts:[['chest']],tints:[[1,1,1]] } } };
+const icons = { armor:{ mail:{ style:'wolf_guard',headStyle:'wolf_guard',shoulderStyle:'wolf_guard',shoulderParts:['shoulders'],tints:[[1,1,1]] } } };
 for (const slot of Object.keys(groups)) {
   const image = await outfitIcon({material:'mail',slot,tier:1},new Map([['male_wolf_guard',doc]]),icons);
   emit('ui/wolf_guard_'+slot+'.webp',await sharp(image).webp({quality:95}).toBuffer());

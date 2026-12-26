@@ -1,5 +1,5 @@
 import { ARMOR_SERIES, EQUIPMENT_SETS, MILITARY_STYLES, ITEMS, isWolfGuard } from '@mmo/shared';
-import type { ArmorSlot, AvatarModel, DragonLegendary, EquipSlot, ItemId } from '@mmo/shared';
+import type { AvatarModel, DragonLegendary, EquipSlot, ItemId } from '@mmo/shared';
 import { militaryTint } from './militaryFabric';
 import catalog from './outfitCatalog.json';
 
@@ -87,12 +87,13 @@ export function wornModelRef(id: ItemId, model: AvatarModel): WornModelRef | nul
     covers: def.slot === 'head' ? ['Skin', 'Eyes', 'Hair'] : COVERED_LAYERS[def.slot] ?? [],
   };
   const definition = catalog.armor[def.material];
-  // 法师套装没有帽子，沿用同包的兜帽；骑士头部使用真正的盔甲。
-  const style = def.slot === 'head' ? definition.headStyle : definition.style;
-  const parts = def.slot === 'chest' ? definition.chestParts[def.tier >= 2 ? 1 : 0]! : [def.slot as ArmorSlot];
+  // 独立装备只绑定自己的节点。法师的兜帽和肩饰均使用游侠原件。
+  const style = def.slot === 'head' ? definition.headStyle
+    : def.slot === 'shoulders' ? definition.shoulderStyle : definition.style;
+  const part = def.slot === 'shoulders' ? definition.shoulderParts[def.tier >= 2 ? 1 : 0]! : def.slot;
   return {
     file: `${catalog.directory}/${model}_${style}.glb`,
-    parts: parts.map(part => `Outfit_${part}`),
+    parts: [`Outfit_${part}`],
     covers: COVERED_LAYERS[def.slot] ?? [],
   };
 }

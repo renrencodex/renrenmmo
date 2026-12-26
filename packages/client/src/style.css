@@ -2014,6 +2014,8 @@ button.bag-cell { cursor: pointer; }
 .armory-capacity { margin-left: auto; }
 .pack-tools { display: flex; gap: 5px; }
 .paperdoll {
+  display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(10,minmax(0,1fr));
+  align-items: center; padding: 3px 4%;
   position: relative; isolation: isolate; flex: 1; min-height: 288px; overflow: hidden;
   background: radial-gradient(ellipse at 48% 29%,#74938773,transparent 44%), radial-gradient(ellipse at 55% 88%,#98814d61,transparent 47%),
     repeating-linear-gradient(115deg,#cad9b807 0 1px,transparent 1px 5px), linear-gradient(90deg,#142421,#344b3f 48%,#1b2a26);
@@ -2050,19 +2052,21 @@ button.bag-cell { cursor: pointer; }
 .gear-socket:hover, .pack-cell:not(.empty):hover { filter: brightness(1.25); }
 .gear-socket[aria-pressed="true"], .pack-cell[aria-pressed="true"] { outline: 2px solid #f5cf82; outline-offset: 1px; }
 .gear-socket.trying::after { content: '◆'; position: absolute; right: -4px; top: -7px; color: #ffe39b; font-size: 11px; text-shadow: 0 0 4px #5a3a11; }
-.gear-socket { position: absolute; width: 48px; height: 53px; padding: 3px 2px 15px; }
+.gear-socket { justify-self: start; width: 48px; height: min(53px, calc(100% - 4px)); min-height: 0; padding: 3px 2px 15px; }
 .gear-socket .item-icon { width: 34px; height: 34px; }
 .gear-socket > .ui-icon { width: 26px; height: 26px; color: #a09c83; }
 .socket-label { position: absolute; inset: auto 0 1px; color: #d4ccaf; font-size: 10px; line-height: 13px; text-align: center; }
-.gear-socket:is([data-slot="head"],[data-slot="chest"],[data-slot="hands"],[data-slot="mainHand"]) { left: 5%; }
-.gear-socket:is([data-slot="offHand"],[data-slot="legs"],[data-slot="feet"]) { right: 5%; }
-.gear-socket[data-slot="head"] { top: 4%; }
-.gear-socket[data-slot="chest"] { top: 27%; }
-.gear-socket[data-slot="hands"] { top: 50%; }
-.gear-socket[data-slot="mainHand"] { top: 73%; }
-.gear-socket[data-slot="offHand"] { top: 35%; }
-.gear-socket[data-slot="legs"] { top: 58%; }
-.gear-socket[data-slot="feet"] { top: 81%; }
+/* 左侧五格、右侧四格错开半格，共用可用高度，保留中央转身区域。 */
+.gear-socket:is([data-slot="belt"],[data-slot="legs"],[data-slot="feet"],[data-slot="offHand"]) { grid-column: 2; justify-self: end; }
+.gear-socket[data-slot="head"] { grid-row: 1 / span 2; }
+.gear-socket[data-slot="shoulders"] { grid-row: 3 / span 2; }
+.gear-socket[data-slot="chest"] { grid-row: 5 / span 2; }
+.gear-socket[data-slot="hands"] { grid-row: 7 / span 2; }
+.gear-socket[data-slot="mainHand"] { grid-row: 9 / span 2; }
+.gear-socket[data-slot="belt"] { grid-row: 2 / span 2; }
+.gear-socket[data-slot="legs"] { grid-row: 4 / span 2; }
+.gear-socket[data-slot="feet"] { grid-row: 6 / span 2; }
+.gear-socket[data-slot="offHand"] { grid-row: 8 / span 2; }
 .gear-stats { display: grid; grid-template-columns: repeat(4,1fr); padding: 7px 2px; border-top: 1px solid #726242; background: #1a261f; }
 .gear-stat { display: grid; gap: 2px; justify-items: center; border-left: 1px solid #d3c78b26; font-variant-numeric: tabular-nums; }
 .gear-stat:first-child { border: 0; }
@@ -2232,7 +2236,7 @@ button.bag-cell { cursor: pointer; }
   .armory-tabs { display: flex; padding: 0 0 7px; }
   .armory-body { display: block; }
   .armory[data-tab="pack"] .armory-character, .armory[data-tab="character"] .armory-pack { display: none; }
-  .paperdoll { min-height: clamp(260px,38dvh,365px); }
+  .paperdoll { min-height: clamp(286px,38dvh,365px); }
   .pack-grid { max-height: 44dvh; overflow-y: auto; grid-template-columns: repeat(auto-fill,minmax(44px,1fr)); }
   .armory-detail { flex-wrap: wrap; gap: 6px; padding: 7px; }
   .armory-actions { flex: 1 0 100%; justify-content: flex-end; }
@@ -2256,17 +2260,12 @@ button.bag-cell { cursor: pointer; }
   .armory-affiliation { line-height: 16px; }
   .armory-summary { margin-top: 0; padding-top: 0; line-height: 17px; }
   .armory-value { font-size: 13px; line-height: inherit; }
-  .paperdoll { min-height: 184px; }
-  .gear-socket { width: 44px; height: 44px; padding-bottom: 12px; }
-  .gear-socket .item-icon { width: 28px; height: 28px; }
-  .gear-socket > .ui-icon { width: 23px; height: 23px; }
-  .gear-socket[data-slot="head"] { top: 1%; }
-  .gear-socket[data-slot="chest"] { top: 26%; }
-  .gear-socket[data-slot="hands"] { top: 51%; }
-  .gear-socket[data-slot="mainHand"] { top: 76%; }
-  .gear-socket[data-slot="feet"] { top: 75%; }
-  .gear-socket[data-slot="legs"] { top: 50%; }
-  .gear-socket[data-slot="offHand"] { top: 25%; }
+  .paperdoll { min-height: 184px; padding-block: 2px; }
+  .paperdoll .avatar-rotate { left: max(20%, 4% + 48px); }
+  .paperdoll .avatar-rotate:last-child { right: max(20%, 4% + 48px); left: auto; }
+  .gear-socket { width: 44px; height: clamp(36px, calc(100% - 3px), 44px); padding: 1px 2px 12px; }
+  .gear-socket .item-icon { width: min(25px, 100%); height: min(25px, 100%); aspect-ratio: 1; }
+  .gear-socket > .ui-icon { width: 22px; height: 22px; }
   .gear-stats { padding: 2px; }
   .gear-stat { gap: 0; }
   .gear-stat :is(.stat-up,.stat-down) { line-height: 12px; }
@@ -2276,6 +2275,11 @@ button.bag-cell { cursor: pointer; }
   .armory-detail { flex-shrink: 0; min-height: 46px; margin-top: 4px; padding: 1px 5px; }
   .armory-detail:has(.armory-placeholder) { min-height: 26px; }
   .armory-placeholder { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
+}
+/* 短横屏把三项属性留在装备格上方，向下滚动仍可查看身份与战斗数值。 */
+@media (orientation: landscape) and (max-height: 389px) {
+  .armory-character .armory-summary { position: absolute; inset: 0 8px auto; border-top: 0; }
+  .armory-character .paperdoll { order: -1; margin-top: 19px; min-height: clamp(184px, calc(100dvh - 130px), 226px); }
 }
 @media (orientation: landscape) and (min-width: 768px) and (max-height: 520px) {
   /* 未试穿时把装备属性名和数值并排，给套装摘要留出一行。 */

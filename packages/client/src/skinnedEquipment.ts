@@ -73,7 +73,7 @@ function bodyNodes(target: THREE.Object3D): Map<string, THREE.Bone | null> {
   return index;
 }
 
-/** 先校验整个部件再创建副本，不能只挂上一片肩甲就宣布整件衣服已经遮住身体。 */
+/** 逐件校验后再创建副本。左右肩片或腰带与带扣中任一网格缺失时，不能只绑定半件。 */
 export function equipmentBindings(target: THREE.Object3D, source: THREE.Object3D, parts: readonly string[]): EquipmentBinding[] | null {
   const result: EquipmentBinding[] = [];
   const nodes = bodyNodes(target);

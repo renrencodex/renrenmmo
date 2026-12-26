@@ -1,8 +1,9 @@
 {
   "generatedBy": "tools/models/build-outfits.mjs",
   "sourcePack": "Modular Character Outfits - Fantasy[Source]",
-  "catalogSha256": "28c9ee8ac05f8a3e0165a98d8c3882977d3e08019b84b3525c2358c444aebdd7",
-  "builderSha256": "e7506f16c4bba92d3c5a015a555614fc3be0faf716141e5bef252cfe89b8299e",
+  "catalogSha256": "425a956289ac3f51678be525c821a0eb963e78b1485b9e86c1825016823770b5",
+  "outfitPartsSha256": "a4e0f448089805fcbd86fd02fbd0405ceeb530b5d53d95eb7d6842ea64e97e65",
+  "builderSha256": "f3a02e0e9e41e89152ef1eb3fe4316dd899642abb18ffd09561f8cf3856ba8b7",
   "license": {
     "file": "Modular Character Outfits - Fantasy[Source]/License_Source.txt",
     "sha256": "83b9918a63439ac7ffa9e07a3bcf31a26ae896b3bbbb6a5eec732115f86051b3",
@@ -331,11 +332,31 @@
               "sha256": "aca03d2fba12508ef07d5968ca22267fb207ea26ae898b6b2def8a296bd44f1c"
             }
           ]
+        },
+        {
+          "part": "belt",
+          "file": "Modular Character Outfits - Fantasy[Source]/Exports/glTF (Godot-Unreal)/Modular Parts/Male_Ranger_Body.gltf",
+          "gltfSha256": "c5bb520006116222bad30533bd39e0f215abbf8d44e3fa1769ebad12043eac57",
+          "binSha256": "e3ebad21b1865c37e46b93c9249d0eb58949498ad99773e9db415b48d8df925e",
+          "textures": [
+            {
+              "file": "Modular Character Outfits - Fantasy[Source]/Exports/glTF (Godot-Unreal)/Modular Parts/T_Ranger_Normal.png",
+              "sha256": "dd64da2af3180f0c8f0b721cfc5f0d2720c351b97da8285c6cf49e7717c84147"
+            },
+            {
+              "file": "Modular Character Outfits - Fantasy[Source]/Exports/glTF (Godot-Unreal)/Modular Parts/T_Ranger_BaseColor.png",
+              "sha256": "846ef2170b04ee584ad83bb8a1e86dab57a9a43b1193204505912c274d949925"
+            },
+            {
+              "file": "Modular Character Outfits - Fantasy[Source]/Exports/glTF (Godot-Unreal)/Modular Parts/T_Ranger_ORM.png",
+              "sha256": "aca03d2fba12508ef07d5968ca22267fb207ea26ae898b6b2def8a296bd44f1c"
+            }
+          ]
         }
       ],
       "license": "CC0-1.0",
       "triangles": 23346,
-      "bytes": 1175236
+      "bytes": 1188044
     },
     {
       "output": "female_ranger.glb",
@@ -471,11 +492,31 @@
               "sha256": "aca03d2fba12508ef07d5968ca22267fb207ea26ae898b6b2def8a296bd44f1c"
             }
           ]
+        },
+        {
+          "part": "belt",
+          "file": "Modular Character Outfits - Fantasy[Source]/Exports/glTF (Godot-Unreal)/Modular Parts/Female_Ranger_Body.gltf",
+          "gltfSha256": "7215f19c1c31fa8f19286357f93e6e043b0dd162d4418fdc73f530a88717db35",
+          "binSha256": "3c9ce3dfc1511ab2a44a1f5050dc0c3ffd67d8814fd8a87dcdf0c8150839f01b",
+          "textures": [
+            {
+              "file": "Modular Character Outfits - Fantasy[Source]/Exports/glTF (Godot-Unreal)/Modular Parts/T_Ranger_Normal.png",
+              "sha256": "dd64da2af3180f0c8f0b721cfc5f0d2720c351b97da8285c6cf49e7717c84147"
+            },
+            {
+              "file": "Modular Character Outfits - Fantasy[Source]/Exports/glTF (Godot-Unreal)/Modular Parts/T_Ranger_BaseColor.png",
+              "sha256": "846ef2170b04ee584ad83bb8a1e86dab57a9a43b1193204505912c274d949925"
+            },
+            {
+              "file": "Modular Character Outfits - Fantasy[Source]/Exports/glTF (Godot-Unreal)/Modular Parts/T_Ranger_ORM.png",
+              "sha256": "aca03d2fba12508ef07d5968ca22267fb207ea26ae898b6b2def8a296bd44f1c"
+            }
+          ]
         }
       ],
       "license": "CC0-1.0",
       "triangles": 26966,
-      "bytes": 1412496
+      "bytes": 1425820
     },
     {
       "output": "male_wizard.glb",
@@ -571,11 +612,31 @@
               "sha256": "366b3059a09ae52785da607d540a57bef7131fc9a75d07365afddff1521b3e94"
             }
           ]
+        },
+        {
+          "part": "belt",
+          "file": "Modular Character Outfits - Fantasy[Source]/Exports/glTF (Godot-Unreal)/Modular Parts/Male_Wizard_Body.gltf",
+          "gltfSha256": "98d576e14917f793d4694bb770cce074ea45969b0c342be9d13ae4e4ad3b6256",
+          "binSha256": "28615deecbb5687ec24abb2c5d9ed6ed7654e2c2fa9bcd89b248a543164e3065",
+          "textures": [
+            {
+              "file": "Modular Character Outfits - Fantasy[Source]/Exports/glTF (Godot-Unreal)/Modular Parts/T_Wizard_Normal.png",
+              "sha256": "b920e07d39229e2a6194c90c2d4654736fc271eaf0f617b4ced37b00626d5a18"
+            },
+            {
+              "file": "Modular Character Outfits - Fantasy[Source]/Exports/glTF (Godot-Unreal)/Modular Parts/T_Wizard_BaseColor.png",
+              "sha256": "3f30e17e1b7c386330ff7f57b92d8be15064287ff16945f6ac5851eceb8a01a4"
+            },
+            {
+              "file": "Modular Character Outfits - Fantasy[Source]/Exports/glTF (Godot-Unreal)/Modular Parts/T_Wizard_ORM.png",
+              "sha256": "366b3059a09ae52785da607d540a57bef7131fc9a75d07365afddff1521b3e94"
+            }
+          ]
         }
       ],
       "license": "CC0-1.0",
       "triangles": 14430,
-      "bytes": 756304
+      "bytes": 769200
     },
     {
       "output": "female_wizard.glb",
@@ -671,11 +732,31 @@
               "sha256": "366b3059a09ae52785da607d540a57bef7131fc9a75d07365afddff1521b3e94"
             }
           ]
+        },
+        {
+          "part": "belt",
+          "file": "Modular Character Outfits - Fantasy[Source]/Exports/glTF (Godot-Unreal)/Modular Parts/Male_Wizard_Body.gltf",
+          "gltfSha256": "98d576e14917f793d4694bb770cce074ea45969b0c342be9d13ae4e4ad3b6256",
+          "binSha256": "28615deecbb5687ec24abb2c5d9ed6ed7654e2c2fa9bcd89b248a543164e3065",
+          "textures": [
+            {
+              "file": "Modular Character Outfits - Fantasy[Source]/Exports/glTF (Godot-Unreal)/Modular Parts/T_Wizard_Normal.png",
+              "sha256": "b920e07d39229e2a6194c90c2d4654736fc271eaf0f617b4ced37b00626d5a18"
+            },
+            {
+              "file": "Modular Character Outfits - Fantasy[Source]/Exports/glTF (Godot-Unreal)/Modular Parts/T_Wizard_BaseColor.png",
+              "sha256": "3f30e17e1b7c386330ff7f57b92d8be15064287ff16945f6ac5851eceb8a01a4"
+            },
+            {
+              "file": "Modular Character Outfits - Fantasy[Source]/Exports/glTF (Godot-Unreal)/Modular Parts/T_Wizard_ORM.png",
+              "sha256": "366b3059a09ae52785da607d540a57bef7131fc9a75d07365afddff1521b3e94"
+            }
+          ]
         }
       ],
       "license": "CC0-1.0",
-      "triangles": 11626,
-      "bytes": 686648
+      "triangles": 13558,
+      "bytes": 791168
     },
     {
       "output": "male_knight.glb",
@@ -819,11 +900,31 @@
               "sha256": "3633bd33a1ededb46b0bdabb3aa35e1d0e6993962ed1e7e2d45f9f3ad0dc064f"
             }
           ]
+        },
+        {
+          "part": "belt",
+          "file": "Modular Character Outfits - Fantasy[Source]/Exports/glTF (Godot-Unreal)/Modular Parts/Male_Knight_Body_Cloth.gltf",
+          "gltfSha256": "9226d8745f71b339afd50e3db8936c77dc24f4a4693ab114156a3a39e8a0a9b9",
+          "binSha256": "371511d0ee3871b51f15d23485fd0ee822387e27e1b29c05666081e593f68689",
+          "textures": [
+            {
+              "file": "Modular Character Outfits - Fantasy[Source]/Exports/glTF (Godot-Unreal)/Modular Parts/T_Knight_Normal.png",
+              "sha256": "b3ced7c1405acfc9945455696e8dbc44c298cd9aa992fd78cb574aa27810f5d5"
+            },
+            {
+              "file": "Modular Character Outfits - Fantasy[Source]/Exports/glTF (Godot-Unreal)/Modular Parts/T_Knight_BaseColor.png",
+              "sha256": "ea7f3691c41d5130096fb18196c2448fbde5ad372d9aab7c33852e4019483460"
+            },
+            {
+              "file": "Modular Character Outfits - Fantasy[Source]/Exports/glTF (Godot-Unreal)/Modular Parts/T_Knight_ORM.png",
+              "sha256": "3633bd33a1ededb46b0bdabb3aa35e1d0e6993962ed1e7e2d45f9f3ad0dc064f"
+            }
+          ]
         }
       ],
       "license": "CC0-1.0",
-      "triangles": 25344,
-      "bytes": 1216428
+      "triangles": 26498,
+      "bytes": 1271500
     },
     {
       "output": "female_knight.glb",
@@ -967,11 +1068,31 @@
               "sha256": "3633bd33a1ededb46b0bdabb3aa35e1d0e6993962ed1e7e2d45f9f3ad0dc064f"
             }
           ]
+        },
+        {
+          "part": "belt",
+          "file": "Modular Character Outfits - Fantasy[Source]/Exports/glTF (Godot-Unreal)/Modular Parts/Female_Knight_Body_Cloth.gltf",
+          "gltfSha256": "d46d8c08682b1e95f27fbc7b96f790750690ee87866aa6794d2526868c58a32e",
+          "binSha256": "7aae17e0dc5e6df9bc7fe681ffbccf1c248d4a0a7dc6aeca11cd1e0e6fbd8a1a",
+          "textures": [
+            {
+              "file": "Modular Character Outfits - Fantasy[Source]/Exports/glTF (Godot-Unreal)/Modular Parts/T_Knight_Normal.png",
+              "sha256": "b3ced7c1405acfc9945455696e8dbc44c298cd9aa992fd78cb574aa27810f5d5"
+            },
+            {
+              "file": "Modular Character Outfits - Fantasy[Source]/Exports/glTF (Godot-Unreal)/Modular Parts/T_Knight_BaseColor.png",
+              "sha256": "ea7f3691c41d5130096fb18196c2448fbde5ad372d9aab7c33852e4019483460"
+            },
+            {
+              "file": "Modular Character Outfits - Fantasy[Source]/Exports/glTF (Godot-Unreal)/Modular Parts/T_Knight_ORM.png",
+              "sha256": "3633bd33a1ededb46b0bdabb3aa35e1d0e6993962ed1e7e2d45f9f3ad0dc064f"
+            }
+          ]
         }
       ],
       "license": "CC0-1.0",
-      "triangles": 19820,
-      "bytes": 1301088
+      "triangles": 20974,
+      "bytes": 1356680
     }
   ]
 }

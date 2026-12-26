@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { Document, NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, EXTTextureWebP } from '@gltf-transform/extensions';
-import { dedup, join, mergeDocuments, prune, quantize, unpartition } from '@gltf-transform/functions';
+import { compactPrimitive, dedup, join, mergeDocuments, prune, quantize, unpartition } from '@gltf-transform/functions';
 import sharp from 'sharp';
 import { weaponIcon } from './weapon-icons.mjs';
 import { outfitIcon } from './outfit-icons.mjs';
@@ -14,6 +14,8 @@ import { materialBatch, openMaterialStore } from './material-store.mjs';
 const library = path.resolve(process.env.MATERIAL_VIEWER || path.join(import.meta.dirname,'../../../renrenmmo-3dview'));
 const recipe = path.join(library,'scripts/professions.mjs');
 const { root, bows, quiver, weave, mailParts } = await import(pathToFileURL(recipe));
+const partsRecipe = path.join(library,'scripts/outfit-parts.mjs');
+const { selectOutfitPart } = await import(pathToFileURL(partsRecipe));
 const client = path.join(import.meta.dirname,'../../packages/client');
 const check = process.argv.includes('--check');
 const index = process.argv.indexOf('--output');
@@ -36,9 +38,13 @@ const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 // 与图鉴按 LF 校验脚本和动作，二进制素材仍逐字节计算。
 const hashSource = bytes => sha(bytes.toString('utf8').replaceAll('\r\n','\n'));
 const catalogPath = path.join(client, 'src/outfitCatalog.json');
-const catalog = JSON.parse(fs.readFileSync(catalogPath));
+const catalogData = fs.readFileSync(path.join(library,'scripts/outfit-catalog.json'));
+if (hashSource(catalogData) !== hashSource(fs.readFileSync(catalogPath)))
+  throw Error('游戏服装目录与图鉴不一致，请先运行 build-outfits.mjs');
+const catalog = JSON.parse(catalogData);
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
 const manifest = { license:'CC0-1.0', recipeSha256:hashSource(fs.readFileSync(recipe)), poseSha256:hashSource(pose), sources:{}, assets:[] };
+manifest.outfitPartsSha256 = hashSource(fs.readFileSync(partsRecipe));
 function emit(file, bytes) {
   if (check) {
     if (!fs.readFileSync(out.file(file)).equals(Buffer.from(bytes))) throw new Error('与素材库不一致 '+file);
@@ -114,6 +120,10 @@ for (const gender of ['male','female']) {
     for(const name of parts) {
       const source=await read(name);
       for(const a of source.getRoot().listAnimations()) a.dispose();
+      selectOutfitPart(source,gender+'_mail',slot);
+      if (slot==='chest' || slot==='belt') {
+        for (const mesh of source.getRoot().listMeshes()) for (const p of mesh.listPrimitives()) compactPrimitive(p);
+      }
       for(const texture of source.getRoot().listTextures()) {
         const kind=texture.getName();
         let bytes;
@@ -139,11 +149,13 @@ for (const gender of ['male','female']) {
       }
       const group=mergeDocuments(doc,source).get(source.getRoot().listScenes()[0]);
       for(const child of group.listChildren()) wrapper.addChild(child);
+      // 骨架和网格已挂到 Outfit_*，不再导出空的源场景。
+      group.dispose();
     }
   }
   const id = gender+'_mail';
   await save(doc,id,catalog.directory+'/'+id+'.glb');
-  if(gender==='male') for(const tier of [1,2]) for(const slot of ['head','chest','hands','legs','feet']){
+  if(gender==='male') for(const tier of [1,2]) for(const slot of ['head','chest','hands','legs','feet','shoulders','belt']){
     const png=await outfitIcon({material:'mail',tier,slot},new Map([[id,doc]]),catalog);
     emit(`ui/mail_${slot}_${tier}.webp`,await sharp(png).webp({quality:94}).toBuffer());
   }

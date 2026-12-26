@@ -34,7 +34,7 @@ describe('掉落模型', () => {
 
   it('全部物品按落地姿态限制长宽高，保持原模型、手持比例和落点中心', async () => {
     const assets: ItemAssets = {};
-    const limits = { head: .55, chest: .8, hands: .8, legs: .75, feet: .55, mainHand: 1.05, offHand: .85 };
+    const limits = { head: .55, shoulders: .75, chest: .8, hands: .8, belt: .55, legs: .75, feet: .55, mainHand: 1.05, offHand: .85 };
     const potions = ['potion', 'greater_potion', 'concentrated_potion', 'fire_resist_potion', 'mana_potion', 'greater_mana_potion'];
     for (const item of ITEM_IDS) {
       const model = (await loadItemModel(assets, item))!;

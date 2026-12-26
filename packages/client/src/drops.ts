@@ -102,7 +102,7 @@ export function itemLook(id: ItemId): ItemLook {
 
 /** 地面模型摆好姿态后的最长边上限（米）。只缩小超限的掉落副本，不修改穿戴或手持模型。 */
 const EQUIPMENT_DROP_LIMIT: Record<EquipSlot, number> = {
-  head: .55, chest: .8, hands: .8, legs: .75, feet: .55, mainHand: 1.05, offHand: .85,
+  head: .55, shoulders: .75, chest: .8, hands: .8, belt: .55, legs: .75, feet: .55, mainHand: 1.05, offHand: .85,
 };
 
 function dropSizeLimit(id: ItemId): number {

@@ -8,21 +8,24 @@ import { RUNE_KIND_NAMES, AFFIX_KINDS, AFFIX_CAPS, BASE_CRIT_DAMAGE, BASE_CRIT_R
 import type { Affix, AffixKind } from './affixes';
 import { ARMOR_SERIES, CLASS_SERIES, SET_PIECE_SLOTS, WARRIOR_SERIES_IDS, setStatBonuses, setEffects, hasSetEffect, EQUIPMENT_SETS, MILITARY_SET_IDS } from './sets';
 import { MILITARY_RANKS } from './militaryRanks';
-import type { SetId, ArmorSeriesId } from './sets';
+import type { SetId, ArmorSeriesId, SetPieceSlot } from './sets';
 
 export const BAG_SIZE = 40;
-export const EQUIP_SLOTS = ['head', 'chest', 'hands', 'mainHand', 'offHand', 'legs', 'feet'] as const;
+export const EQUIP_SLOTS = ['head', 'shoulders', 'chest', 'hands', 'mainHand', 'offHand', 'belt', 'legs', 'feet'] as const;
 export type EquipSlot = (typeof EQUIP_SLOTS)[number];
 export const SLOT_NAMES: Record<EquipSlot, string> = {
   head: '头部',
+  shoulders: '肩部',
   chest: '胸部',
   hands: '手部',
   mainHand: '主手',
   offHand: '副手',
+  belt: '腰带',
   legs: '腿部',
   feet: '足部',
 };
-export const ARMOR_SLOTS = ['head', 'chest', 'hands', 'legs', 'feet'] as const;
+export const SEPARATE_ARMOR_SLOTS = ['shoulders', 'belt'] as const;
+export const ARMOR_SLOTS = [...SET_PIECE_SLOTS, ...SEPARATE_ARMOR_SLOTS] as const;
 export type ArmorSlot = (typeof ARMOR_SLOTS)[number];
 export type ArmorMaterial = 'cloth' | 'leather' | 'plate' | 'mail';
 export type MeleeWeaponKind = 'blade' | 'axe' | 'hammer';
@@ -32,7 +35,7 @@ export const QUALITY_NAMES = { common: '普通', fine: '精良', rare: '稀有',
 export const DRAGON_LEGENDARIES = ['dragon_blade', 'dragon_axe', 'dragon_hammer', 'dragon_pistol', 'dragon_shield', 'dragon_plate', 'dragon_bow', 'dragon_mace', 'dragon_staff', 'dragon_mail', 'dragon_cloth', 'dragon_leather'] as const;
 export type DragonLegendary = typeof DRAGON_LEGENDARIES[number];
 /** 军装和拾荒者使用独立的套装编号，旧职业散件的编号不变。 */
-export type SetItemId = `${SetId}_${ArmorSlot}`;
+export type SetItemId = `${SetId}_${SetPieceSlot}`;
 export const GEM_COLORS = ['red', 'green', 'blue'] as const;
 export type GemId = `gem_${typeof GEM_COLORS[number]}_${1 | 2 | 3}`;
 export interface WeaponSocket { gem?: GemId }
@@ -51,7 +54,7 @@ export type ItemId =
   | `mage_pistol_${2 | 3 | 4 | 5 | 6 | 7}`
   | `mage_staff_${1 | 2 | 3 | 4 | 5 | 6 | 7}`
   | SetItemId
-  | `${ArmorSeriesId}_${ArmorSlot}`
+  | `${ArmorSeriesId}_${SetPieceSlot}`
   | 'military_steel'
   | 'gold'
   | 'potion'
@@ -88,15 +91,17 @@ export type ItemId =
   | `pistol_${1 | 2 | 3 | 4 | 5 | 6 | 7}`
   | `shield_${1 | 2 | 3 | 4 | 5}`
   | `${ArmorMaterial}_${ArmorSlot}_${1 | 2}`
+  | `${ArmorMaterial}_${typeof SEPARATE_ARMOR_SLOTS[number]}_4`
   | 'cloth_hands_3' | 'leather_feet_3' | 'plate_head_3'
   | 'cloth_chest_4' | 'leather_chest_4' | 'plate_chest_4'
   | 'rations' | 'concentrated_potion' | 'treasure_scroll' | 'fire_resist_potion'
   | 'refined_iron' | 'guard_bone' | 'rift_crystal' | 'dragon_ember';
 
-/** 银狼卫是独立的战士掉落外观，五个部位各有物品编号，不占用军装套装。 */
+/** 银狼卫的七件装备独立掉落，不占用军装套装。 */
 export const WOLF_GUARD = {
   head: 'wolf_guard_head', chest: 'wolf_guard_chest', hands: 'wolf_guard_hands',
   legs: 'wolf_guard_legs', feet: 'wolf_guard_feet',
+  shoulders: 'wolf_guard_shoulders', belt: 'wolf_guard_belt',
 } as const satisfies Record<ArmorSlot, WolfGuardItem>;
 export const WOLF_GUARD_CHANCE = { normal: .02, elite: .05 } as const;
 export function isWolfGuard(id: ItemId): id is WolfGuardItem {
@@ -109,7 +114,7 @@ export function rollWolfGuard(level: number, elite: boolean, role: CharacterClas
   const [min, max] = ARMOR_SERIES.breaker.levelRange;
   if (role !== 'adventurer' || level < min || level > max ||
     random() >= (elite ? WOLF_GUARD_CHANCE.elite : WOLF_GUARD_CHANCE.normal)) return null;
-  return WOLF_GUARD[SET_PIECE_SLOTS[Math.floor(random() * SET_PIECE_SLOTS.length)]!];
+  return WOLF_GUARD[ARMOR_SLOTS[Math.floor(random() * ARMOR_SLOTS.length)]!];
 }
 
 /** PvP 战败时可能损失的普通补给；钥匙、材料和高级药剂不在其中。 */
@@ -377,7 +382,7 @@ function defineItems(): Record<ItemId, ItemDef> {
   };
   for (const material of ['cloth', 'leather', 'plate', 'mail'] as const) {
     for (const tier of [1, 2] as const) {
-      ARMOR_SLOTS.forEach((slot, i) => {
+      SET_PIECE_SLOTS.forEach((slot, i) => {
         const weight = ARMOR_WEIGHTS[i]!;
         add(`${material}_${slot}_${tier}`, sets[material].names[tier - 1] + sets[material].parts[i], {
           tier,
@@ -474,12 +479,6 @@ function defineItems(): Record<ItemId, ItemDef> {
       });
     });
   }
-  // 仅复用破军者的数值，不复制制作配方、商店价格或职业散件编号。
-  const guardNames = { head:'战盔', chest:'胸肩甲', hands:'护手', legs:'腿甲', feet:'战靴' };
-  for (const slot of SET_PIECE_SLOTS) {
-    const { tier, quality, armor, regen, sellPrice } = table[ARMOR_SERIES.breaker.items[slot]];
-    add(WOLF_GUARD[slot], '银狼卫' + guardNames[slot], { slot, tier, quality, material:'mail', armor, regen, sellPrice });
-  }
   for (const role of ['knight', 'archer'] as const) {
     const material = role === 'knight' ? 'plate' : 'leather';
     CLASS_SERIES[role].forEach((set, n) => {
@@ -493,6 +492,28 @@ function defineItems(): Record<ItemId, ItemDef> {
         });
       });
     });
+  }
+  // 独立护肩和腰带沿用同材质、同档护手的防御和价格，不计入五件套或职业散件池。
+  const trim = { shoulders: '护肩', belt: '腰带' };
+  const rare = { mail: '铁壁', plate: '狮鹫', cloth: '月影', leather: '逐风' };
+  for (const material of ['cloth', 'leather', 'plate', 'mail'] as const) {
+    for (const tier of [1, 2, 4] as const) {
+      const source = tier === 4 ? ARMOR_SERIES[CLASS_SERIES[ARMOR_CLASS[material]][3]].items.hands
+        : `${material}_hands_${tier}` as const;
+      const { quality, armor, sellPrice } = table[source];
+      const prefix = tier === 4 ? rare[material] : sets[material].names[tier - 1]!;
+      for (const slot of SEPARATE_ARMOR_SLOTS) {
+        add(`${material}_${slot}_${tier}`, prefix + trim[slot], {
+          slot, tier, material, quality, armor, sellPrice, buyPrice: tier === 1 ? table[source].buyPrice : undefined,
+        });
+      }
+    }
+  }
+  const guardNames = { head:'战盔', chest:'胸甲', hands:'护手', legs:'腿甲', feet:'战靴', ...trim };
+  for (const slot of ARMOR_SLOTS) {
+    const source = slot === 'shoulders' || slot === 'belt' ? `mail_${slot}_4` as const : ARMOR_SERIES.breaker.items[slot];
+    const { tier, quality, armor, regen, sellPrice } = table[source];
+    add(WOLF_GUARD[slot], '银狼卫' + guardNames[slot], { slot, tier, quality, material:'mail', armor, regen, sellPrice });
   }
   // 每 12 点按原部位权重分配，余数也按固定次序增加，保证升阶时任何部位都不降甲。
   const armorOrder = [1, 3, 0, 4, 1, 2, 3, 1, 4, 0, 3, 1];
@@ -617,17 +638,22 @@ export const TREASURE_LOOT = ITEM_IDS.filter((id) => !ITEMS[id].mining && !ITEMS
     'guard_bone', 'rift_crystal', 'dragon_ember', 'military_steel'].includes(id) && (ITEMS[id].quality === 'fine' || ITEMS[id].quality === 'rare'));
 
 /**
- * 各档装备的掉落池。1、2 阶是商店同款与精制防具，3 阶以上只有武器、盾牌和 25/30 级防具；
+ * 各档装备的掉落池。1、2 阶是商店同款与精制防具，4 阶另有护肩和腰带，6、7 阶另有高阶防具；
  * 青铜剑和工坊手枪仍然只在商店出售。
  */
 export type EquipmentDropTier = (typeof EQUIPMENT_DROP_TIERS)[number]['tier'];
 const meleeOf = (tier: number) => (['blade', 'axe', 'hammer', 'knight_blade', 'knight_hammer', 'bow'] as const).map((kind) => `${kind}_${tier}` as ItemId);
-const armorOf = (tier: 1 | 2) => ITEM_IDS.filter((id) => ITEMS[id].material && !ITEMS[id].set && !ITEMS[id].series && ITEMS[id].tier === tier);
+const armorOf = (tier: 1 | 2 | 4) => ITEM_IDS.filter((id) => {
+  const item = ITEMS[id];
+  if (!item.material || item.set || item.series || item.tier !== tier || isWolfGuard(id)) return false;
+  // 旧版 _chest_4 是 30 级胸甲，仍只放进第七档。
+  return tier !== 4 || SEPARATE_ARMOR_SLOTS.some(slot => slot === item.slot);
+});
 export const EQUIPMENT_DROP_POOLS: Readonly<Record<EquipmentDropTier, readonly ItemId[]>> = {
   1: [...meleeOf(1), 'shield_1', 'mage_staff_1', ...armorOf(1)],
   2: [...meleeOf(2), 'pistol_2', 'mage_pistol_2', 'mage_staff_2', 'shield_2', ...armorOf(2)],
   3: [...meleeOf(3), 'pistol_3', 'mage_pistol_3', 'mage_staff_3', 'shield_3', 'dawn_blade', 'dawn_staff', 'dawn_bow'],
-  4: [...meleeOf(4), 'pistol_4', 'mage_pistol_4', 'mage_staff_4', 'shield_15'],
+  4: [...meleeOf(4), 'pistol_4', 'mage_pistol_4', 'mage_staff_4', 'shield_15', ...armorOf(4)],
   5: [...meleeOf(5), 'pistol_5', 'mage_pistol_5', 'mage_staff_5', 'shield_20'],
   6: [...meleeOf(6), 'pistol_6', 'mage_pistol_6', 'mage_staff_6', 'shield_4', 'cloth_hands_3', 'leather_feet_3', 'plate_head_3'],
   7: [...meleeOf(7), 'pistol_7', 'mage_pistol_7', 'mage_staff_7', 'shield_5', 'cloth_chest_4', 'leather_chest_4', 'plate_chest_4', 'mail_chest_4'],

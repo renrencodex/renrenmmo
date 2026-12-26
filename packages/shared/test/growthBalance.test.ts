@@ -63,7 +63,7 @@ describe('成长与任务存档', () => {
 describe('装备成长', () => {
   it('140 件军装按军衔解锁，其他装备保留穿戴等级，龙装仅限满级', () => {
     const gear = ITEM_IDS.filter(id => ITEMS[id].slot);
-    expect(gear).toHaveLength(403);
+    expect(gear).toHaveLength(429);
     expect(gear.filter(id => ITEMS[id].requiredLevel === undefined)).toHaveLength(140);
     for (const id of gear) {
       const d = ITEMS[id];

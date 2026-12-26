@@ -27,12 +27,14 @@ function descendants(node) {
 
 export async function outfitIcon(spec, documents, catalog) {
   const definition = catalog.armor[spec.material];
-  const style = spec.slot === 'head' ? definition.headStyle : definition.style;
+  const style = spec.slot === 'head' ? definition.headStyle
+    : spec.slot === 'shoulders' ? definition.shoulderStyle : definition.style;
   const doc = documents.get(`male_${style}`);
-  const names = (spec.slot === 'chest' ? definition.chestParts[spec.tier - 1] : [spec.slot]).map(part => `Outfit_${part}`);
+  const part = spec.slot === 'shoulders' ? definition.shoulderParts[spec.tier - 1] : spec.slot;
+  const names = [`Outfit_${part}`];
   const triangles = [];
   const bounds = new T.Box2();
-  const rotation = new T.Matrix4().makeRotationFromEuler(new T.Euler(0.08, 0.48, 0, 'YXZ'));
+  const rotation = new T.Matrix4().makeRotationFromEuler(new T.Euler(spec.slot === 'belt' ? .48 : .08, 0.48, 0, 'YXZ'));
   const light = new T.Vector3(-0.4, 0.75, 0.65).normalize();
   const half = light.clone().add(new T.Vector3(0, 0, 1)).normalize();
   const highlight = new T.Color(0xfff4d8);
@@ -43,6 +45,12 @@ export async function outfitIcon(spec, documents, catalog) {
       const mesh = node.getMesh();
       if (!mesh) continue;
       const world = new T.Matrix4().fromArray(node.getWorldMatrix());
+      // 腰带的带身和扣环可能分别量化。用骨骼的逆绑定矩阵恢复它们在同一坐标系中的位置。
+      const skinning = node.getSkin();
+      if (skinning && (spec.slot === 'belt' || spec.slot === 'shoulders')) {
+        world.fromArray(skinning.listJoints()[0].getWorldMatrix())
+          .multiply(new T.Matrix4().fromArray(skinning.getInverseBindMatrices().getElement(0, [])));
+      }
       for (const primitive of mesh.listPrimitives()) {
         const position = primitive.getAttribute('POSITION');
         const indices = primitive.getIndices();
@@ -59,8 +67,11 @@ export async function outfitIcon(spec, documents, catalog) {
           const vertexIndices = [0, 1, 2].map((offset) => indices ? indices.getScalar(i + offset) : i + offset);
           const vertices = vertexIndices.map((index) => {
             position.getElement(index, raw);
-            return new T.Vector3(raw[0], raw[1], raw[2]).applyMatrix4(world).applyMatrix4(rotation);
+            return new T.Vector3(raw[0], raw[1], raw[2]).applyMatrix4(world);
           });
+          // 试穿和落地用原件。图标只取人物左肩，双肩之间的留白不占物品格。
+          if (spec.slot === 'shoulders' && vertices[0].x < 0) continue;
+          for (const vertex of vertices) vertex.applyMatrix4(rotation);
           const normal = vertices[1].clone().sub(vertices[0]).cross(vertices[2].clone().sub(vertices[0])).normalize();
           if (normal.z <= 0) continue;
           for (const vertex of vertices) bounds.expandByPoint(new T.Vector2(vertex.x, vertex.y));

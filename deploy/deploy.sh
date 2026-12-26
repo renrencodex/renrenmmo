@@ -200,6 +200,10 @@ backup_world=0
 backup_version=027
 profession_migration=packages/server/migrations/028_professions.sql
 ranger_migration=packages/server/migrations/029_ranger_weapons.sql
+armor_migration=packages/server/migrations/036_armor_parts.sql
+if [ -n "$rollback_target" ] && [ -f "$rollback_target/$armor_migration" ] && [ ! -f "$release/$armor_migration" ]; then
+  die "目标版本不能保存肩部和腰带，请一并还原数据库和发布版本。"
+fi
 isle_migration=packages/server/migrations/035_iron_isle.sql
 if [ -n "$rollback_target" ] && [ -f "$rollback_target/$isle_migration" ] && [ ! -f "$release/$isle_migration" ]; then
   die "目标版本不能读取铁心洲坐标，请一并还原数据库和发布版本。"
@@ -221,7 +225,13 @@ fi
 if [ -n "$rollback_target" ] && [ -f "$rollback_target/$compact_migration" ] && [ ! -f "$release/$compact_migration" ]; then
   die "目标版本无法读取缩图后的坐标，请按地图恢复说明一起还原数据库和发布版本。"
 fi
-if [ -f "$release/$isle_migration" ] &&
+if [ -f "$release/$armor_migration" ] &&
+   [ -n "$rollback_target" ] && [ -d "$rollback_target" ] &&
+   [ ! -f "$rollback_target/$armor_migration" ]; then
+  incompatible_migration="肩部和腰带"
+  backup_world=1
+  backup_version=036
+elif [ -f "$release/$isle_migration" ] &&
    [ -n "$rollback_target" ] && [ -d "$rollback_target" ] &&
    [ ! -f "$rollback_target/$isle_migration" ]; then
   incompatible_migration="铁心洲与河谷坐标"

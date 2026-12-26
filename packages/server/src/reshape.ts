@@ -44,7 +44,16 @@ export function planReshape(saved: SavedCharacter, role: CharacterClass, rank?: 
   const equipment: Equipment = {}, enhance: EnhanceMap = {};
   const changes: ReshapeLine[] = [];
   const xpLevel = levelForXp(saved.xp ?? 0);
-  const parcel: (BagStack | {rune:string})[] = [...(saved.parcel?.items ?? [])];
+  // 036 的拆件可能在首次定职前就进入待领区。保留顺序，预览不能改写原凭据。
+  const parcel: (BagStack | {rune:string})[] = (saved.parcel?.items ?? []).map(entry => {
+    if (!entry || typeof entry !== 'object' || !('item' in entry) || !isItemId(entry.item)) return entry;
+    const slot = ITEMS[entry.item].slot;
+    if (slot !== 'shoulders' && slot !== 'belt') return entry;
+    const next = replacement(entry.item, role);
+    if (next === entry.item) return entry;
+    changes.push({ item:entry.item, next, source:'待领', level:entry.enhance ?? 0 });
+    return { ...entry, item:next };
+  });
   const old = readEquipment(saved.equipment, saved.weapon);
   function convert(item: ItemId, level: number, affixes: readonly Affix[] | undefined, source: ReshapeLine['source']) {
     const next = replacement(item, role);
