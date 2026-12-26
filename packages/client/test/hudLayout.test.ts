@@ -22,6 +22,30 @@ describe.skipIf(!chromiumPath)('快捷栏与聊天布局', () => {
     return view;
   }
 
+  it.each([[1366, 768, false], [390, 844, true], [844, 390, true]] as const)(
+    '商店关闭按钮与背包同款，叉号居中且能独立点击，%i×%i', async (width, height, mobile) => {
+      const { page, handle } = await fixture.open(width, height, mobile);
+      try {
+        await handle.evaluate((hud: Hud) => hud.openShop());
+        const close = page.locator('.shop-close');
+        const layout = await close.evaluate((button: HTMLElement) => {
+          const box = button.getBoundingClientRect();
+          const icon = button.querySelector('.ui-icon-close')!.getBoundingClientRect();
+          const bag = getComputedStyle(document.querySelector('#bag-panel .panel-close')!);
+          const style = getComputedStyle(button);
+          return {
+            size: [box.width, box.height],
+            offset: [(icon.left + icon.right - box.left - box.right) / 2, (icon.top + icon.bottom - box.top - box.bottom) / 2],
+            sameStyle: style.background === bag.background && style.border === bag.border && style.padding === bag.padding,
+          };
+        });
+        expect(layout).toEqual({ size: mobile ? [44, 44] : [28, 28], offset: [0, 0], sameStyle: true });
+        if (mobile) await close.tap();
+        else await close.click();
+        expect(await handle.evaluate((hud: Hud) => hud.shopOpen)).toBe(false);
+      } finally { await page.close(); }
+    });
+
   it('血量和仇恨只改变填充条的缩放，保留布局宽度、数字和读屏数值', async () => {
     const { page, handle } = await open(false);
     try {

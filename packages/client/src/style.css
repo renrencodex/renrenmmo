@@ -4073,7 +4073,7 @@ button.chat-name { text-decoration: underline; text-decoration-color: #fae2b878;
 }
 .village-action-controls .village-transfer:hover:not(:disabled) { background: linear-gradient(#8e6838, #5d4429); }
 .village-list { flex: 1 1 auto; overflow-y: auto; min-height: 0; display: grid; gap: 5px; align-content: start; overscroll-behavior: contain; }
-.village-list button, .shop-header > button { color: var(--cream); background: #222b24; border: 1px solid #7e6d4c; border-radius: 4px; padding: 6px 9px; }
+.village-list button, .shop-bulk { color: var(--cream); background: #222b24; border: 1px solid #7e6d4c; border-radius: 4px; padding: 6px 9px; }
 .village-list button { display: flex; align-items: center; gap: 8px; text-align: left; }
 .village-list button:hover:not(:disabled) { border-color: #c5a666; background: #2b352b; }
 .village-list .item-icon { width: 28px; height: 28px; flex: none; }
