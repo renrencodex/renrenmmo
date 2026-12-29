@@ -1,5 +1,6 @@
 export * from './classes';
 export * from './attributes';
+export * from './talents';
 export * from './account';
 export * from './affixes';
 export * from './bag';
@@ -18,6 +19,7 @@ export * from './sets';
 export * from './firearms';
 export * from './map';
 export * from './monsters';
+export * from './monsterSpawns';
 export * from './movement';
 export * from './pathfinding';
 export * from './party';

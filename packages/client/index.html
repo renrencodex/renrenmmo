@@ -127,6 +127,8 @@
             <label class="menu-toggle">显示性能信息<input type="checkbox" name="showStats" /></label>
             <label class="menu-toggle">自动攻击怪物<input type="checkbox" name="autoAttack" aria-describedby="auto-attack-note" /></label>
             <p id="auto-attack-note" class="menu-account-note">站定且没有目标时，自动攻击射程内最近且无遮挡的怪物。打开背包或聊天仍有效。此开关只控制空闲索敌。用左键普攻点中敌人或按 Tab 锁定后，进入射程就会自动攻击。按 Tab 或 Esc 可取消锁定。</p>
+            <label class="menu-toggle">自动拾取掉落物<input type="checkbox" name="autoPickup" aria-describedby="auto-pickup-note" /></label>
+            <p id="auto-pickup-note" class="menu-account-note">脱战且附近没有敌人时，自动走向 12 米内可拾取的掉落物。拾取资格、距离和背包空间仍由服务器判定；关闭后需手动点击地面物品。</p>
           </div>
           <footer class="menu-footer"><button type="button" id="menu-defaults" class="menu-action">恢复默认设置</button></footer>
         </section>
@@ -324,7 +326,7 @@
               <dt>镜头</dt>
               <dd>电脑版按住中键，或按住 Alt 再用右键拖动，可左右旋转 360° 并上下调整俯角（10°–80°）。双击中键或快速按两下 Alt 平滑回正，恢复 35° 俯角并保留远近。滚轮、双指或「系统设置」里的镜头滑条可调节距离，点「拉近」「拉远」每次调整 2 米。</dd>
               <dt>背包与聊天</dt>
-              <dd>数字键 1–0 使用十格快捷栏，B 打开背包，M 打开世界地图，点击动作栏的「音效」切换全部声音。拖动快捷格可换位，恢复用品可从背包拖到快捷栏；右键快捷格或点「快捷栏」设置技能和用品，触屏也可在背包详情中选「放入快捷栏」。鼠标悬停物品查看属性，右键打开快捷操作；背包拖动整格换位，触屏用「调整位置」。按 Enter 或点「聊天」输入，回车发送，空行回车收起，Esc 保留草稿返回游戏。附近发言显示头顶气泡，点玩家名字或目标头像可跨阵营私聊；「系统」频道只读，可单独回看公告。</dd>
+              <dd>数字键 1–0 使用十格快捷栏，B 打开背包，M 打开世界地图，点击动作栏的「音效」切换全部声音。拖动快捷格可换位，恢复用品可从背包拖到快捷栏；右键快捷格或点「快捷栏」设置技能和用品，触屏也可在背包详情中选「放入快捷栏」。悬停装备可查看当前装备名称、逐项属性变化和升降合计；点选背包装备会弹出详情与属性对比面板（空部位两列，替换时三列），点取消关闭，悬停其他物品查看属性；右键打开快捷操作。背包拖动整格换位，触屏用「调整位置」。按 Enter 或点「聊天」输入，回车发送，空行回车收起，Esc 保留草稿返回游戏。附近发言显示头顶气泡，点玩家名字或目标头像可跨阵营私聊；「系统」频道只读，可单独回看公告。</dd>
             </dl>
           </details>
         </form>

@@ -14,7 +14,7 @@ import {
   AVATAR_BODY_SCALES, AVATAR_HAIR_ANCHORS, bodyAvailable, defaultAppearance, EQUIP_SLOTS, FACTION_NAMES, ITEMS,
 } from '@mmo/shared';
 import type {
-  ActiveEffect, Appearance, AvatarModel, CharacterKind, Equipment, EquipSlot, Faction,
+  ActiveEffect, Appearance, AvatarModel, CharacterClass, CharacterKind, Equipment, EquipSlot, Faction,
   ItemId, MonsterKind, Point, SkillHitFx, WeaponKind,
 } from '@mmo/shared';
 import { isBowShot, mountBowRelease, ProfessionPose } from './professionPose';
@@ -125,7 +125,7 @@ const DODGE_RUN_FADE_SECONDS = 0.04;
 const JUMP_TAKEOFF = { clip: 'Jump_Start', start: 0, end: JUMP_AIRBORNE_FROM_MS };
 const JUMP_AIR = { clip: 'Jump_Loop', start: JUMP_AIRBORNE_FROM_MS, end: JUMP_AIRBORNE_UNTIL_MS };
 const JUMP_LANDING = { clip: 'Jump_Land', start: JUMP_AIRBORNE_UNTIL_MS, end: SKILLS.jump.durationMs };
-const COMBAT_CLIPS = { dodge: 'Roll', repel: 'Kick' } as const;
+const COMBAT_CLIPS = { dodge: 'Roll', repel: 'Kick', charge: 'Roll' } as const;
 type CombatPose = keyof typeof COMBAT_CLIPS | 'jump';
 const COMBAT_ANIMATIONS = [...Object.values(COMBAT_CLIPS), JUMP_TAKEOFF.clip, JUMP_AIR.clip, JUMP_LANDING.clip];
 
@@ -407,6 +407,7 @@ export class EntityView {
   portrait: AvatarModel;
   /** 角色的身高，点选和飘字用它确定位置。 */
   height = FALLBACK_HEIGHT;
+  readonly classId?: CharacterClass;
   get headY(): number { return this.root.position.y + this.height; }
   private readonly label: WorldLabel;
   private readonly labelName: Text;
@@ -621,6 +622,7 @@ export class EntityView {
     const isMonster = info.kind === 'monster';
     const isNpc = info.kind === 'npc';
     this.player = info.kind === 'player';
+    this.classId = info.classId;
     this.mage = info.kind === 'player' && info.classId === 'mage';
     this.remotePlayer = this.player && !isSelf;
     this.npc = isNpc;
@@ -1672,7 +1674,7 @@ export class EntityView {
       z = p.z + Math.cos(this.root.rotation.y);
     }
     if (this.weaponKind === 'bow') this.turnTo(x,z);
-    else if (skill === 'whirlwind' || skill === 'holyShock') this.attack(x,z);
+    else if (skill === 'whirlwind' || skill === 'holyShock' || skill === 'rend') this.attack(x,z);
   }
 
   /** 朝目标攻击一次，返回是否播出了需要等到接触帧的持械挥击。 */
@@ -1877,7 +1879,7 @@ export class EntityView {
       return;
     }
     // 位移通知之后的状态广播可能仍带着上一招震退。跳跃和翻滚期间由位移动作控制身体。
-    if (current && current.until > now && (current.skill === 'jump' || current.skill === 'dodge') && skill === 'repel') return;
+    if (current && current.until > now && (current.skill === 'jump' || current.skill === 'dodge') && (skill === 'repel' || skill === 'charge')) return;
     if (current?.skill === skill && Math.abs(current.until - until) < 50) return;
     this.motionPrediction = null;
     this.combatPose = { skill, until, duration, landing };
