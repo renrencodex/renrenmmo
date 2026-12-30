@@ -32,13 +32,13 @@
 
 ## 联系我们
 
-欢迎交流人人大陆的玩法、源码学习和二次开发。使用微信扫描下方二维码，添加作者个人微信或加入微信交流群；点击图片可查看原图。
+欢迎交流人人大陆的玩法、源码学习和二次开发。使用微信扫描下方二维码，添加客服微信或加入微信交流群。点击图片可查看原图。
 
-| 作者个人微信 | 微信交流群 |
+| 客服微信 | 微信交流群 |
 | --- | --- |
-| [<img src="docs/images/author-wechat.jpg" alt="作者个人微信二维码" width="320">](docs/images/author-wechat.jpg) | [<img src="docs/images/wechat-group.jpg" alt="人人Codex 微信交流群二维码" width="320">](docs/images/wechat-group.jpg) |
+| [<img src="docs/images/author-wechat.jpg" alt="客服微信二维码" width="320">](docs/images/author-wechat.jpg) | [<img src="docs/images/wechat-group.jpg" alt="人人Codex 微信交流群二维码" width="320">](docs/images/wechat-group.jpg) |
 
-**如果微信群二维码过期，请先添加作者个人微信，再联系作者加入交流群。**
+**如果微信群二维码过期，请添加客服微信，申请加入交流群。**
 
 ## 已有的功能
 
